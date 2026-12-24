@@ -1,0 +1,6 @@
+{
+  "name": "PIXEL RIDER HEROES",
+  "description": "A premium 2D pixel art turn-based RPG. Phase 01: Game branding and arcade title screen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

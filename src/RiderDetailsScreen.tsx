@@ -1,0 +1,1523 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ADVANCED_STAT_DESCRIPTIONS,
+  ELEMENTS,
+  RARITIES,
+  RIDER_BY_ID,
+  RIDER_CLASSES,
+  RIDER_DATABASE,
+  STARTER_RIDER_ID,
+  STAT_METADATA,
+  getRiderBaseForm,
+  getRiderIndependentVariants,
+  getRiderUnlockableForms,
+  resolveCanonicalRiderId,
+  resolveEffectiveFormTraits,
+  resolveRiderSkills,
+} from './riderDatabase';
+import type {
+  ElementId,
+  PlayerRosterSaveData,
+  RarityId,
+  RiderDefinition,
+  RiderFormDefinition,
+  RiderStats,
+} from './riderDatabase';
+import {
+  DEFAULT_MAX_SKILL_RESERVATIONS,
+  MAX_TEAM_SIZE,
+  PASSIVE_TRIGGER_LABELS,
+  SKILL_EFFECT_LABELS,
+  SKILL_SLOT_ORDER,
+  SKILL_TARGET_LABELS,
+  STATUS_EFFECT_BY_ID,
+  loadSkillReservations,
+  saveSkillReservations,
+} from './skillDatabase';
+import type {
+  SkillReservationEntry,
+  SkillSlotKey,
+  TeamFormationSlot,
+} from './skillDatabase';
+import { SkillIcon, StatusIcon } from './SkillIcon';
+import SkillReservationModal from './SkillReservationModal';
+import { RarityFrame } from './RarityFrame';
+import { PixelClassIcon, PixelElementIcon, PixelLockIcon } from './RiderCard';
+import { resolveDisplayRarity } from './HeroesScreen';
+import {
+  CLASS_LABELS_TH,
+  ELEMENT_LABELS_TH,
+  LanguageToggle,
+  PASSIVE_TRIGGER_LABELS_TH,
+  SKILL_DESCRIPTION_TH,
+  SKILL_EFFECT_LABELS_TH,
+  SKILL_SLOT_LABELS_TH,
+  SKILL_TARGET_LABELS_TH,
+  STATUS_DESC_TH,
+  UI_STRINGS,
+  useLanguage,
+} from './i18n';
+
+export type DetailsTabId =
+  | 'STATUS'
+  | 'SKILLS'
+  | 'EQUIPMENT'
+  | 'CREST'
+  | 'POTENTIAL'
+  | 'FORMS';
+
+const MANAGEMENT_TABS: readonly { id: DetailsTabId; label: string; shortLabel: string }[] = [
+  { id: 'STATUS', label: 'Status', shortLabel: 'Status' },
+  { id: 'SKILLS', label: 'Skills', shortLabel: 'Skills' },
+  { id: 'EQUIPMENT', label: 'Equipment', shortLabel: 'Equip' },
+  { id: 'CREST', label: 'Crest', shortLabel: 'Crest' },
+  { id: 'POTENTIAL', label: 'Potential', shortLabel: 'Potent.' },
+  { id: 'FORMS', label: 'Forms', shortLabel: 'Forms' },
+];
+
+/** Resolves category accent color matching Phase 03.4.1 visual specs */
+function getSkillSlotAccent(slotKey: SkillSlotKey, elementColor: string): string {
+  switch (slotKey) {
+    case 'basicAttack':
+      return '#9299A6';
+    case 'activeSkill':
+      return elementColor;
+    case 'ultimateSkill':
+      return '#D4B477';
+    case 'passiveSkill':
+      return '#A855F7';
+  }
+}
+
+/** Static Element backdrop accents (strictly non-animated, predominantly dark charcoal) */
+const STATIC_ELEMENT_BACKDROP: Readonly<
+  Record<ElementId, { accent: string; dark: string; pixels: readonly { x: string; y: string; s: number; o: number }[] }>
+> = {
+  FIRE: {
+    accent: '#EF4444',
+    dark: '#321417',
+    pixels: [
+      { x: '18%', y: '72%', s: 4, o: 0.48 },
+      { x: '78%', y: '68%', s: 5, o: 0.4 },
+      { x: '32%', y: '24%', s: 3, o: 0.34 },
+      { x: '68%', y: '34%', s: 3, o: 0.32 },
+      { x: '24%', y: '52%', s: 2, o: 0.42 },
+      { x: '82%', y: '44%', s: 4, o: 0.3 },
+    ],
+  },
+  WATER: {
+    accent: '#3B82F6',
+    dark: '#101F39',
+    pixels: [
+      { x: '20%', y: '28%', s: 4, o: 0.38 },
+      { x: '76%', y: '64%', s: 4, o: 0.42 },
+      { x: '26%', y: '66%', s: 3, o: 0.32 },
+      { x: '82%', y: '30%', s: 3, o: 0.36 },
+      { x: '64%', y: '22%', s: 2, o: 0.35 },
+      { x: '16%', y: '48%', s: 3, o: 0.28 },
+    ],
+  },
+  WIND: {
+    accent: '#22C55E',
+    dark: '#102B20',
+    pixels: [
+      { x: '16%', y: '36%', s: 4, o: 0.36 },
+      { x: '24%', y: '34%', s: 3, o: 0.26 },
+      { x: '74%', y: '54%', s: 5, o: 0.32 },
+      { x: '82%', y: '52%', s: 3, o: 0.28 },
+      { x: '28%', y: '70%', s: 3, o: 0.34 },
+      { x: '70%', y: '24%', s: 3, o: 0.3 },
+    ],
+  },
+  LIGHT: {
+    accent: '#EAB308',
+    dark: '#302918',
+    pixels: [
+      { x: '24%', y: '22%', s: 4, o: 0.42 },
+      { x: '76%', y: '26%', s: 4, o: 0.38 },
+      { x: '20%', y: '60%', s: 3, o: 0.34 },
+      { x: '80%', y: '62%', s: 3, o: 0.34 },
+      { x: '34%', y: '44%', s: 2, o: 0.36 },
+      { x: '68%', y: '46%', s: 2, o: 0.32 },
+    ],
+  },
+  DARK: {
+    accent: '#A855F7',
+    dark: '#251535',
+    pixels: [
+      { x: '18%', y: '26%', s: 4, o: 0.4 },
+      { x: '78%', y: '32%', s: 4, o: 0.38 },
+      { x: '26%', y: '70%', s: 4, o: 0.36 },
+      { x: '74%', y: '68%', s: 3, o: 0.34 },
+      { x: '14%', y: '54%', s: 2, o: 0.3 },
+      { x: '84%', y: '48%', s: 3, o: 0.28 },
+    ],
+  },
+};
+
+function formatStatValue(
+  stats: RiderStats | undefined,
+  key: keyof RiderStats,
+  unit: 'FLAT' | 'PERCENT_POINTS'
+): string {
+  const val = stats?.[key];
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    return '—';
+  }
+  if (unit === 'PERCENT_POINTS') {
+    return `${val}%`;
+  }
+  return String(Math.round(val));
+}
+
+function PixelNavGlyph({ kind }: { kind: 'back' | 'archive' | 'home' | 'menu' | 'close' | 'info' }) {
+  switch (kind) {
+    case 'back':
+      return (
+        <svg viewBox="0 0 16 16" className="h-4 w-4" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="8" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="6" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="4" y="7" width="9" height="2" fill="currentColor" />
+          <rect x="6" y="9" width="2" height="2" fill="currentColor" />
+          <rect x="8" y="11" width="2" height="2" fill="currentColor" />
+        </svg>
+      );
+    case 'archive':
+      return (
+        <svg viewBox="0 0 16 16" className="h-4 w-4" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="2" y="2" width="5" height="5" fill="currentColor" />
+          <rect x="9" y="2" width="5" height="5" fill="currentColor" />
+          <rect x="2" y="9" width="5" height="5" fill="currentColor" />
+          <rect x="9" y="9" width="5" height="5" fill="#D4B477" />
+        </svg>
+      );
+    case 'home':
+      return (
+        <svg viewBox="0 0 16 16" className="h-4 w-4" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="7" y="2" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="4" width="6" height="2" fill="currentColor" />
+          <rect x="3" y="6" width="10" height="2" fill="currentColor" />
+          <rect x="4" y="8" width="8" height="6" fill="currentColor" />
+          <rect x="7" y="10" width="2" height="4" fill="#181C24" />
+        </svg>
+      );
+    case 'menu':
+      return (
+        <svg viewBox="0 0 16 16" className="h-4 w-4" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="3" y="3" width="10" height="2" fill="currentColor" />
+          <rect x="3" y="7" width="10" height="2" fill="currentColor" />
+          <rect x="3" y="11" width="10" height="2" fill="currentColor" />
+        </svg>
+      );
+    case 'close':
+      return (
+        <svg viewBox="0 0 16 16" className="h-4 w-4" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="3" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="11" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="9" y="5" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="7" width="2" height="2" fill="currentColor" />
+          <rect x="5" y="9" width="2" height="2" fill="currentColor" />
+          <rect x="9" y="9" width="2" height="2" fill="currentColor" />
+          <rect x="3" y="11" width="2" height="2" fill="currentColor" />
+          <rect x="11" y="11" width="2" height="2" fill="currentColor" />
+        </svg>
+      );
+    case 'info':
+      return (
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="7" y="3" width="2" height="2" fill="currentColor" />
+          <rect x="7" y="7" width="2" height="6" fill="currentColor" />
+          <rect x="6" y="7" width="2" height="1" fill="currentColor" />
+          <rect x="6" y="12" width="4" height="1" fill="currentColor" />
+        </svg>
+      );
+  }
+}
+
+/** Static neutral full-body pixel-art Rider silhouette for missing Full Art */
+function FullBodySilhouette({
+  rider,
+  element,
+}: {
+  rider: RiderDefinition;
+  element: ElementId;
+}) {
+  const color = ELEMENTS[element].color;
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center px-4 text-center">
+      <svg
+        viewBox="0 0 64 112"
+        className="h-[68%] w-auto max-w-[78%] opacity-90"
+        shapeRendering="crispEdges"
+        aria-hidden="true"
+      >
+        {/* Helmet & antennae */}
+        <rect x="22" y="2" width="2" height="10" fill="#3A4354" />
+        <rect x="24" y="8" width="2" height="6" fill="#3A4354" />
+        <rect x="40" y="2" width="2" height="10" fill="#3A4354" />
+        <rect x="38" y="8" width="2" height="6" fill="#3A4354" />
+        <rect x="23" y="10" width="18" height="4" fill="#28303D" />
+        <rect x="20" y="14" width="24" height="16" fill="#202631" />
+        <rect x="22" y="30" width="20" height="5" fill="#171C24" />
+        {/* Compound eyes faint element accent */}
+        <rect x="23" y="19" width="7" height="7" fill={color} opacity="0.48" />
+        <rect x="34" y="19" width="7" height="7" fill={color} opacity="0.48" />
+        <rect x="25" y="21" width="2" height="2" fill="#E8E9ED" opacity="0.3" />
+        <rect x="36" y="21" width="2" height="2" fill="#E8E9ED" opacity="0.3" />
+        {/* Neck & torso */}
+        <rect x="26" y="35" width="12" height="4" fill="#1A1F28" />
+        <rect x="13" y="39" width="38" height="12" fill="#222731" />
+        <rect x="17" y="51" width="30" height="16" fill="#191E26" />
+        {/* Arms */}
+        <rect x="8" y="42" width="6" height="26" fill="#1A1F29" />
+        <rect x="50" y="42" width="6" height="26" fill="#1A1F29" />
+        <rect x="8" y="68" width="5" height="6" fill="#252B36" />
+        <rect x="51" y="68" width="5" height="6" fill="#252B36" />
+        {/* Belt buckle accent */}
+        <rect x="19" y="67" width="26" height="6" fill="#2D3442" />
+        <rect x="28" y="66" width="8" height="8" fill="#141820" />
+        <rect x="30" y="68" width="4" height="4" fill={color} opacity="0.55" />
+        {/* Legs & boots */}
+        <rect x="18" y="73" width="11" height="22" fill="#1B2029" />
+        <rect x="35" y="73" width="11" height="22" fill="#1B2029" />
+        <rect x="17" y="95" width="12" height="14" fill="#222833" />
+        <rect x="35" y="95" width="12" height="14" fill="#222833" />
+        <rect x="15" y="106" width="14" height="4" fill="#141820" />
+        <rect x="35" y="106" width="14" height="4" fill="#141820" />
+      </svg>
+      <div className="mt-2 font-pixel text-[10px] tracking-[0.06em] text-[#9299A6]">
+        {rider.name.toUpperCase()}
+      </div>
+      <div className="mt-1 text-[11px] text-[#9299A6]/85">
+        Full Art Not Yet Available
+      </div>
+    </div>
+  );
+}
+
+/** Static compact portrait tile for Section A vertical Rider Selector */
+function SelectorPortraitItem({
+  rider,
+  displayRarity,
+  isSelected,
+  isOwned,
+  onSelect,
+}: {
+  rider: RiderDefinition;
+  displayRarity: RarityId | null;
+  isSelected: boolean;
+  isOwned: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const src = rider.assets.portrait ?? rider.assets.fullArt;
+  const showImg = Boolean(src) && !imgFailed;
+
+  return (
+    <button
+      type="button"
+      data-selector-id={rider.id}
+      onClick={() => onSelect(rider.id)}
+      aria-pressed={isSelected}
+      aria-label={`${rider.fullName}${isOwned ? ', Owned' : ', Unowned'}`}
+      title={rider.fullName}
+      className="details-selector-btn"
+    >
+      <div className="details-selector-frame">
+        <RarityFrame
+          rarity={displayRarity}
+          size="static"
+          animated={false}
+          selected={isSelected}
+          owned={isOwned}
+          className="h-full w-full"
+        >
+          <div className="relative h-full w-full bg-[#12151B]">
+            {showImg && src ? (
+              <img
+                src={src}
+                alt={rider.name}
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className={`pixel-art h-full w-full object-contain object-bottom pt-0.5 ${
+                  !isOwned ? 'brightness-[0.6] saturate-[0.68]' : ''
+                }`}
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[#151922] px-0.5 text-center">
+                <span
+                  className="mb-0.5 h-1.5 w-3"
+                  style={{ backgroundColor: ELEMENTS[rider.element].color, opacity: 0.6 }}
+                  aria-hidden="true"
+                />
+                <span className="font-pixel text-[6px] leading-tight text-[#9299A6]">
+                  {String(rider.eraIndex).padStart(2, '0')}
+                </span>
+              </div>
+            )}
+            {!isOwned && (
+              <span className="details-selector-lock" aria-hidden="true">
+                <PixelLockIcon className="h-2.5 w-2.5" />
+              </span>
+            )}
+          </div>
+        </RarityFrame>
+      </div>
+    </button>
+  );
+}
+
+export interface RiderDetailsScreenProps {
+  riderId: string;
+  roster: PlayerRosterSaveData;
+  previewRarities: boolean;
+  onSelectRider: (riderId: string) => void;
+  onBack: () => void;
+  onOpenArchive: () => void;
+  onHome: () => void;
+  onReturnToTitle: () => void;
+}
+
+/**
+ * Phase 03.3 — RIDER DETAILS (Character Details & Hybrid Form Foundation)
+ *
+ * STRICT STATIC ARTWORK REQUIREMENT:
+ * No idle, breathing, glow, particle, transition, or rarity animations are
+ * rendered on this screen.
+ */
+export default function RiderDetailsScreen({
+  riderId,
+  roster,
+  previewRarities,
+  onSelectRider,
+  onBack,
+  onOpenArchive,
+  onHome,
+  onReturnToTitle,
+}: RiderDetailsScreenProps) {
+  const { lang } = useLanguage();
+  const t = UI_STRINGS[lang];
+  const [activeTab, setActiveTab] = useState<DetailsTabId>('STATUS');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [fullArtFailed, setFullArtFailed] = useState(false);
+  const [previewFormId, setPreviewFormId] = useState<string | null>(null);
+  const [selectedSkillSlot, setSelectedSkillSlot] = useState<SkillSlotKey>('basicAttack');
+  const [reservationOpen, setReservationOpen] = useState(false);
+
+  const selectorRef = useRef<HTMLDivElement | null>(null);
+
+  const canonicalId = resolveCanonicalRiderId(riderId);
+  const rider = RIDER_BY_ID[canonicalId] ?? RIDER_DATABASE[0];
+  const playerRecord = roster.ownedRiders[rider.id];
+  const isOwned = playerRecord?.ownershipStatus === 'OWNED';
+
+  const displayRarity = resolveDisplayRarity(rider, previewRarities);
+  const isPreviewRarity = Boolean(!rider.rarity && previewRarities && displayRarity);
+
+  const baseForm = useMemo(() => getRiderBaseForm(rider.id), [rider.id]);
+  const unlockableForms = useMemo(() => getRiderUnlockableForms(rider.id), [rider.id]);
+  const independentVariants = useMemo(() => getRiderIndependentVariants(rider.id), [rider.id]);
+
+  // Build a minimal 3-Rider team configuration from actual owned roster (starter Kuuga first)
+  const teamSlots: TeamFormationSlot[] = useMemo(() => {
+    const ownedIds = RIDER_DATABASE.filter(
+      (r) => roster.ownedRiders[r.id]?.ownershipStatus === 'OWNED'
+    ).map((r) => r.id);
+    if (ownedIds.length === 0) {
+      ownedIds.push(STARTER_RIDER_ID);
+    }
+    const slots: TeamFormationSlot[] = [];
+    for (let i = 0; i < MAX_TEAM_SIZE; i++) {
+      slots.push({
+        teamSlotId: `team_slot_${i + 1}`,
+        riderId: ownedIds[i] ?? null,
+        formId: null,
+      });
+    }
+    return slots;
+  }, [roster]);
+
+  const [reservations, setReservations] = useState<readonly SkillReservationEntry[]>(() =>
+    loadSkillReservations(teamSlots, DEFAULT_MAX_SKILL_RESERVATIONS).reservations
+  );
+
+  const handleChangeReservations = (next: SkillReservationEntry[]) => {
+    setReservations(next);
+    saveSkillReservations({
+      version: 1,
+      maxReservations: DEFAULT_MAX_SKILL_RESERVATIONS,
+      reservations: next,
+    });
+  };
+
+  // Reset per-Rider transient UI states directly when switching Riders
+  useEffect(() => {
+    setFullArtFailed(false);
+    setPreviewFormId(null);
+    setAdvancedOpen(false);
+    setSelectedSkillSlot('basicAttack');
+  }, [rider.id]);
+
+  // Scroll active selector item into view cleanly (no smooth animation)
+  useEffect(() => {
+    const container = selectorRef.current;
+    if (!container) return;
+    const btn = container.querySelector<HTMLElement>(`[data-selector-id="${rider.id}"]`);
+    btn?.scrollIntoView({ block: 'nearest' });
+  }, [rider.id]);
+
+  // Close transient panels on Escape
+  useEffect(() => {
+    if (!advancedOpen && !menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAdvancedOpen(false);
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [advancedOpen, menuOpen]);
+
+  const activePreviewForm: RiderFormDefinition | null = useMemo(() => {
+    if (!previewFormId) return null;
+    return (
+      [...unlockableForms, ...independentVariants].find((f) => f.formId === previewFormId) ??
+      null
+    );
+  }, [previewFormId, unlockableForms, independentVariants]);
+
+  const effectiveTraits = useMemo(() => {
+    if (activePreviewForm) {
+      return resolveEffectiveFormTraits(rider, activePreviewForm);
+    }
+    return {
+      element: rider.element,
+      riderClass: rider.class,
+      fullArt: rider.assets.fullArt,
+      portrait: rider.assets.portrait,
+    };
+  }, [activePreviewForm, rider]);
+
+  const backdrop = STATIC_ELEMENT_BACKDROP[effectiveTraits.element];
+  const elementMeta = ELEMENTS[effectiveTraits.element];
+  const classMeta = RIDER_CLASSES[effectiveTraits.riderClass];
+  const coreStats = useMemo(
+    () => STAT_METADATA.filter((s) => s.category === 'CORE'),
+    []
+  );
+  const advancedStats = useMemo(
+    () => STAT_METADATA.filter((s) => s.category === 'ADVANCED'),
+    []
+  );
+  const resolvedSkills = useMemo(
+    () => resolveRiderSkills(rider, activePreviewForm),
+    [activePreviewForm, rider]
+  );
+  const selectedSlotMeta =
+    SKILL_SLOT_ORDER.find((s) => s.slotKey === selectedSkillSlot) ?? SKILL_SLOT_ORDER[0];
+  const selectedSkill = resolvedSkills[selectedSkillSlot];
+  const selectedSkillAccent = getSkillSlotAccent(selectedSkillSlot, elementMeta.color);
+  const selectedSkillLevel = playerRecord?.skillLevels?.[selectedSkillSlot];
+
+  // Only load Full Art for the active Rider (never preload all 20)
+  const fullArtSrc = effectiveTraits.fullArt;
+  const showFullArt = Boolean(fullArtSrc) && !fullArtFailed;
+
+  const isPreviewingAlternate = Boolean(activePreviewForm);
+  const displayedFormName = activePreviewForm ? activePreviewForm.formName : rider.baseForm;
+
+  return (
+    <section
+      className="details-shell"
+      aria-label={`${rider.fullName} Details`}
+    >
+      {/* 1. COMPACT TOP NAVIGATION */}
+      <header className="details-topbar">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onBack}
+            className="archive-icon-btn"
+            aria-label="Back"
+            title="Back"
+          >
+            <PixelNavGlyph kind="back" />
+          </button>
+
+          <div className="min-w-0 leading-tight">
+            <h1 className="font-pixel truncate text-[11px] tracking-[0.06em] text-[#E8E9ED] sm:text-xs">
+              {t.riderDetails}
+            </h1>
+            <div className="mt-0.5 flex items-center gap-2 text-[10px] tracking-[0.1em] text-[#D4B477]">
+              <span className="truncate">{rider.fullName}</span>
+              <span aria-hidden="true" className="text-[#303642]">
+                ·
+              </span>
+              <span className="whitespace-nowrap text-[#9299A6] tabular-nums">
+                Heisei {String(rider.eraIndex).padStart(2, '0')}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <LanguageToggle />
+
+          <button
+            type="button"
+            onClick={onOpenArchive}
+            className="archive-tool-btn"
+            title={t.riderArchive}
+          >
+            <PixelNavGlyph kind="archive" />
+            <span className="hidden whitespace-nowrap sm:inline">{t.archive}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onHome}
+            className="archive-icon-btn"
+            aria-label={t.home}
+            title={t.home}
+          >
+            <PixelNavGlyph kind="home" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-expanded={menuOpen}
+            aria-label="Details menu"
+            title="Menu"
+            className={`archive-icon-btn ${menuOpen ? 'archive-tool-btn-active' : ''}`}
+          >
+            <PixelNavGlyph kind="menu" />
+          </button>
+        </div>
+      </header>
+
+      {/* Lightweight Quick Menu */}
+      {menuOpen && (
+        <div
+          className="archive-popover archive-menu-panel"
+          role="menu"
+          aria-label="Details quick menu"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenArchive();
+            }}
+            className="archive-menu-item"
+          >
+            <span>{t.riderArchive}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onHome();
+            }}
+            className="archive-menu-item"
+          >
+            <span>{t.home}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onReturnToTitle();
+            }}
+            className="archive-menu-item"
+          >
+            <span>{t.titleBtn}</span>
+          </button>
+        </div>
+      )}
+
+      {/* 2. FOUR-SECTION LANDSCAPE BODY (A ~8% | B ~17% | C ~43% | D ~32%) */}
+      <div className="details-grid">
+        {/* SECTION A — Vertical Rider Selector (All 20 Heisei Riders, Static Compact Frames) */}
+        <aside
+          ref={selectorRef}
+          className="details-section-a"
+          aria-label="Switch Rider"
+        >
+          {RIDER_DATABASE.map((entry) => {
+            const rec = roster.ownedRiders[entry.id];
+            const entryOwned = rec?.ownershipStatus === 'OWNED';
+            const entryRarity = resolveDisplayRarity(entry, previewRarities);
+            return (
+              <SelectorPortraitItem
+                key={entry.id}
+                rider={entry}
+                displayRarity={entryRarity}
+                isSelected={entry.id === rider.id}
+                isOwned={entryOwned}
+                onSelect={onSelectRider}
+              />
+            );
+          })}
+        </aside>
+
+        {/* SECTION B — Character Management Navigation (6 Tabs) */}
+        <nav className="details-section-b" aria-label="Character Management Tabs">
+          <div className="details-tab-list">
+            {MANAGEMENT_TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    if (tab.id !== 'STATUS') {
+                      setAdvancedOpen(false);
+                    }
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`details-tab-btn ${isActive ? 'details-tab-btn-active' : ''}`}
+                >
+                  <span className="details-tab-marker" aria-hidden="true" />
+                  <span className="details-tab-label-full">{t.tabs[tab.id]}</span>
+                  <span className="details-tab-label-short">{t.tabsShort[tab.id]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* SECTION C — Static Non-Chibi Full Art Centerpiece over Static Element Backdrop */}
+        <div
+          className="details-section-c"
+          style={{
+            backgroundImage: `radial-gradient(ellipse 68% 62% at 50% 48%, ${backdrop.dark} 0%, #0C0E12 78%), linear-gradient(180deg, #0C0E12 0%, ${backdrop.dark}55 58%, #0C0E12 100%)`,
+          }}
+        >
+          {/* Static crisp pixel grid accent */}
+          <div className="details-static-grid" aria-hidden="true" />
+
+          {/* Static Element decorative pixels (zero animation) */}
+          <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+            {backdrop.pixels.map((p, idx) => (
+              <span
+                key={idx}
+                style={{
+                  position: 'absolute',
+                  left: p.x,
+                  top: p.y,
+                  width: `${p.s}px`,
+                  height: `${p.s}px`,
+                  backgroundColor: backdrop.accent,
+                  opacity: p.o,
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Static Full Art (no frame around full body, preserves aspect ratio) */}
+          <div className="details-fullart-stage">
+            {showFullArt && fullArtSrc ? (
+              <img
+                src={fullArtSrc}
+                alt={`${rider.fullName} — ${displayedFormName}`}
+                draggable={false}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setFullArtFailed(true)}
+                className={`pixel-art details-fullart-img ${
+                  !isOwned ? 'brightness-[0.72] saturate-[0.78]' : ''
+                }`}
+              />
+            ) : (
+              <FullBodySilhouette rider={rider} element={effectiveTraits.element} />
+            )}
+          </div>
+
+          {/* Quiet static caption when previewing an alternate form */}
+          {isPreviewingAlternate && (
+            <div className="details-preview-notice">
+              <span>PREVIEW: {displayedFormName}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewFormId(null)}
+                className="archive-link-btn ml-2"
+              >
+                Return to Base
+              </button>
+            </div>
+          )}
+
+          {/* Static unowned read-only label */}
+          {!isOwned && (
+            <div className="details-unowned-tag" aria-label={t.notOwned}>
+              <PixelLockIcon className="h-3 w-3" />
+              <span>{t.notOwned}</span>
+            </div>
+          )}
+        </div>
+
+        {/* SECTION D — Character Information & Tab Content */}
+        <aside className="details-section-d" aria-label="Character Information">
+          {activeTab === 'STATUS' && (
+            <div className="flex h-full flex-col gap-3">
+              {/* Identity Block */}
+              <div className="details-panel-block">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[10px] tracking-[0.1em] text-[#9299A6]">
+                      <span>{rider.era}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        NO.{String(rider.eraIndex).padStart(2, '0')}
+                      </span>
+                    </div>
+                    <h2 className="font-pixel mt-1 text-xs leading-snug text-[#E8E9ED] sm:text-sm">
+                      {rider.name.toUpperCase()}
+                    </h2>
+                    <div className="mt-0.5 text-xs text-[#9299A6]">
+                      {displayedFormName}
+                    </div>
+                    {rider.title && (
+                      <div className="mt-1 text-[10px] font-medium text-[#D4B477]">
+                        {rider.title}
+                      </div>
+                    )}
+                    {rider.combatIdentity && (
+                      <div className="mt-0.5 text-[10px] text-[#9299A6]">
+                        {rider.combatIdentity}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Compact static Rarity emblem */}
+                  <div
+                    className="details-rarity-chip"
+                    style={
+                      displayRarity
+                        ? {
+                            borderColor: RARITIES[displayRarity].primaryColor,
+                            color: RARITIES[displayRarity].highlightColor,
+                          }
+                        : undefined
+                    }
+                    title={isPreviewRarity ? 'Development frame preview tier' : undefined}
+                  >
+                    <span className="font-pixel text-[8px] leading-none">
+                      {displayRarity ?? 'TBD'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Element, Class, Ownership quiet row */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+                  <span
+                    className="inline-flex items-center gap-1 font-medium"
+                    style={{ color: elementMeta.color }}
+                  >
+                    <PixelElementIcon element={effectiveTraits.element} className="h-3.5 w-3.5" />
+                    {lang === 'th' ? ELEMENT_LABELS_TH[effectiveTraits.element] : elementMeta.displayName}
+                  </span>
+                  <span aria-hidden="true" className="text-[#303642]">
+                    ·
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-medium text-[#E8E9ED]">
+                    <PixelClassIcon riderClass={effectiveTraits.riderClass} className="h-3.5 w-3.5" />
+                    {lang === 'th' ? CLASS_LABELS_TH[effectiveTraits.riderClass] : classMeta.displayName}
+                  </span>
+                  <span aria-hidden="true" className="text-[#303642]">
+                    ·
+                  </span>
+                  <span className={isOwned ? 'text-[#D4B477]' : 'text-[#9299A6]'}>
+                    {isOwned ? t.owned : t.notOwned}
+                  </span>
+                  {isPreviewRarity && (
+                    <>
+                      <span aria-hidden="true" className="text-[#303642]">
+                        ·
+                      </span>
+                      <span className="text-[10px] text-[#9299A6]">{t.framePreview}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Progression Block (Actual data only; never fabricated) */}
+              <div className="details-panel-block">
+                <div className="mb-1.5 text-[10px] font-semibold tracking-[0.08em] text-[#9299A6]">
+                  {t.progression}
+                </div>
+                {isOwned && playerRecord ? (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#9299A6]">{t.level}</span>
+                      <span className="font-pixel text-[10px] text-[#E8E9ED] tabular-nums">
+                        {playerRecord.level}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#9299A6]">{t.ascension}</span>
+                      <span className="font-medium text-[#E8E9ED] tabular-nums">
+                        Stage {playerRecord.ascensionStage}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#9299A6]">{t.exp}</span>
+                      <span className="font-medium text-[#E8E9ED] tabular-nums">
+                        {playerRecord.experience}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#9299A6]">{t.cap}</span>
+                      <span className="text-[11px] text-[#9299A6]">{t.unset}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-[#9299A6]">
+                    <PixelLockIcon className="h-3.5 w-3.5" />
+                    <span>{t.progressionUnowned}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Core Stats Block (6 Core Stats, explicitly labeled BASE STATS) */}
+              <div className="details-panel-block">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold tracking-[0.08em] text-[#D4B477]">
+                      {t.baseStats}
+                    </span>
+                    {rider.isTemporaryBalance && (
+                      <span className="text-[9px] text-[#9299A6]">({t.provisional})</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAdvancedOpen(true)}
+                    className="details-adv-btn"
+                  >
+                    <PixelNavGlyph kind="info" />
+                    <span>{t.advanced}</span>
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[#303642]/70">
+                  {coreStats.map((stat) => (
+                    <div
+                      key={stat.key}
+                      className="flex items-center justify-between py-1.5 text-xs"
+                    >
+                      <span className="text-[#9299A6]">{stat.shortLabel}</span>
+                      <span className="font-semibold text-[#E8E9ED] tabular-nums">
+                        {formatStatValue(rider.baseStats, stat.key, stat.unit)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Level Up Control (Disabled placeholder — no fake costs, no currency deduction) */}
+              <div className="mt-auto pt-1">
+                <button
+                  type="button"
+                  disabled
+                  className="details-levelup-disabled"
+                  title="Leveling system is under development"
+                >
+                  <span className="font-pixel text-[10px] tracking-[0.05em]">
+                    {t.levelUp}
+                  </span>
+                  <span className="text-[10px] text-[#9299A6]">
+                    {isOwned ? t.underDev : t.notOwned}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'SKILLS' && (
+            <div className="flex h-full flex-col gap-2.5">
+              {/* Header & Four-Slot Selector (Basic / Active / Ultimate / Passive) */}
+              <div className="details-panel-block">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold tracking-[0.08em] text-[#D4B477]">
+                    {t.abilitiesHeader}
+                  </span>
+                  <span className="text-[10px] text-[#9299A6]">
+                    {t.cooldownBased}
+                  </span>
+                </div>
+
+                <div className="skill-slot-grid mt-2.5" role="tablist" aria-label="Rider ability categories">
+                  {SKILL_SLOT_ORDER.map((slot) => {
+                    const isSelected = slot.slotKey === selectedSkillSlot;
+                    const slotSkill = resolvedSkills[slot.slotKey];
+                    const accent = getSkillSlotAccent(slot.slotKey, elementMeta.color);
+                    const slotLabel = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].label : slot.label;
+                    const slotShort = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].shortLabel : slot.shortLabel;
+                    return (
+                      <button
+                        key={slot.slotKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setSelectedSkillSlot(slot.slotKey)}
+                        style={{
+                          borderColor: isSelected ? accent : '#303642',
+                        }}
+                        className={`skill-slot-btn ${isSelected ? 'skill-slot-btn-active' : ''}`}
+                        title={slotSkill ? `${slotLabel}: ${slotSkill.skillName}` : `${slotLabel}: ${t.underDev}`}
+                      >
+                        <SkillIcon
+                          skillId={slotSkill?.skillId}
+                          skillType={slot.skillType}
+                          iconAsset={slotSkill?.iconAsset}
+                          accentColor={slotSkill ? accent : '#5A6374'}
+                          alt={slotSkill?.skillName ?? slotLabel}
+                          className="h-9 w-9 border border-[#303642]/70"
+                        />
+                        <span
+                          className="mt-1 text-[9px] font-semibold tracking-[0.03em]"
+                          style={{ color: isSelected ? '#E8E9ED' : accent }}
+                        >
+                          {slotShort}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Selected Skill Detail Panel */}
+              <div className="details-panel-block">
+                {selectedSkill ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div
+                          className="skill-detail-icon-box overflow-hidden"
+                          style={{ borderColor: selectedSkillAccent }}
+                        >
+                          <SkillIcon
+                            skillId={selectedSkill.skillId}
+                            skillType={selectedSkill.skillType}
+                            iconAsset={selectedSkill.iconAsset}
+                            accentColor={selectedSkillAccent}
+                            alt={selectedSkill.skillName}
+                            className="h-full w-full"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-[#E8E9ED]">
+                            {selectedSkill.skillName}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+                            <span
+                              className="font-semibold"
+                              style={{ color: selectedSkillAccent }}
+                            >
+                              {lang === 'th'
+                                ? SKILL_SLOT_LABELS_TH[selectedSkillSlot].label
+                                : selectedSlotMeta.label}
+                            </span>
+                            {selectedSkill.developmentStatus === 'PROVISIONAL' && (
+                              <span className="text-[#D4B477]">· {t.provisional}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {typeof selectedSkillLevel === 'number' && (
+                        <span className="shrink-0 text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                          LV.{selectedSkillLevel}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Metadata Rows: Target, Cooldown (Active/Ultimate only), Passive Trigger */}
+                    <div className="mt-2.5 divide-y divide-[#303642]/70 border-t border-[#303642]/70 text-[11px]">
+                      <div className="flex items-center justify-between py-1.5">
+                        <span className="text-[#9299A6]">{t.target}</span>
+                        <span className="font-medium text-[#E8E9ED]">
+                          {lang === 'th'
+                            ? SKILL_TARGET_LABELS_TH[selectedSkill.targetType]
+                            : SKILL_TARGET_LABELS[selectedSkill.targetType]}
+                        </span>
+                      </div>
+
+                      {selectedSkill.secondaryTargetType && (
+                        <div className="flex items-center justify-between py-1.5">
+                          <span className="text-[#9299A6]">{t.secondary}</span>
+                          <span className="font-medium text-[#E8E9ED]">
+                            {lang === 'th'
+                              ? SKILL_TARGET_LABELS_TH[selectedSkill.secondaryTargetType]
+                              : SKILL_TARGET_LABELS[selectedSkill.secondaryTargetType]}
+                          </span>
+                        </div>
+                      )}
+
+                      {(selectedSkill.skillType === 'ACTIVE_SKILL' ||
+                        selectedSkill.skillType === 'ULTIMATE_SKILL') && (
+                        <div className="flex items-center justify-between py-1.5">
+                          <span className="text-[#9299A6]">{t.cooldown}</span>
+                          <span className="font-semibold text-[#D4B477] tabular-nums">
+                            {typeof selectedSkill.cooldownSeconds === 'number'
+                              ? `${selectedSkill.cooldownSeconds}${t.secondsSuffix}`
+                              : 'TBD'}
+                          </span>
+                        </div>
+                      )}
+
+                      {typeof selectedSkill.initialCooldownSeconds === 'number' &&
+                        selectedSkill.initialCooldownSeconds > 0 && (
+                          <div className="flex items-center justify-between py-1.5">
+                            <span className="text-[#9299A6]">{t.initialCd}</span>
+                            <span className="font-medium text-[#E8E9ED] tabular-nums">
+                              {selectedSkill.initialCooldownSeconds}{t.secondsSuffix}
+                            </span>
+                          </div>
+                        )}
+
+                      {selectedSkill.skillType === 'BASIC_ATTACK' && (
+                        <div className="flex items-center justify-between py-1.5">
+                          <span className="text-[#9299A6]">{t.activation}</span>
+                          <span className="text-[#E8E9ED]">{t.autoNoCd}</span>
+                        </div>
+                      )}
+
+                      {selectedSkill.skillType === 'PASSIVE_SKILL' &&
+                        selectedSkill.passiveTrigger && (
+                          <div className="flex items-center justify-between py-1.5">
+                            <span className="text-[#9299A6]">{t.trigger}</span>
+                            <span className="font-medium text-[#A855F7]">
+                              {lang === 'th'
+                                ? PASSIVE_TRIGGER_LABELS_TH[selectedSkill.passiveTrigger]
+                                : PASSIVE_TRIGGER_LABELS[selectedSkill.passiveTrigger]}
+                            </span>
+                          </div>
+                        )}
+
+                      {selectedSkill.skillType === 'PASSIVE_SKILL' &&
+                        typeof selectedSkill.internalCooldownSeconds === 'number' && (
+                          <div className="flex items-center justify-between py-1.5">
+                            <span className="text-[#9299A6]">{t.internalCd}</span>
+                            <span className="text-[#E8E9ED] tabular-nums">
+                              {selectedSkill.internalCooldownSeconds}{t.secondsSuffix}
+                            </span>
+                          </div>
+                        )}
+
+                      {selectedSkill.skillType === 'PASSIVE_SKILL' &&
+                        typeof selectedSkill.maximumActivations === 'number' && (
+                          <div className="flex items-center justify-between py-1.5">
+                            <span className="text-[#9299A6]">{t.maxActivations}</span>
+                            <span className="text-[#E8E9ED] tabular-nums">
+                              {selectedSkill.maximumActivations}
+                            </span>
+                          </div>
+                        )}
+                    </div>
+
+                    {/* Description (Exact Thai copy when TH is active) */}
+                    <p className="mt-2.5 border-t border-[#303642]/70 pt-2.5 text-[11px] leading-relaxed text-[#E8E9ED]/92">
+                      {lang === 'th' && SKILL_DESCRIPTION_TH[selectedSkill.skillId]
+                        ? SKILL_DESCRIPTION_TH[selectedSkill.skillId]
+                        : selectedSkill.description}
+                    </p>
+
+                    {/* Passive Activation Conditions */}
+                    {selectedSkill.activationConditions.length > 0 && (
+                      <div className="mt-2 text-[10px] text-[#9299A6]">
+                        <span className="font-semibold text-[#A855F7]">{t.condition}: </span>
+                        {selectedSkill.activationConditions.join(' · ')}
+                      </div>
+                    )}
+
+                    {/* Structured Effects & Status Effect References */}
+                    {selectedSkill.effects.length > 0 && (
+                      <div className="mt-2.5 space-y-1.5 border-t border-[#303642]/70 pt-2.5">
+                        <div className="text-[10px] font-semibold tracking-[0.06em] text-[#9299A6]">
+                          {t.effects}
+                        </div>
+                        {selectedSkill.effects.map((eff, idx) => {
+                          const statusDef = eff.statusEffectId
+                            ? STATUS_EFFECT_BY_ID[eff.statusEffectId]
+                            : null;
+                          const effLabel = statusDef
+                            ? `${statusDef.statusName} (${statusDef.statusCategory})`
+                            : eff.stackMechanicName
+                              ? eff.stackMechanicName
+                              : lang === 'th'
+                                ? SKILL_EFFECT_LABELS_TH[eff.effectType]
+                                : SKILL_EFFECT_LABELS[eff.effectType];
+                          const statusDesc = statusDef
+                            ? lang === 'th' && STATUS_DESC_TH[statusDef.statusId]
+                              ? STATUS_DESC_TH[statusDef.statusId]
+                              : statusDef.description
+                            : null;
+                          return (
+                            <div
+                              key={`${eff.effectType}_${idx}`}
+                              className="skill-effect-row"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E9ED]">
+                                  {statusDef && (
+                                    <StatusIcon
+                                      category={statusDef.statusCategory}
+                                      iconAsset={statusDef.iconAsset}
+                                      alt={statusDef.statusName}
+                                      className="h-3.5 w-3.5 shrink-0"
+                                    />
+                                  )}
+                                  {effLabel}
+                                </span>
+                                {eff.scalingStat && typeof eff.scalingMultiplier === 'number' && (
+                                  <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                                    {eff.hitCount && eff.hitCount > 1
+                                      ? `${eff.hitCount}×${Math.round(eff.scalingMultiplier * 100)}% ${eff.scalingStat} (${Math.round(eff.hitCount * eff.scalingMultiplier * 100)}%)`
+                                      : `${Math.round(eff.scalingMultiplier * 100)}% ${eff.scalingStat}`}
+                                  </span>
+                                )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.flatValue === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                                      +{eff.flatValue}%
+                                    </span>
+                                  )}
+                              </div>
+
+                              {(typeof eff.activationProbability === 'number' &&
+                                eff.activationProbability < 100) ||
+                              typeof eff.durationSeconds === 'number' ||
+                              Boolean(eff.durationLabel) ||
+                              typeof eff.stackLimit === 'number' ||
+                              typeof eff.bonusCritRatePoints === 'number' ||
+                              typeof eff.defIgnorePercent === 'number' ||
+                              typeof eff.perStackScalingMultiplier === 'number' ||
+                              eff.consumesStacks ? (
+                                <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-[#9299A6] tabular-nums">
+                                  {typeof eff.activationProbability === 'number' &&
+                                    eff.activationProbability < 100 && (
+                                      <span>{t.baseChance}: {eff.activationProbability}%</span>
+                                    )}
+                                  {typeof eff.bonusCritRatePoints === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      +{eff.bonusCritRatePoints}% CRIT Rate
+                                    </span>
+                                  )}
+                                  {typeof eff.defIgnorePercent === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      Ignores {eff.defIgnorePercent}% DEF
+                                    </span>
+                                  )}
+                                  {typeof eff.perStackScalingMultiplier === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      +{Math.round(eff.perStackScalingMultiplier * 100)}% {eff.scalingStat ?? 'ATK'}/Stack
+                                      {typeof eff.maxAdditionalScalingMultiplier === 'number'
+                                        ? ` (max +${Math.round(eff.maxAdditionalScalingMultiplier * 100)}%)`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {eff.consumesStacks && (
+                                    <span className="text-[#D4B477]">
+                                      Consumes all {eff.stackMechanicName ?? 'Stacks'} (usable at 0)
+                                    </span>
+                                  )}
+                                  {typeof eff.durationSeconds === 'number' && (
+                                    <span>{t.duration}: {eff.durationSeconds}{t.secondsSuffix}</span>
+                                  )}
+                                  {!eff.durationSeconds && eff.durationLabel && (
+                                    <span>{eff.durationLabel}</span>
+                                  )}
+                                  {typeof eff.stackLimit === 'number' && (
+                                    <span>{t.maxStacks}: {eff.stackLimit}</span>
+                                  )}
+                                </div>
+                              ) : null}
+
+                              {eff.applicationRule && (
+                                <p className="mt-0.5 text-[10px] leading-snug text-[#9299A6]">
+                                  {eff.applicationRule}
+                                </p>
+                              )}
+
+                              {statusDesc && (
+                                <p className="mt-0.5 text-[10px] leading-snug text-[#9299A6]">
+                                  {statusDesc}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="py-4 text-center">
+                    <div
+                      className="mx-auto mb-2 flex h-10 w-10 items-center justify-center border border-[#303642] bg-[#12151B]"
+                    >
+                      <SkillIcon
+                        skillType={selectedSlotMeta.skillType}
+                        accentColor="#5A6374"
+                        alt={selectedSlotMeta.label}
+                        className="h-6 w-6"
+                      />
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#E8E9ED]">
+                      {lang === 'th'
+                        ? SKILL_SLOT_LABELS_TH[selectedSkillSlot].label
+                        : selectedSlotMeta.label}
+                    </div>
+                    <div className="mt-1 font-pixel text-[8px] tracking-[0.05em] text-[#9299A6]">
+                      {t.skillDataUnderDev}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Skill Reservation Launcher (3-Rider max, Active & Ultimate only) */}
+              <div className="mt-auto pt-1">
+                <button
+                  type="button"
+                  onClick={() => setReservationOpen(true)}
+                  className="skill-reservation-launch-btn"
+                >
+                  <span className="font-pixel text-[9px] tracking-[0.05em] text-[#D4B477]">
+                    {t.skillReservation}
+                  </span>
+                  <span className="text-[10px] text-[#9299A6] tabular-nums">
+                    {reservations.length}/{DEFAULT_MAX_SKILL_RESERVATIONS} {t.reservedCount}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(activeTab === 'EQUIPMENT' || activeTab === 'CREST' || activeTab === 'POTENTIAL') && (
+            <div className="details-panel-block">
+              <div className="font-pixel text-[10px] tracking-[0.06em] text-[#D4B477]">
+                {t.tabs[activeTab]}
+              </div>
+              <div className="mt-3 border-t border-[#303642] pt-3">
+                <div className="text-xs font-semibold text-[#E8E9ED]">
+                  {t.systemUnderDev}
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#9299A6]">
+                  {activeTab === 'EQUIPMENT' && t.equipmentDesc}
+                  {activeTab === 'CREST' && t.crestDesc}
+                  {activeTab === 'POTENTIAL' && t.potentialDesc}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'FORMS' && (
+            <div className="flex flex-col gap-2.5">
+              {/* 1. Current Base Form */}
+              <div className="details-panel-block">
+                <div className="mb-1.5 text-[10px] font-semibold tracking-[0.08em] text-[#D4B477]">
+                  {t.currentBaseForm}
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-[#E8E9ED]">
+                      {baseForm?.formName ?? rider.baseForm}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-[11px] text-[#9299A6]">
+                      <span
+                        className="inline-flex items-center gap-1"
+                        style={{ color: ELEMENTS[rider.element].color }}
+                      >
+                        <PixelElementIcon element={rider.element} className="h-3 w-3" />
+                        {lang === 'th' ? ELEMENT_LABELS_TH[rider.element] : ELEMENTS[rider.element].displayName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-[#E8E9ED]">
+                        <PixelClassIcon riderClass={rider.class} className="h-3 w-3" />
+                        {lang === 'th' ? CLASS_LABELS_TH[rider.class] : RIDER_CLASSES[rider.class].displayName}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-[#D4B477]">
+                    {isPreviewingAlternate ? 'Base' : 'Active'}
+                  </span>
+                </div>
+                {isPreviewingAlternate && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFormId(null)}
+                    className="archive-seg-btn mt-2"
+                  >
+                    Return to Base Preview
+                  </button>
+                )}
+              </div>
+
+              {/* 2. Unlockable Forms (shared progression with parent Rider) */}
+              <div className="details-panel-block">
+                <div className="mb-1.5 text-[10px] font-semibold tracking-[0.08em] text-[#9299A6]">
+                  {t.unlockableForms}
+                </div>
+                {unlockableForms.length > 0 ? (
+                  <div className="space-y-2">
+                    {unlockableForms.map((form) => {
+                      const isUnlocked = Boolean(
+                        isOwned && playerRecord?.unlockedForms?.includes(form.formId)
+                      );
+                      const statusLabel = isUnlocked ? 'Unlocked' : 'Locked';
+                      return (
+                        <div
+                          key={form.formId}
+                          className="border border-[#303642] bg-[#12151B] p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#E8E9ED]">
+                              {form.formName}
+                            </span>
+                            <span className="text-[10px] text-[#9299A6]">{statusLabel}</span>
+                          </div>
+                          {form.assetReferences?.fullArt && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFormId(form.formId)}
+                              className="archive-seg-btn mt-1.5"
+                            >
+                              Preview Form
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[#9299A6]">
+                    {t.additionalFormsUnderDev}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Independent Rider Variants (separate collectible Riders) */}
+              <div className="details-panel-block">
+                <div className="mb-1.5 text-[10px] font-semibold tracking-[0.08em] text-[#9299A6]">
+                  {t.independentVariants}
+                </div>
+                {independentVariants.length > 0 ? (
+                  <div className="space-y-2">
+                    {independentVariants.map((variant) => {
+                      const linkedOwned = Boolean(
+                        variant.independentRiderId &&
+                          roster.ownedRiders[variant.independentRiderId]?.ownershipStatus ===
+                            'OWNED'
+                      );
+                      return (
+                        <div
+                          key={variant.formId}
+                          className="border border-[#303642] bg-[#12151B] p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#E8E9ED]">
+                              {variant.formName}
+                            </span>
+                            <span className="text-[10px] text-[#9299A6]">
+                              {linkedOwned ? t.owned : t.notOwned}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[#9299A6]">
+                    {t.additionalFormsUnderDev}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {/* 3. ADVANCED STATS PANEL (Closable overlay, never permanently obstructs Full Art) */}
+      {advancedOpen && (
+        <div
+          className="home-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Advanced Stats"
+          onClick={() => setAdvancedOpen(false)}
+        >
+          <div
+            className="details-adv-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#303642] pb-2.5">
+              <div>
+                <h3 className="font-pixel text-[10px] tracking-[0.06em] text-[#D4B477]">
+                  {t.advancedStats}
+                </h3>
+                <div className="mt-0.5 text-[11px] text-[#9299A6]">
+                  {rider.fullName} · {t.baseStats}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen(false)}
+                className="archive-icon-btn"
+                aria-label="Close Advanced Stats"
+              >
+                <PixelNavGlyph kind="close" />
+              </button>
+            </div>
+
+            <div className="mt-3 divide-y divide-[#303642]/70">
+              {advancedStats.map((stat) => {
+                const descKey = stat.key as keyof typeof ADVANCED_STAT_DESCRIPTIONS;
+                return (
+                  <div key={stat.key} className="py-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#E8E9ED]">{stat.label}</span>
+                      <span className="font-semibold text-[#D4B477] tabular-nums">
+                        {formatStatValue(rider.baseStats, stat.key, stat.unit)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[#9299A6]">
+                      {ADVANCED_STAT_DESCRIPTIONS[descKey]}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. SKILL RESERVATION MODAL (Phase 03.4.1 — Static Dark Premium Pixel RPG) */}
+      {reservationOpen && (
+        <SkillReservationModal
+          teamSlots={teamSlots}
+          roster={roster}
+          reservations={reservations}
+          maxReservations={DEFAULT_MAX_SKILL_RESERVATIONS}
+          onChangeReservations={handleChangeReservations}
+          onClose={() => setReservationOpen(false)}
+        />
+      )}
+    </section>
+  );
+}

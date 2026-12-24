@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "PIXEL RIDER HEROES",
+  "short_name": "PIXEL RIDER",
+  "description": "A premium 2D pixel art turn-based RPG. Phase 01: Game branding and arcade title screen.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "theme_color": "#0B1020",
+  "background_color": "#0B1020",
+  "icons": [
+    {
+      "src": "/assets/aistudio/IMG_2827_68b68638.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

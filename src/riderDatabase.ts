@@ -1,0 +1,1239 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * PIXEL RIDER HEROES — Centralized Rider Database (Phase 03.1)
+ *
+ * Single authoritative source of truth for:
+ *  - 5 Primary Elements & configurable advantage matrix
+ *  - 3 Provisional Rider Classes (DPS / TANK / SUPPORT)
+ *  - Core & Advanced Stat definitions (consistent internal units)
+ *  - Immutable definitions for all 20 Heisei Kamen Riders
+ *  - Mutable player-owned progression record schema (kept strictly separate)
+ *  - Safe backward-compatible ID & skill-key migration for existing saves
+ */
+
+import { BATCH_01_SKILL_IDS, getSkillById } from './skillDatabase';
+import type { SkillDefinition, SkillSlotKey } from './skillDatabase';
+
+export type ElementId = 'FIRE' | 'WATER' | 'WIND' | 'LIGHT' | 'DARK';
+export type RiderClassId = 'DPS' | 'TANK' | 'SUPPORT';
+export type RarityId = 'SECRET' | 'UR' | 'SSR' | 'SR' | 'R';
+export type RarityEffectKey =
+  | 'prismatic_cosmic'
+  | 'crimson_flame'
+  | 'golden_radiance'
+  | 'violet_pulse'
+  | 'steel_shine';
+export type OwnershipStatus = 'OWNED' | 'UNOWNED';
+
+export interface RarityMetadata {
+  readonly id: RarityId;
+  readonly displayName: string;
+  readonly themeLabel: string;
+  readonly sortPriority: number;
+  readonly primaryColor: string;
+  readonly secondaryColor: string;
+  readonly accentColor: string;
+  readonly shadowColor: string;
+  readonly highlightColor: string;
+  readonly frameAsset: string | null;
+  readonly emblemAsset: string | null;
+  readonly effectKey: RarityEffectKey;
+  /** Relative visual complexity indicator (NOT summon rate or power multiplier) */
+  readonly animationIntensity: number;
+  readonly description: string;
+}
+
+export interface ElementMetadata {
+  readonly id: ElementId;
+  readonly displayName: string;
+  readonly color: string;
+  readonly iconKey: 'pixel_flame' | 'pixel_droplet' | 'pixel_wind' | 'pixel_sun' | 'pixel_crescent';
+  readonly description: string;
+}
+
+export interface RiderClassMetadata {
+  readonly id: RiderClassId;
+  readonly displayName: string;
+  readonly role: string;
+  readonly focus: readonly string[];
+  readonly iconKey: 'pixel_crossed_swords' | 'pixel_shield' | 'pixel_support_cross';
+  readonly description: string;
+}
+
+/**
+ * Stat internal unit contract:
+ *  - Flat integer values: hp, attack, defense, speed
+ *  - Percentage-point numbers (NOT 0..1 decimals): criticalRate (e.g. 15 = 15%),
+ *    criticalDamage (e.g. 150 = 150%), effectHitRate, effectResistance,
+ *    blockRate, healingBonus
+ *  - Energy Recovery has been removed under the revised cooldown-only combat rules.
+ */
+export interface RiderStats {
+  readonly hp: number;
+  readonly attack: number;
+  readonly defense: number;
+  readonly speed: number;
+  readonly criticalRate: number;
+  readonly criticalDamage: number;
+  readonly effectHitRate: number;
+  readonly effectResistance: number;
+  readonly blockRate: number;
+  readonly healingBonus: number;
+}
+
+export type RiderStatKey = keyof RiderStats;
+
+export interface StatMetadata {
+  readonly key: RiderStatKey;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly category: 'CORE' | 'ADVANCED';
+  readonly unit: 'FLAT' | 'PERCENT_POINTS';
+}
+
+export interface RiderStatGrowth {
+  readonly hpGrowth: number;
+  readonly attackGrowth: number;
+  readonly defenseGrowth: number;
+  readonly speedGrowth: number;
+}
+
+/**
+ * Exactly four skill slots per Rider (Phase 03.4.1).
+ * The former second Active Skill slot has been removed.
+ */
+export interface RiderSkillReferences {
+  readonly basicAttack: string | null;
+  readonly activeSkill: string | null;
+  readonly ultimateSkill: string | null;
+  readonly passiveSkill: string | null;
+}
+
+export interface RiderAssetReferences {
+  /** Transparent non-chibi Full Art PNG/WebP for Home Lobby & Character Details */
+  readonly fullArt: string | null;
+  /** Consistent portrait card art for Collection, Selection, Team Formation */
+  readonly portrait: string | null;
+  /** Transparent Chibi Pixel Art sprite sheet reserved for future Combat */
+  readonly battleSprite: string | null;
+  /** Optional skill icon references keyed by skill slot */
+  readonly skillIcons: Readonly<Record<string, string | null>>;
+  /** Iconic series location background asset path */
+  readonly lobbyBackground: string | null;
+  /** Native metadata for layout preservation */
+  readonly fullArtWidth: number | null;
+  readonly fullArtHeight: number | null;
+}
+
+export interface RiderFutureConfigReferences {
+  readonly equipment: string | null;
+  readonly crest: string | null;
+  readonly potential: string | null;
+  readonly alternateForms: readonly string[];
+}
+
+export interface RiderDefinition {
+  // Identity
+  readonly id: string;
+  readonly name: string;
+  readonly fullName: string;
+  readonly era: 'HEISEI';
+  readonly eraIndex: number;
+  readonly series: string;
+  readonly baseForm: string;
+  readonly description: string;
+  /** Optional character title & combat identity (Phase 03.4.2+) */
+  readonly title?: string;
+  readonly combatIdentity?: string;
+  // Classification
+  readonly element: ElementId;
+  readonly class: RiderClassId;
+  /** Provisional / unassigned until permanent rarity assignments are confirmed */
+  readonly rarity: RarityId | null;
+  // Base Stats & Growth (provisional centralized defaults in Phase 03.1)
+  readonly baseStats: RiderStats;
+  readonly statGrowth: RiderStatGrowth;
+  readonly isTemporaryBalance: boolean;
+  // Future References
+  readonly skills: RiderSkillReferences;
+  readonly assets: RiderAssetReferences;
+  readonly futureConfig: RiderFutureConfigReferences;
+  // Metadata helpers for future UI contracts
+  readonly locationId: string;
+  readonly locationName: string;
+  readonly isStarterRider: boolean;
+}
+
+// =============================================================================
+// HYBRID FORM SYSTEM — CORE DATA FOUNDATION (PHASE 03.3)
+// =============================================================================
+
+export type FormType = 'BASE_FORM' | 'UNLOCKABLE_FORM' | 'INDEPENDENT_VARIANT';
+
+export type FormAvailabilityStatus =
+  | 'AVAILABLE'
+  | 'COMING_SOON'
+  | 'LOCKED'
+  | 'UNLOCKED'
+  | 'EQUIPPED';
+
+/**
+ * Lightweight Form definition referencing parentRiderId by stable ID.
+ *  - BASE_FORM: Primary canonical form of an existing Rider.
+ *  - UNLOCKABLE_FORM: Shares parent Rider ownership, level, XP, rarity, equipment,
+ *    crest, and potential. Overrides are optional (null inherits parent).
+ *  - INDEPENDENT_VARIANT: Separate collectible Rider entry linked via
+ *    independentRiderId with its own ownership and progression record.
+ */
+export interface RiderFormDefinition {
+  readonly formId: string;
+  readonly parentRiderId: string;
+  readonly formName: string;
+  readonly formType: FormType;
+  readonly description: string;
+  readonly elementOverride: ElementId | null;
+  readonly classOverride: RiderClassId | null;
+  readonly statOverrides: Partial<RiderStats> | null;
+  readonly skillReferences: Partial<RiderSkillReferences> | null;
+  readonly assetReferences: Partial<RiderAssetReferences> | null;
+  readonly unlockRequirement: string | null;
+  readonly independentRiderId: string | null;
+  readonly availabilityStatus: FormAvailabilityStatus;
+}
+
+/**
+ * Mutable per-player progression state.
+ * Kept strictly separate from immutable RiderDefinition records.
+ */
+export interface PlayerRiderRecord {
+  riderId: string;
+  ownershipStatus: OwnershipStatus;
+  level: number;
+  experience: number;
+  ascensionStage: number;
+  skillLevels?: Partial<Record<keyof RiderSkillReferences, number>>;
+  equipmentReferences?: Readonly<Record<string, string | null>>;
+  crestReferences?: Readonly<Record<string, string | null>>;
+  potentialProgress?: Readonly<Record<string, number>>;
+  unlockedForms?: string[];
+}
+
+export interface PlayerRosterSaveData {
+  version: number;
+  starterRiderId: string;
+  ownedRiders: Record<string, PlayerRiderRecord>;
+}
+
+/** Shared lightweight fallback marker for missing artwork (never Base64 or broken URLs) */
+export const MISSING_ARTWORK_FALLBACK = '/assets/aistudio/IMG_2827_68b68638.png';
+export const RIDER_SAVE_STORAGE_KEY = 'prh_roster_save_v1';
+
+// =============================================================================
+// FIVE PRIMARY ELEMENTS
+// =============================================================================
+
+export const ELEMENTS: Readonly<Record<ElementId, ElementMetadata>> = {
+  FIRE: {
+    id: 'FIRE',
+    displayName: 'Fire',
+    color: '#EF4444',
+    iconKey: 'pixel_flame',
+    description: 'Aggressive flame attribute. Strong against Wind, weak against Water.',
+  },
+  WATER: {
+    id: 'WATER',
+    displayName: 'Water',
+    color: '#3B82F6',
+    iconKey: 'pixel_droplet',
+    description: 'Resilient fluid attribute. Strong against Fire, weak against Wind.',
+  },
+  WIND: {
+    id: 'WIND',
+    displayName: 'Wind',
+    color: '#22C55E',
+    iconKey: 'pixel_wind',
+    description: 'Swift gale attribute. Strong against Water, weak against Fire.',
+  },
+  LIGHT: {
+    id: 'LIGHT',
+    displayName: 'Light',
+    color: '#EAB308',
+    iconKey: 'pixel_sun',
+    description: 'Radiant solar attribute. Mutually effective against Dark.',
+  },
+  DARK: {
+    id: 'DARK',
+    displayName: 'Dark',
+    color: '#A855F7',
+    iconKey: 'pixel_crescent',
+    description: 'Shadow lunar attribute. Mutually effective against Light.',
+  },
+};
+
+export const ELEMENT_ORDER: readonly ElementId[] = ['FIRE', 'WATER', 'WIND', 'LIGHT', 'DARK'];
+
+/** Provisional configurable Element Advantage balance (not wired into combat yet) */
+export const ELEMENT_ADVANTAGE_CONFIG = {
+  multipliers: {
+    advantage: 1.2,
+    neutral: 1.0,
+    disadvantage: 0.9,
+  },
+  /** Map from attacker Element -> Elements it deals advantage damage to */
+  strongAgainst: {
+    FIRE: ['WIND'],
+    WIND: ['WATER'],
+    WATER: ['FIRE'],
+    LIGHT: ['DARK'],
+    DARK: ['LIGHT'],
+  } as Readonly<Record<ElementId, readonly ElementId[]>>,
+  /** Map from attacker Element -> Elements it deals disadvantage damage to */
+  weakAgainst: {
+    FIRE: ['WATER'],
+    WATER: ['WIND'],
+    WIND: ['FIRE'],
+    LIGHT: [],
+    DARK: [],
+  } as Readonly<Record<ElementId, readonly ElementId[]>>,
+} as const;
+
+export function getProvisionalElementMultiplier(
+  attacker: ElementId,
+  defender: ElementId
+): number {
+  if (ELEMENT_ADVANTAGE_CONFIG.strongAgainst[attacker].includes(defender)) {
+    return ELEMENT_ADVANTAGE_CONFIG.multipliers.advantage;
+  }
+  if (ELEMENT_ADVANTAGE_CONFIG.weakAgainst[attacker].includes(defender)) {
+    return ELEMENT_ADVANTAGE_CONFIG.multipliers.disadvantage;
+  }
+  return ELEMENT_ADVANTAGE_CONFIG.multipliers.neutral;
+}
+
+// =============================================================================
+// THREE PROVISIONAL RIDER CLASSES
+// =============================================================================
+
+export const RIDER_CLASSES: Readonly<Record<RiderClassId, RiderClassMetadata>> = {
+  DPS: {
+    id: 'DPS',
+    displayName: 'DPS',
+    role: 'Damage Dealer',
+    focus: ['Direct damage', 'Critical attacks', 'Offensive abilities', 'Finishing attacks'],
+    iconKey: 'pixel_crossed_swords',
+    description: 'Primary offensive specialist focused on high-impact strikes and finishers.',
+  },
+  TANK: {
+    id: 'TANK',
+    displayName: 'Tank',
+    role: 'Defender',
+    focus: ['Damage mitigation', 'Protection', 'Defensive abilities', 'Team survival'],
+    iconKey: 'pixel_shield',
+    description: 'Frontline protector built to endure hits and safeguard the squad.',
+  },
+  SUPPORT: {
+    id: 'SUPPORT',
+    displayName: 'Support',
+    role: 'Team Support',
+    focus: ['Healing', 'Buffs', 'Debuffs', 'Utility abilities'],
+    iconKey: 'pixel_support_cross',
+    description: 'Tactical ally providing healing, enhancements, debuffs, and utility.',
+  },
+};
+
+export const CLASS_ORDER: readonly RiderClassId[] = ['DPS', 'TANK', 'SUPPORT'];
+
+// =============================================================================
+// FIVE-TIER RARITY SYSTEM METADATA (PHASE 03.2)
+// =============================================================================
+
+export const RARITY_ORDER: readonly RarityId[] = ['SECRET', 'UR', 'SSR', 'SR', 'R'];
+
+/**
+ * Authoritative five-tier Rarity definitions.
+ * Note: animationIntensity represents relative visual complexity only —
+ * NOT summon rates, combat multipliers, or character power values.
+ */
+export const RARITIES: Readonly<Record<RarityId, RarityMetadata>> = {
+  SECRET: {
+    id: 'SECRET',
+    displayName: 'SECRET',
+    themeLabel: 'Prismatic Cosmic',
+    sortPriority: 5,
+    primaryColor: '#C7B6FF',
+    secondaryColor: '#A6F4EF',
+    accentColor: '#F5B8DE',
+    shadowColor: '#3A2E5C',
+    highlightColor: '#F5E7FF',
+    frameAsset: null,
+    emblemAsset: null,
+    effectKey: 'prismatic_cosmic',
+    animationIntensity: 100,
+    description: 'Iridescent rainbow and cosmic crystal frame with gentle prismatic shimmer.',
+  },
+  UR: {
+    id: 'UR',
+    displayName: 'UR',
+    themeLabel: 'Crimson Flame',
+    sortPriority: 4,
+    primaryColor: '#B91C32',
+    secondaryColor: '#EBC16B',
+    accentColor: '#EF5364',
+    shadowColor: '#4F0D18',
+    highlightColor: '#FFE4A1',
+    frameAsset: null,
+    emblemAsset: null,
+    effectKey: 'crimson_flame',
+    animationIntensity: 80,
+    description: 'Radiant crimson metallic frame with fiery gold corners and subtle embers.',
+  },
+  SSR: {
+    id: 'SSR',
+    displayName: 'SSR',
+    themeLabel: 'Golden Radiance',
+    sortPriority: 3,
+    primaryColor: '#D4A43F',
+    secondaryColor: '#F0BE59',
+    accentColor: '#FFF0B2',
+    shadowColor: '#76511F',
+    highlightColor: '#FFF0B2',
+    frameAsset: null,
+    emblemAsset: null,
+    effectKey: 'golden_radiance',
+    animationIntensity: 60,
+    description: 'Layered golden amber border with warm sunrise diagonal light sweep.',
+  },
+  SR: {
+    id: 'SR',
+    displayName: 'SR',
+    themeLabel: 'Violet Pulse',
+    sortPriority: 2,
+    primaryColor: '#9967D5',
+    secondaryColor: '#BFC7D8',
+    accentColor: '#DCC9FF',
+    shadowColor: '#6D3FA5',
+    highlightColor: '#DCC9FF',
+    frameAsset: null,
+    emblemAsset: null,
+    effectKey: 'violet_pulse',
+    animationIntensity: 30,
+    description: 'Royal purple and silver metallic frame with gentle edge pulse.',
+  },
+  R: {
+    id: 'R',
+    displayName: 'R',
+    themeLabel: 'Steel Shine',
+    sortPriority: 1,
+    primaryColor: '#659BCD',
+    secondaryColor: '#AC8564',
+    accentColor: '#A8C6E4',
+    shadowColor: '#294762',
+    highlightColor: '#A8C6E4',
+    frameAsset: null,
+    emblemAsset: null,
+    effectKey: 'steel_shine',
+    animationIntensity: 10,
+    description: 'Steel-blue metallic border with bronze corner plates and subtle sheen.',
+  },
+};
+
+export function isValidRarity(value: unknown): value is RarityId {
+  return typeof value === 'string' && value in RARITIES;
+}
+
+export function getRaritySortPriority(rarity: RarityId | null | undefined): number {
+  if (!rarity || !isValidRarity(rarity)) {
+    return 0;
+  }
+  return RARITIES[rarity].sortPriority;
+}
+
+// =============================================================================
+// STAT SYSTEM FOUNDATION & TEMPORARY DEVELOPMENT DEFAULTS
+// =============================================================================
+
+export const STAT_METADATA: readonly StatMetadata[] = [
+  { key: 'hp', label: 'HP', shortLabel: 'HP', category: 'CORE', unit: 'FLAT' },
+  { key: 'attack', label: 'Attack', shortLabel: 'ATK', category: 'CORE', unit: 'FLAT' },
+  { key: 'defense', label: 'Defense', shortLabel: 'DEF', category: 'CORE', unit: 'FLAT' },
+  { key: 'speed', label: 'Speed', shortLabel: 'SPD', category: 'CORE', unit: 'FLAT' },
+  { key: 'criticalRate', label: 'CRIT Rate', shortLabel: 'CRIT%', category: 'CORE', unit: 'PERCENT_POINTS' },
+  { key: 'criticalDamage', label: 'CRIT DMG', shortLabel: 'CDMG%', category: 'CORE', unit: 'PERCENT_POINTS' },
+  { key: 'effectHitRate', label: 'Effect Hit Rate', shortLabel: 'EHR%', category: 'ADVANCED', unit: 'PERCENT_POINTS' },
+  { key: 'effectResistance', label: 'Effect Resistance', shortLabel: 'ERES%', category: 'ADVANCED', unit: 'PERCENT_POINTS' },
+  { key: 'blockRate', label: 'Block Rate', shortLabel: 'BLK%', category: 'ADVANCED', unit: 'PERCENT_POINTS' },
+  { key: 'healingBonus', label: 'Healing Bonus', shortLabel: 'HEAL%', category: 'ADVANCED', unit: 'PERCENT_POINTS' },
+];
+
+/**
+ * TEMPORARY development default stats by Class.
+ * Final individual Rider balance is intentionally deferred to a later phase.
+ */
+export const TEMPORARY_CLASS_BASE_STATS: Readonly<Record<RiderClassId, RiderStats>> = {
+  DPS: {
+    hp: 950,
+    attack: 160,
+    defense: 75,
+    speed: 108,
+    criticalRate: 15,
+    criticalDamage: 150,
+    effectHitRate: 0,
+    effectResistance: 0,
+    blockRate: 0,
+    healingBonus: 0,
+  },
+  TANK: {
+    hp: 1350,
+    attack: 105,
+    defense: 130,
+    speed: 96,
+    criticalRate: 8,
+    criticalDamage: 140,
+    effectHitRate: 10,
+    effectResistance: 15,
+    blockRate: 20,
+    healingBonus: 0,
+  },
+  SUPPORT: {
+    hp: 1080,
+    attack: 115,
+    defense: 95,
+    speed: 112,
+    criticalRate: 10,
+    criticalDamage: 140,
+    effectHitRate: 15,
+    effectResistance: 10,
+    blockRate: 5,
+    healingBonus: 15,
+  },
+};
+
+export const TEMPORARY_CLASS_STAT_GROWTH: Readonly<Record<RiderClassId, RiderStatGrowth>> = {
+  DPS: { hpGrowth: 68, attackGrowth: 14, defenseGrowth: 6, speedGrowth: 1 },
+  TANK: { hpGrowth: 104, attackGrowth: 9, defenseGrowth: 12, speedGrowth: 1 },
+  SUPPORT: { hpGrowth: 82, attackGrowth: 10, defenseGrowth: 8, speedGrowth: 1 },
+};
+
+const EMPTY_SKILLS: RiderSkillReferences = {
+  basicAttack: null,
+  activeSkill: null,
+  ultimateSkill: null,
+  passiveSkill: null,
+};
+
+const EMPTY_FUTURE_CONFIG: RiderFutureConfigReferences = {
+  equipment: null,
+  crest: null,
+  potential: null,
+  alternateForms: [],
+};
+
+function createRider(seed: {
+  id: string;
+  name: string;
+  fullName: string;
+  eraIndex: number;
+  series: string;
+  baseForm: string;
+  element: ElementId;
+  class: RiderClassId;
+  rarity?: RarityId | null;
+  baseStats?: RiderStats;
+  title?: string;
+  combatIdentity?: string;
+  locationId: string;
+  locationName: string;
+  description?: string;
+  skills?: Partial<RiderSkillReferences>;
+  assets?: Partial<RiderAssetReferences>;
+  isStarterRider?: boolean;
+}): RiderDefinition {
+  return {
+    id: seed.id,
+    name: seed.name,
+    fullName: seed.fullName,
+    era: 'HEISEI',
+    eraIndex: seed.eraIndex,
+    series: seed.series,
+    baseForm: seed.baseForm,
+    description: seed.description ?? '',
+    title: seed.title,
+    combatIdentity: seed.combatIdentity,
+    element: seed.element,
+    class: seed.class,
+    rarity: seed.rarity ?? null,
+    baseStats: seed.baseStats ? { ...seed.baseStats } : { ...TEMPORARY_CLASS_BASE_STATS[seed.class] },
+    statGrowth: { ...TEMPORARY_CLASS_STAT_GROWTH[seed.class] },
+    isTemporaryBalance: true,
+    skills: seed.skills ? { ...EMPTY_SKILLS, ...seed.skills } : EMPTY_SKILLS,
+    assets: {
+      fullArt: seed.assets?.fullArt ?? null,
+      portrait: seed.assets?.portrait ?? null,
+      battleSprite: seed.assets?.battleSprite ?? null,
+      skillIcons: seed.assets?.skillIcons ?? {},
+      lobbyBackground: seed.assets?.lobbyBackground ?? null,
+      fullArtWidth: seed.assets?.fullArtWidth ?? null,
+      fullArtHeight: seed.assets?.fullArtHeight ?? null,
+    },
+    futureConfig: EMPTY_FUTURE_CONFIG,
+    locationId: seed.locationId,
+    locationName: seed.locationName,
+    isStarterRider: seed.isStarterRider ?? false,
+  };
+}
+
+// =============================================================================
+// AUTHORITATIVE 20 HEISEI KAMEN RIDERS DATABASE
+// =============================================================================
+
+export const RIDER_DATABASE: readonly RiderDefinition[] = [
+  createRider({
+    id: 'heisei_01_kuuga',
+    name: 'Kuuga',
+    fullName: 'Kamen Rider Kuuga',
+    eraIndex: 1,
+    series: 'Kamen Rider Kuuga',
+    baseForm: 'Mighty Form',
+    title: 'The Ancient Warrior',
+    combatIdentity: 'Sustained Single-Target Damage',
+    element: 'FIRE',
+    class: 'DPS',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1350,
+      attack: 155,
+      defense: 105,
+      speed: 100,
+      criticalRate: 15,
+      criticalDamage: 150,
+      effectHitRate: 10,
+      effectResistance: 10,
+      blockRate: 5,
+      healingBonus: 0,
+    },
+    locationId: 'kuuga-burning-church',
+    locationName: 'Burning Church',
+    description: 'The warrior of ancient flames fighting to protect smiles.',
+    isStarterRider: true,
+    skills: BATCH_01_SKILL_IDS.kuuga,
+    assets: {
+      fullArt: '/assets/kuuga_mighty_transparent.png',
+      portrait: '/assets/kuuga_mighty_transparent.png',
+      lobbyBackground: '/src/assets/images/kuuga_burning_church_bg_1798126402455.jpg',
+      fullArtWidth: 690,
+      fullArtHeight: 1118,
+    },
+  }),
+  createRider({
+    id: 'heisei_02_agito',
+    name: 'Agito',
+    fullName: 'Kamen Rider Agito',
+    eraIndex: 2,
+    series: 'Kamen Rider Agito',
+    baseForm: 'Ground Form',
+    title: 'The Evolving Light',
+    combatIdentity: 'Protection Tank',
+    element: 'LIGHT',
+    class: 'TANK',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1850,
+      attack: 105,
+      defense: 165,
+      speed: 85,
+      criticalRate: 5,
+      criticalDamage: 150,
+      effectHitRate: 5,
+      effectResistance: 25,
+      blockRate: 20,
+      healingBonus: 0,
+    },
+    skills: BATCH_01_SKILL_IDS.agito,
+    locationId: 'shoichis-house',
+    locationName: "Shoichi's House",
+  }),
+  createRider({
+    id: 'heisei_03_ryuki',
+    name: 'Ryuki',
+    fullName: 'Kamen Rider Ryuki',
+    eraIndex: 3,
+    series: 'Kamen Rider Ryuki',
+    baseForm: 'Base Form',
+    title: 'The Crimson Dragon',
+    combatIdentity: 'AoE Burn Damage',
+    element: 'FIRE',
+    class: 'DPS',
+    rarity: 'SR',
+    baseStats: {
+      hp: 1180,
+      attack: 140,
+      defense: 85,
+      speed: 95,
+      criticalRate: 10,
+      criticalDamage: 150,
+      effectHitRate: 20,
+      effectResistance: 5,
+      blockRate: 5,
+      healingBonus: 0,
+    },
+    skills: BATCH_01_SKILL_IDS.ryuki,
+    locationId: 'mirror-world',
+    locationName: 'Mirror World',
+  }),
+  createRider({
+    id: 'heisei_04_faiz',
+    name: 'Faiz',
+    fullName: 'Kamen Rider Faiz',
+    eraIndex: 4,
+    series: 'Kamen Rider 555',
+    baseForm: 'Base Form',
+    title: 'The Photon Striker',
+    combatIdentity: 'Critical Burst Damage',
+    element: 'WIND',
+    class: 'DPS',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1150,
+      attack: 165,
+      defense: 80,
+      speed: 120,
+      criticalRate: 25,
+      criticalDamage: 175,
+      effectHitRate: 5,
+      effectResistance: 5,
+      blockRate: 0,
+      healingBonus: 0,
+    },
+    skills: BATCH_01_SKILL_IDS.faiz,
+    locationId: 'kikuchi-cleaning',
+    locationName: 'Kikuchi Cleaning',
+  }),
+  createRider({
+    id: 'heisei_05_blade',
+    name: 'Blade',
+    fullName: 'Kamen Rider Blade',
+    eraIndex: 5,
+    series: 'Kamen Rider Blade',
+    baseForm: 'Base Form',
+    title: 'The Undead Swordsman',
+    combatIdentity: 'Stack-Based Combo Damage',
+    element: 'WATER',
+    class: 'DPS',
+    rarity: 'SR',
+    baseStats: {
+      hp: 1250,
+      attack: 145,
+      defense: 100,
+      speed: 105,
+      criticalRate: 15,
+      criticalDamage: 150,
+      effectHitRate: 15,
+      effectResistance: 10,
+      blockRate: 10,
+      healingBonus: 0,
+    },
+    skills: BATCH_01_SKILL_IDS.blade,
+    locationId: 'board-laboratory',
+    locationName: 'BOARD Laboratory',
+  }),
+  createRider({ id: 'heisei_06_hibiki', name: 'Hibiki', fullName: 'Kamen Rider Hibiki', eraIndex: 6, series: 'Kamen Rider Hibiki', baseForm: 'Hibiki', element: 'DARK', class: 'SUPPORT', locationId: 'tachibana', locationName: 'Tachibana' }),
+  createRider({ id: 'heisei_07_kabuto', name: 'Kabuto', fullName: 'Kamen Rider Kabuto', eraIndex: 7, series: 'Kamen Rider Kabuto', baseForm: 'Rider Form', element: 'WIND', class: 'DPS', locationId: 'bistro-la-salle', locationName: 'Bistro La Salle' }),
+  createRider({ id: 'heisei_08_den_o', name: 'Den-O', fullName: 'Kamen Rider Den-O', eraIndex: 8, series: 'Kamen Rider Den-O', baseForm: 'Sword Form', element: 'WATER', class: 'SUPPORT', locationId: 'denliner', locationName: 'DenLiner' }),
+  createRider({ id: 'heisei_09_kiva', name: 'Kiva', fullName: 'Kamen Rider Kiva', eraIndex: 9, series: 'Kamen Rider Kiva', baseForm: 'Kiva Form', element: 'DARK', class: 'DPS', locationId: 'castle-doran', locationName: 'Castle Doran' }),
+  createRider({ id: 'heisei_10_decade', name: 'Decade', fullName: 'Kamen Rider Decade', eraIndex: 10, series: 'Kamen Rider Decade', baseForm: 'Decade', element: 'LIGHT', class: 'DPS', locationId: 'hikari-photo-studio', locationName: 'Hikari Photo Studio' }),
+  createRider({ id: 'heisei_11_w', name: 'W', fullName: 'Kamen Rider W', eraIndex: 11, series: 'Kamen Rider W', baseForm: 'CycloneJoker', element: 'WIND', class: 'SUPPORT', locationId: 'fuuto-city', locationName: 'Fuuto City' }),
+  createRider({ id: 'heisei_12_ooo', name: 'OOO', fullName: 'Kamen Rider OOO', eraIndex: 12, series: 'Kamen Rider OOO', baseForm: 'TaToBa Combo', element: 'LIGHT', class: 'DPS', locationId: 'cous-coussier', locationName: 'Cous Coussier' }),
+  createRider({ id: 'heisei_13_fourze', name: 'Fourze', fullName: 'Kamen Rider Fourze', eraIndex: 13, series: 'Kamen Rider Fourze', baseForm: 'Base States', element: 'LIGHT', class: 'TANK', locationId: 'rabbit-hatch', locationName: 'Rabbit Hatch' }),
+  createRider({ id: 'heisei_14_wizard', name: 'Wizard', fullName: 'Kamen Rider Wizard', eraIndex: 14, series: 'Kamen Rider Wizard', baseForm: 'Flame Style', element: 'FIRE', class: 'SUPPORT', locationId: 'omokagedo', locationName: 'Omokagedo' }),
+  createRider({ id: 'heisei_15_gaim', name: 'Gaim', fullName: 'Kamen Rider Gaim', eraIndex: 15, series: 'Kamen Rider Gaim', baseForm: 'Orange Arms', element: 'FIRE', class: 'TANK', locationId: 'helheim-forest', locationName: 'Helheim Forest' }),
+  createRider({ id: 'heisei_16_drive', name: 'Drive', fullName: 'Kamen Rider Drive', eraIndex: 16, series: 'Kamen Rider Drive', baseForm: 'Type Speed', element: 'WIND', class: 'DPS', locationId: 'drive-pit', locationName: 'Drive Pit' }),
+  createRider({ id: 'heisei_17_ghost', name: 'Ghost', fullName: 'Kamen Rider Ghost', eraIndex: 17, series: 'Kamen Rider Ghost', baseForm: 'Ore Damashii', element: 'DARK', class: 'SUPPORT', locationId: 'daitenku-temple', locationName: 'Daitenku Temple' }),
+  createRider({ id: 'heisei_18_ex_aid', name: 'Ex-Aid', fullName: 'Kamen Rider Ex-Aid', eraIndex: 18, series: 'Kamen Rider Ex-Aid', baseForm: 'Action Gamer Level 2', element: 'LIGHT', class: 'SUPPORT', locationId: 'cr-center', locationName: 'CR Center' }),
+  createRider({ id: 'heisei_19_build', name: 'Build', fullName: 'Kamen Rider Build', eraIndex: 19, series: 'Kamen Rider Build', baseForm: 'RabbitTank', element: 'WATER', class: 'TANK', locationId: 'nascita-laboratory', locationName: 'Nascita Laboratory' }),
+  createRider({ id: 'heisei_20_zi_o', name: 'Zi-O', fullName: 'Kamen Rider Zi-O', eraIndex: 20, series: 'Kamen Rider Zi-O', baseForm: 'Zi-O', element: 'DARK', class: 'TANK', locationId: 'kujigojido', locationName: 'Kujigojido' }),
+];
+
+/** Fast O(1) lookup table keyed by stable Rider ID */
+export const RIDER_BY_ID: Readonly<Record<string, RiderDefinition>> = Object.fromEntries(
+  RIDER_DATABASE.map((rider) => [rider.id, rider])
+);
+
+/** Legacy ID migration map preserving compatibility with Phase 02 saves */
+const LEGACY_RIDER_ID_MAP: Readonly<Record<string, string>> = {
+  kuuga: 'heisei_01_kuuga',
+};
+
+export function resolveCanonicalRiderId(id: string | undefined | null): string {
+  if (!id) {
+    return 'heisei_01_kuuga';
+  }
+  if (RIDER_BY_ID[id]) {
+    return id;
+  }
+  return LEGACY_RIDER_ID_MAP[id] ?? 'heisei_01_kuuga';
+}
+
+export function getRiderById(id: string | undefined | null): RiderDefinition | undefined {
+  if (!id) {
+    return undefined;
+  }
+  const canonical = LEGACY_RIDER_ID_MAP[id] ?? id;
+  return RIDER_BY_ID[canonical];
+}
+
+export function getRiderAssetOrFallback(
+  path: string | null | undefined
+): string {
+  return path && path.trim().length > 0 ? path : MISSING_ARTWORK_FALLBACK;
+}
+
+// =============================================================================
+// PLAYER-OWNED RIDER SAVE HELPERS (STARTER: KUUGA ONLY)
+// =============================================================================
+
+export const STARTER_RIDER_ID = 'heisei_01_kuuga';
+
+export function createDefaultStarterRoster(): PlayerRosterSaveData {
+  return {
+    version: 1,
+    starterRiderId: STARTER_RIDER_ID,
+    ownedRiders: {
+      [STARTER_RIDER_ID]: {
+        riderId: STARTER_RIDER_ID,
+        ownershipStatus: 'OWNED',
+        level: 1,
+        experience: 0,
+        ascensionStage: 0,
+        unlockedForms: ['Mighty Form'],
+      },
+    },
+  };
+}
+
+/**
+ * Non-destructive backward-compatible save loader.
+ * Preserves existing owned Riders and maps legacy IDs without granting all 20 Riders.
+ */
+export function loadPlayerRoster(): PlayerRosterSaveData {
+  if (typeof window === 'undefined') {
+    return createDefaultStarterRoster();
+  }
+  try {
+    const raw = window.localStorage.getItem(RIDER_SAVE_STORAGE_KEY);
+    if (!raw) {
+      return createDefaultStarterRoster();
+    }
+    const parsed = JSON.parse(raw) as Partial<PlayerRosterSaveData>;
+    const migrated: Record<string, PlayerRiderRecord> = {};
+    if (parsed.ownedRiders && typeof parsed.ownedRiders === 'object') {
+      for (const [key, record] of Object.entries(parsed.ownedRiders)) {
+        const canonicalId = resolveCanonicalRiderId(record?.riderId ?? key);
+        if (!RIDER_BY_ID[canonicalId]) {
+          continue;
+        }
+        const rawSkillLevels = record?.skillLevels as Record<string, unknown> | undefined;
+        let migratedSkillLevels: Partial<Record<SkillSlotKey, number>> | undefined;
+        if (rawSkillLevels && typeof rawSkillLevels === 'object') {
+          const nextLevels: Partial<Record<SkillSlotKey, number>> = {};
+          if (typeof rawSkillLevels.basicAttack === 'number' && Number.isFinite(rawSkillLevels.basicAttack)) {
+            nextLevels.basicAttack = rawSkillLevels.basicAttack;
+          }
+          const activeLvl =
+            typeof rawSkillLevels.activeSkill === 'number'
+              ? rawSkillLevels.activeSkill
+              : rawSkillLevels.activeSkill1;
+          if (typeof activeLvl === 'number' && Number.isFinite(activeLvl)) {
+            nextLevels.activeSkill = activeLvl;
+          }
+          const ultLvl =
+            typeof rawSkillLevels.ultimateSkill === 'number'
+              ? rawSkillLevels.ultimateSkill
+              : rawSkillLevels.ultimate;
+          if (typeof ultLvl === 'number' && Number.isFinite(ultLvl)) {
+            nextLevels.ultimateSkill = ultLvl;
+          }
+          if (typeof rawSkillLevels.passiveSkill === 'number' && Number.isFinite(rawSkillLevels.passiveSkill)) {
+            nextLevels.passiveSkill = rawSkillLevels.passiveSkill;
+          }
+          if (Object.keys(nextLevels).length > 0) {
+            migratedSkillLevels = nextLevels;
+          }
+        }
+        migrated[canonicalId] = {
+          riderId: canonicalId,
+          ownershipStatus: record?.ownershipStatus === 'OWNED' ? 'OWNED' : 'UNOWNED',
+          level: Number.isFinite(record?.level) && (record?.level as number) >= 1 ? (record.level as number) : 1,
+          experience: Number.isFinite(record?.experience) && (record?.experience as number) >= 0 ? (record.experience as number) : 0,
+          ascensionStage: Number.isFinite(record?.ascensionStage) && (record?.ascensionStage as number) >= 0 ? (record.ascensionStage as number) : 0,
+          skillLevels: migratedSkillLevels,
+          equipmentReferences: record?.equipmentReferences,
+          crestReferences: record?.crestReferences,
+          potentialProgress: record?.potentialProgress,
+          unlockedForms: Array.isArray(record?.unlockedForms) ? record.unlockedForms : undefined,
+        };
+      }
+    }
+    if (!migrated[STARTER_RIDER_ID]) {
+      migrated[STARTER_RIDER_ID] = createDefaultStarterRoster().ownedRiders[STARTER_RIDER_ID];
+    }
+    return {
+      version: 1,
+      starterRiderId: STARTER_RIDER_ID,
+      ownedRiders: migrated,
+    };
+  } catch {
+    return createDefaultStarterRoster();
+  }
+}
+
+// =============================================================================
+// VALIDATION UTILITIES
+// =============================================================================
+
+export function validateRiderStats(stats: RiderStats): string[] {
+  const errors: string[] = [];
+  for (const meta of STAT_METADATA) {
+    const value = stats[meta.key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      errors.push(`Invalid non-finite stat ${meta.key}`);
+      continue;
+    }
+    if (value < 0) {
+      errors.push(`Negative stat ${meta.key}: ${value}`);
+    }
+  }
+  return errors;
+}
+
+export interface DatabaseValidationReport {
+  valid: boolean;
+  totalRiders: number;
+  elementCounts: Record<ElementId, number>;
+  classCounts: Record<RiderClassId, number>;
+  errors: string[];
+}
+
+export function validateRiderDatabase(): DatabaseValidationReport {
+  const errors: string[] = [];
+  const seenIds = new Set<string>();
+  const elementCounts: Record<ElementId, number> = {
+    FIRE: 0,
+    WATER: 0,
+    WIND: 0,
+    LIGHT: 0,
+    DARK: 0,
+  };
+  const classCounts: Record<RiderClassId, number> = {
+    DPS: 0,
+    TANK: 0,
+    SUPPORT: 0,
+  };
+
+  for (const rider of RIDER_DATABASE) {
+    if (seenIds.has(rider.id)) {
+      errors.push(`Duplicate Rider ID: ${rider.id}`);
+    }
+    seenIds.add(rider.id);
+
+    if (!(rider.element in ELEMENTS)) {
+      errors.push(`Invalid Element "${rider.element}" on ${rider.id}`);
+    } else {
+      elementCounts[rider.element]++;
+    }
+
+    if (!(rider.class in RIDER_CLASSES)) {
+      errors.push(`Invalid Class "${rider.class}" on ${rider.id}`);
+    } else {
+      classCounts[rider.class]++;
+    }
+
+    if (rider.rarity !== null && !isValidRarity(rider.rarity)) {
+      errors.push(`Invalid Rarity "${String(rider.rarity)}" on ${rider.id}`);
+    }
+
+    for (const statError of validateRiderStats(rider.baseStats)) {
+      errors.push(`${rider.id}: ${statError}`);
+    }
+
+    const growthValues = Object.values(rider.statGrowth);
+    if (growthValues.some((v) => !Number.isFinite(v) || v < 0)) {
+      errors.push(`${rider.id}: invalid statGrowth value`);
+    }
+  }
+
+  if (RIDER_DATABASE.length !== 20) {
+    errors.push(`Expected 20 Heisei Riders, found ${RIDER_DATABASE.length}`);
+  }
+  const expectedElements: Record<ElementId, number> = {
+    FIRE: 4,
+    WATER: 3,
+    WIND: 4,
+    LIGHT: 5,
+    DARK: 4,
+  };
+  for (const el of ELEMENT_ORDER) {
+    if (elementCounts[el] !== expectedElements[el]) {
+      errors.push(`Expected ${expectedElements[el]} ${el} Riders, found ${elementCounts[el]}`);
+    }
+  }
+  if (classCounts.DPS !== 9) errors.push(`Expected 9 DPS Riders, found ${classCounts.DPS}`);
+  if (classCounts.TANK !== 5) errors.push(`Expected 5 TANK Riders, found ${classCounts.TANK}`);
+  if (classCounts.SUPPORT !== 6) errors.push(`Expected 6 SUPPORT Riders, found ${classCounts.SUPPORT}`);
+
+  if (RIDER_BY_ID.heisei_02_agito?.element !== 'LIGHT') {
+    errors.push('Agito must be LIGHT');
+  }
+  if (RIDER_BY_ID.heisei_03_ryuki?.element !== 'FIRE') {
+    errors.push('Ryuki must be FIRE');
+  }
+  if (RIDER_BY_ID.heisei_06_hibiki?.element !== 'DARK') {
+    errors.push('Hibiki must be DARK');
+  }
+
+  return {
+    valid: errors.length === 0,
+    totalRiders: RIDER_DATABASE.length,
+    elementCounts,
+    classCounts,
+    errors,
+  };
+}
+
+// =============================================================================
+// HYBRID FORM REGISTRY, STAT DESCRIPTIONS & VALIDATION (PHASE 03.3)
+// =============================================================================
+
+export const ADVANCED_STAT_DESCRIPTIONS: Readonly<
+  Record<
+    'effectHitRate' | 'effectResistance' | 'blockRate' | 'healingBonus',
+    string
+  >
+> = {
+  effectHitRate: 'Improves chance to land debuffs and status effects when skills apply them.',
+  effectResistance: 'Reduces chance of being afflicted by enemy debuffs and status effects.',
+  blockRate: 'Chance to reduce incoming damage with a defensive guard.',
+  healingBonus: 'Increases HP restored by healing skills performed by this Rider.',
+};
+
+/**
+ * Derived registry containing only confirmed BASE_FORM records for the 20
+ * existing Heisei Riders. No unconfirmed Unlockable Forms or Independent
+ * Rider Variants are registered as playable entries in Phase 03.3.
+ */
+export const RIDER_FORMS: readonly RiderFormDefinition[] = RIDER_DATABASE.map(
+  (rider) => ({
+    formId: `form_${rider.id}_base`,
+    parentRiderId: rider.id,
+    formName: rider.baseForm,
+    formType: 'BASE_FORM',
+    description: rider.description,
+    elementOverride: null,
+    classOverride: null,
+    statOverrides: null,
+    skillReferences: null,
+    assetReferences: null,
+    unlockRequirement: null,
+    independentRiderId: null,
+    availabilityStatus: 'AVAILABLE',
+  })
+);
+
+export function getRiderForms(
+  riderId: string,
+  forms: readonly RiderFormDefinition[] = RIDER_FORMS
+): RiderFormDefinition[] {
+  return forms.filter((f) => f.parentRiderId === riderId);
+}
+
+export function getRiderBaseForm(
+  riderId: string,
+  forms: readonly RiderFormDefinition[] = RIDER_FORMS
+): RiderFormDefinition | undefined {
+  return forms.find(
+    (f) => f.parentRiderId === riderId && f.formType === 'BASE_FORM'
+  );
+}
+
+export function getRiderUnlockableForms(
+  riderId: string,
+  forms: readonly RiderFormDefinition[] = RIDER_FORMS
+): RiderFormDefinition[] {
+  return forms.filter(
+    (f) => f.parentRiderId === riderId && f.formType === 'UNLOCKABLE_FORM'
+  );
+}
+
+export function getRiderIndependentVariants(
+  riderId: string,
+  forms: readonly RiderFormDefinition[] = RIDER_FORMS
+): RiderFormDefinition[] {
+  return forms.filter(
+    (f) => f.parentRiderId === riderId && f.formType === 'INDEPENDENT_VARIANT'
+  );
+}
+
+/**
+ * Resolves effective display traits for a Form.
+ * UNLOCKABLE_FORM / BASE_FORM inherit parent Rider Element/Class when override is null.
+ * INDEPENDENT_VARIANT reads its own Rider entry when linked.
+ */
+export function resolveEffectiveFormTraits(
+  parentRider: RiderDefinition,
+  form: RiderFormDefinition
+): {
+  element: ElementId;
+  riderClass: RiderClassId;
+  fullArt: string | null;
+  portrait: string | null;
+} {
+  if (
+    form.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+  ) {
+    const variant = RIDER_BY_ID[form.independentRiderId];
+    return {
+      element: variant.element,
+      riderClass: variant.class,
+      fullArt: form.assetReferences?.fullArt ?? variant.assets.fullArt,
+      portrait: form.assetReferences?.portrait ?? variant.assets.portrait,
+    };
+  }
+  return {
+    element: form.elementOverride ?? parentRider.element,
+    riderClass: form.classOverride ?? parentRider.class,
+    fullArt: form.assetReferences?.fullArt ?? parentRider.assets.fullArt,
+    portrait: form.assetReferences?.portrait ?? parentRider.assets.portrait,
+  };
+}
+
+/**
+ * Resolves the four Skill slots (IDs + definitions) for a Rider and optional active Form.
+ *  - UNLOCKABLE_FORM: inherits parent Rider skill slots unless overridden by form.skillReferences.
+ *  - INDEPENDENT_VARIANT: resolves against the linked independent Rider definition.
+ */
+export function resolveRiderSkills(
+  parentRider: RiderDefinition,
+  form?: RiderFormDefinition | null
+): Record<SkillSlotKey, SkillDefinition | null> {
+  const sourceRider =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? RIDER_BY_ID[form.independentRiderId]
+      : parentRider;
+  const overrides = form?.skillReferences ?? null;
+  const basicId = overrides?.basicAttack ?? sourceRider.skills.basicAttack;
+  const activeId = overrides?.activeSkill ?? sourceRider.skills.activeSkill;
+  const ultimateId = overrides?.ultimateSkill ?? sourceRider.skills.ultimateSkill;
+  const passiveId = overrides?.passiveSkill ?? sourceRider.skills.passiveSkill;
+
+  return {
+    basicAttack: getSkillById(basicId) ?? null,
+    activeSkill: getSkillById(activeId) ?? null,
+    ultimateSkill: getSkillById(ultimateId) ?? null,
+    passiveSkill: getSkillById(passiveId) ?? null,
+  };
+}
+
+export interface HybridFormValidationReport {
+  valid: boolean;
+  totalForms: number;
+  baseForms: number;
+  unlockableForms: number;
+  independentVariants: number;
+  errors: string[];
+}
+
+/**
+ * Validates Hybrid Form definitions against:
+ *  - Duplicate formId
+ *  - Missing / invalid parentRiderId
+ *  - Circular independentRiderId <-> parentRiderId references
+ *  - Invalid elementOverride or classOverride values
+ *  - Missing independentRiderId on INDEPENDENT_VARIANT
+ *  - Self-referencing independent variants (prevents incorrect ownership inheritance)
+ */
+export function validateHybridForms(
+  forms: readonly RiderFormDefinition[] = RIDER_FORMS,
+  ridersById: Readonly<Record<string, RiderDefinition>> = RIDER_BY_ID
+): HybridFormValidationReport {
+  const errors: string[] = [];
+  const seenFormIds = new Set<string>();
+  const variantLinks = new Map<string, string>();
+  let baseForms = 0;
+  let unlockableForms = 0;
+  let independentVariants = 0;
+
+  for (const form of forms) {
+    if (seenFormIds.has(form.formId)) {
+      errors.push(`Duplicate formId: ${form.formId}`);
+    }
+    seenFormIds.add(form.formId);
+
+    if (!ridersById[form.parentRiderId]) {
+      errors.push(`Form ${form.formId}: invalid parentRiderId "${form.parentRiderId}"`);
+    }
+
+    if (form.elementOverride !== null && !(form.elementOverride in ELEMENTS)) {
+      errors.push(`Form ${form.formId}: invalid elementOverride "${form.elementOverride}"`);
+    }
+
+    if (form.classOverride !== null && !(form.classOverride in RIDER_CLASSES)) {
+      errors.push(`Form ${form.formId}: invalid classOverride "${form.classOverride}"`);
+    }
+
+    if (form.formType === 'BASE_FORM') {
+      baseForms++;
+      if (form.independentRiderId !== null) {
+        errors.push(`BASE_FORM ${form.formId} must not reference independentRiderId`);
+      }
+    } else if (form.formType === 'UNLOCKABLE_FORM') {
+      unlockableForms++;
+      if (form.independentRiderId !== null) {
+        errors.push(`UNLOCKABLE_FORM ${form.formId} must share parent Rider and not set independentRiderId`);
+      }
+    } else if (form.formType === 'INDEPENDENT_VARIANT') {
+      independentVariants++;
+      if (!form.independentRiderId) {
+        errors.push(`INDEPENDENT_VARIANT ${form.formId} requires independentRiderId`);
+      } else if (form.independentRiderId === form.parentRiderId) {
+        errors.push(`INDEPENDENT_VARIANT ${form.formId} cannot reference its own parentRiderId`);
+      } else if (!ridersById[form.independentRiderId]) {
+        errors.push(
+          `INDEPENDENT_VARIANT ${form.formId}: invalid independentRiderId "${form.independentRiderId}"`
+        );
+      } else {
+        variantLinks.set(form.independentRiderId, form.parentRiderId);
+      }
+    }
+  }
+
+  // Detect circular parent <-> independent variant chains
+  for (const startId of variantLinks.keys()) {
+    const visited = new Set<string>();
+    let current: string | undefined = startId;
+    while (current) {
+      if (visited.has(current)) {
+        errors.push(`Circular Rider variant reference detected involving "${current}"`);
+        break;
+      }
+      visited.add(current);
+      current = variantLinks.get(current);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    totalForms: forms.length,
+    baseForms,
+    unlockableForms,
+    independentVariants,
+    errors,
+  };
+}
+

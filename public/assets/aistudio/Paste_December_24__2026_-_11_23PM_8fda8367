@@ -1,0 +1,1066 @@
+PIXEL RIDER HEROES
+
+PHASE 03.3 — CHARACTER DETAILS & HYBRID FORM FOUNDATION
+
+Act as a senior RPG game developer, game UI/UX designer, pixel art director, database architect, and frontend performance engineer.
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Do not recreate the project from scratch.
+
+Implement a functional Character Details screen connected to the existing Heroes Collection and centralized Rider Database.
+
+Establish the foundation for a future Hybrid Form System.
+
+The current phase must prioritize visual quality, static Pixel Art, usability, performance, and project stability.
+
+Use the attached Chaos Zero Nightmare Character Details screenshot only as a functional layout and information hierarchy reference.
+
+Maintain the original DARK PREMIUM PIXEL RPG identity of PIXEL RIDER HEROES.
+
+01. STRICT PROJECT PRESERVATION
+
+Preserve all existing working implementations:
+
+* Phase 01 Title Screen.
+* Existing game logo and icon.
+* Phase 02 Cinematic Home.
+* Kuuga Burning Church lobby.
+* Phase 03.1 centralized Rider Database.
+* Phase 03.2 Heroes Collection.
+* Existing Rarity Frame System.
+* Existing collection filters and sorting.
+* Existing player ownership data.
+* Existing currencies.
+* Existing save data.
+* Existing routes and navigation.
+* Existing landscape-only orientation.
+
+Inspect the current project architecture before modifying files.
+
+Reuse existing components, utilities, types, metadata, assets, and state management.
+
+Do not duplicate databases.
+
+Do not install unnecessary dependencies.
+
+Do not rebuild unrelated systems.
+
+Do not reset player progress.
+
+Implement only Phase 03.3.
+
+02. ORIGINAL DARK PREMIUM PIXEL RPG IDENTITY
+
+The Character Details screen must look like an original premium Japanese Pixel Art RPG character management interface.
+
+Use Chaos Zero Nightmare only as a reference for functional layout.
+
+Do not copy its white backgrounds, exact buttons, decorative graphics, typography, or proprietary visual assets.
+
+Color Palette
+
+Reuse the established design system:
+
+* Main background: #0C0E12
+* Secondary background: #12151B
+* Panel background: #181C24
+* Elevated panel: #222731
+* Pixel border: #303642
+* Primary gold accent: #D4B477
+* Primary text: #E8E9ED
+* Secondary text: #9299A6
+
+Visual Requirements
+
+* Premium HD Pixel Art.
+* Crisp pixel edges.
+* Angular stepped pixel borders.
+* Dark metallic surfaces.
+* Subtle static pixel textures.
+* Original pixel-style icons.
+* Metallic gold highlights.
+* Clear information hierarchy.
+* Compact navigation.
+* Cinematic character presentation.
+* Readable typography.
+
+Avoid:
+
+* White interface backgrounds.
+* Generic website dashboard aesthetics.
+* Excessively rounded cards.
+* Excessive glassmorphism.
+* Heavy neon lighting.
+* Blurry character artwork.
+* Emoji as final game interface icons.
+* Excessive decorative elements.
+
+Use pixel fonts selectively for headings and decorative labels.
+
+Use readable typography for detailed information.
+
+03. STATIC ARTWORK REQUIREMENT
+
+IMPORTANT:
+
+Do not implement any new animation in the Character Details screen during Phase 03.3.
+
+The initial version must use static artwork.
+
+Do not implement:
+
+* Idle animation.
+* Breathing animation.
+* Eye glow animation.
+* Belt glow animation.
+* Animated elemental aura.
+* Animated particles.
+* Animated character transitions.
+* Animated rarity emblems.
+* Animated backgrounds.
+* Live2D.
+* Spine animation.
+* Video backgrounds.
+* GIF-based effects.
+* Continuous animation loops.
+
+Character switching must update the displayed artwork and information directly.
+
+Static elemental lighting, static pixel particles, and static decorative emblems are permitted.
+
+Do not remove or modify existing animations in the Title Screen, Home screen, or Heroes Collection.
+
+The no-animation restriction applies specifically to the new Character Details screen.
+
+04. CHARACTER DETAILS SCREEN
+
+Create or update the existing Character Details route.
+
+Screen title:
+
+RIDER DETAILS
+
+The screen must retrieve Rider information using the existing stable Rider ID.
+
+Do not create a separate character database for this screen.
+
+Main Layout
+
+Divide the landscape interface into four functional sections.
+
+SECTION A — Rider Selector
+
+Approximately 8% of available width.
+
+SECTION B — Character Management Navigation
+
+Approximately 17% of available width.
+
+SECTION C — Rider Full Art
+
+Approximately 43% of available width.
+
+SECTION D — Character Information
+
+Approximately 32% of available width.
+
+These proportions are flexible layout targets.
+
+Adapt the layout to the actual screen size.
+
+The Rider Full Art must remain the primary visual focus.
+
+05. TOP NAVIGATION
+
+Create a compact top navigation area containing:
+
+* Back button.
+* RIDER DETAILS title.
+* Heroes Collection shortcut.
+* Home button.
+* Existing menu shortcut, if available.
+
+Use original pixel-style icons.
+
+All visible navigation controls must have valid behavior.
+
+Back must return to the previous valid screen.
+
+Heroes Collection must return to the existing collection screen.
+
+Preserve previous collection filters, sorting, selected Rider, and scroll position.
+
+Home must return to the existing Home screen.
+
+Do not create duplicate routes.
+
+Do not create decorative navigation buttons without functionality.
+
+06. SECTION A — RIDER SELECTOR
+
+Create a compact vertical Rider portrait list on the far left.
+
+Requirements:
+
+* Read Rider definitions from the centralized database.
+* Display existing Rider portrait artwork.
+* Reuse compact Rarity Frame styling.
+* Use static Rarity Frames in this screen.
+* Display the currently selected Rider clearly.
+* Use gold pixel corner markers for selection.
+* Support vertical scrolling.
+* Support direct Rider switching.
+* Preserve ownership indicators.
+* Support all 20 initial Heisei Riders.
+
+When a Rider is selected:
+
+* Update the selected Rider ID.
+* Update Full Art.
+* Update Rider name.
+* Update Base Form.
+* Update Element.
+* Update Class.
+* Update Rarity.
+* Update ownership status.
+* Update displayed stats.
+* Update available form information.
+
+All information must refer to the same selected Rider.
+
+Do not require returning to Heroes Collection when switching Riders.
+
+Use safe placeholders for missing portraits.
+
+Do not preload all Full Art images.
+
+07. SECTION B — CHARACTER MANAGEMENT NAVIGATION
+
+Create six character management tabs.
+
+STATUS
+
+Displays:
+
+* Rider identity.
+* Ownership.
+* Rarity.
+* Level.
+* Experience.
+* Core Stats.
+* Advanced Stats.
+
+STATUS is the default active tab.
+
+SKILLS
+
+Displays existing skill metadata when available.
+
+Supported skill categories:
+
+* Basic Attack.
+* Active Skill 1.
+* Active Skill 2.
+* Passive Skill.
+* Ultimate Skill.
+
+Do not invent finalized skills or damage values.
+
+EQUIPMENT
+
+Reserved for future equipment management.
+
+Display a lightweight development-state panel.
+
+Do not implement equipment gameplay.
+
+CREST
+
+Reserved for future Rider Crest management.
+
+Display existing data if available.
+
+Otherwise, display a clear development-state panel.
+
+POTENTIAL
+
+Reserved for future character potential progression.
+
+Do not implement a skill tree or upgrade system yet.
+
+FORMS
+
+Displays available Hybrid Form information.
+
+Supports read-only form previews.
+
+Does not unlock or activate new forms during this phase.
+
+Tab Behavior
+
+All tabs must be selectable.
+
+Implemented tabs must display actual available information.
+
+Unimplemented features must display a clear message such as:
+
+SYSTEM UNDER DEVELOPMENT
+
+Do not create misleading interactive upgrade controls.
+
+Do not create empty screens or buttons that cause errors.
+
+08. SECTION C — RIDER FULL ART
+
+Display a large static Rider Full Art in the center of the screen.
+
+Artwork Requirements
+
+* Premium HD Pixel Art.
+* Non-chibi proportions.
+* Faithful Rider helmet and armor.
+* Full-body character presentation.
+* Crisp pixel details.
+* Transparent PNG or WebP.
+* No rectangular colored background.
+* No decorative frame surrounding the full body.
+* No character distortion.
+* No unnecessary cropping.
+
+Preserve the original artwork proportions.
+
+Use appropriate image containment.
+
+Do not stretch the character to fill the available area.
+
+Asset Handling
+
+Reuse existing Full Art assets.
+
+Reuse existing Kuuga artwork when appropriate.
+
+Do not generate all 20 Rider Full Art images automatically.
+
+Do not download large external image collections.
+
+Do not embed Base64 images in source files.
+
+If artwork is missing:
+
+* Display a shared neutral pixel-style silhouette.
+* Display the correct Rider name.
+* Preserve the correct Element and Class.
+* Never substitute another Rider’s artwork.
+* Never display broken image icons.
+
+If existing artwork has an opaque background, do not pretend it is transparent.
+
+Use an actual transparent asset when available.
+
+Report artwork requiring background removal.
+
+09. STATIC ELEMENT BACKGROUND SYSTEM
+
+Create a reusable static background style based on the selected Rider’s Element.
+
+All backgrounds must remain predominantly black or dark charcoal.
+
+Use existing centralized Element metadata.
+
+FIRE
+
+* Accent: #EF4444
+* Dark background accent: #321417
+* Static ember pixels.
+* Subtle crimson lighting.
+
+WATER
+
+* Accent: #3B82F6
+* Dark background accent: #101F39
+* Static blue pixel highlights.
+* Subtle aquatic lighting.
+
+WIND
+
+* Accent: #22C55E
+* Dark background accent: #102B20
+* Static wind-inspired pixel patterns.
+* Subtle emerald lighting.
+
+LIGHT
+
+* Accent: #EAB308
+* Dark background accent: #302918
+* Static golden pixel highlights.
+* Subtle warm illumination.
+
+DARK
+
+* Accent: #A855F7
+* Dark background accent: #251535
+* Static violet pixel patterns.
+* Subtle dark energy styling.
+
+Do not create animated effects.
+
+Do not generate separate background image files for every Rider.
+
+Reuse lightweight background styles.
+
+Do not allow decorative backgrounds to obscure Rider artwork.
+
+10. SECTION D — CHARACTER INFORMATION
+
+Display actual Rider information from the centralized database and player-owned Rider records.
+
+Identity Information
+
+* Rider name.
+* Full name, if available.
+* Era.
+* Heisei order.
+* Current or previewed Form.
+* Element.
+* Class.
+* Rarity.
+* Ownership status.
+
+Rarity Display
+
+Supported Rarity tiers:
+
+SECRET
+UR
+SSR
+SR
+R
+
+Reuse the existing Rarity metadata and visual identity from Phase 03.2.
+
+Display a compact static Rarity emblem.
+
+Do not place a large Rarity Frame around the central Full Art.
+
+Do not assign permanent Rarity values without confirmed data.
+
+If Rarity is undefined, display a neutral unassigned indicator.
+
+Progression Information
+
+For owned Riders, display actual available values:
+
+* Current Level.
+* Current Level Cap.
+* Current Experience.
+* Experience required for the next Level.
+* Ascension Stage, if available.
+
+Do not fabricate missing progression values.
+
+Do not display fake Level Caps.
+
+For unowned Riders, display:
+
+NOT OWNED
+
+Do not show fabricated player progression.
+
+11. CORE STAT DISPLAY
+
+Display the following six Core Stats:
+
+* HP
+* ATK
+* DEF
+* SPD
+* CRIT Rate
+* CRIT DMG
+
+Use actual existing stat definitions.
+
+Preserve the project’s existing numeric units and formatting conventions.
+
+Display percentage-based stats consistently.
+
+Do not mix decimal values with whole percentages.
+
+If a stat is unavailable, display an unobtrusive unavailable indicator.
+
+Do not silently replace missing values with zero.
+
+If only base stats are available, label them clearly as BASE STATS.
+
+If the existing project already calculates current stats, reuse the existing calculation system.
+
+Do not create a second stat calculation engine.
+
+Do not implement new damage formulas.
+
+Do not finalize character balance during this phase.
+
+12. ADVANCED STATS PANEL
+
+Create a functional Advanced Stats button.
+
+When selected, display a compact panel containing:
+
+* Effect Hit Rate.
+* Effect Resistance.
+* Block Rate.
+* Healing Bonus.
+* Energy Recovery.
+
+Read all values from existing stat definitions.
+
+Provide short stat descriptions.
+
+Support closing the panel.
+
+Ensure the panel is usable on mobile landscape screens.
+
+Do not permanently obstruct the Rider Full Art.
+
+Do not create new combat mechanics for these stats.
+
+13. LEVEL UP CONTROL
+
+Prepare the visual location for a future Level Up control.
+
+Do not implement leveling gameplay in Phase 03.3.
+
+If leveling is not currently implemented:
+
+* Display a disabled Level Up control.
+* Clearly indicate that the system is under development.
+* Do not display fake upgrade costs.
+* Do not deduct currencies.
+* Do not change character Level.
+* Do not modify experience.
+
+If a working leveling system already exists, preserve its existing functionality without expanding it.
+
+Unowned Riders must never be upgradeable.
+
+14. SKILLS PREVIEW TAB
+
+Prepare a lightweight read-only Skills interface.
+
+Supported categories:
+
+1. Basic Attack.
+2. Active Skill 1.
+3. Active Skill 2.
+4. Passive Skill.
+5. Ultimate Skill.
+
+Each available skill may display:
+
+* Skill icon.
+* Skill name.
+* Skill category.
+* Description.
+* Cooldown.
+* Energy requirement.
+* Current Skill Level.
+
+Display only existing valid data.
+
+If skill information is missing, display:
+
+SKILL DATA NOT AVAILABLE
+
+Do not invent finalized Rider skills.
+
+Do not create damage multipliers or cooldown values without approved data.
+
+Do not implement skill upgrades.
+
+Do not implement battle logic.
+
+The complete Rider Skill System will be developed in Phase 03.4.
+
+15. HYBRID FORM SYSTEM — CORE FOUNDATION
+
+Implement the data foundation for a Hybrid Form System.
+
+The game will support two different categories of Rider Forms.
+
+CATEGORY A — UNLOCKABLE FORM
+
+An Unlockable Form belongs to an existing parent Rider.
+
+It is not a separate collectible character.
+
+Examples may include alternate combat forms and standard transformation forms.
+
+Unlockable Forms must support:
+
+* Shared Rider ownership.
+* Shared character Level.
+* Shared character Experience.
+* Shared Rarity.
+* Shared Equipment progression.
+* Shared Crest progression.
+* Shared Potential progression.
+* Form-specific artwork.
+* Optional Form-specific Element.
+* Optional Form-specific Class.
+* Optional Form-specific Skills.
+* Optional Form-specific stat configuration.
+
+If a Form does not define an Element or Class override, inherit the parent Rider’s values.
+
+Do not modify the parent Rider’s confirmed primary Element or Class.
+
+Do not create a separate Heroes Collection card for an Unlockable Form.
+
+Do not duplicate player progression records.
+
+CATEGORY B — INDEPENDENT RIDER VARIANT
+
+An Independent Rider Variant is a separate collectible character.
+
+Examples may include selected Final Forms, special forms, or other premium Rider variants.
+
+Independent Rider Variants must support:
+
+* Unique Rider ID.
+* Parent Rider reference.
+* Independent ownership.
+* Independent Rarity.
+* Independent Element.
+* Independent Class.
+* Independent Level.
+* Independent Experience.
+* Independent Skills.
+* Independent Equipment.
+* Independent Crest.
+* Independent Potential.
+* Independent artwork.
+* Separate Heroes Collection entry.
+
+Independent Rider Variants must not inherit player progression automatically from their parent Rider.
+
+Unlocking a parent Rider must not automatically grant an Independent Rider Variant.
+
+Do not create additional playable Independent Rider Variants in Phase 03.3.
+
+16. HYBRID FORM DATA ARCHITECTURE
+
+Extend the existing database only where necessary.
+
+Prepare a lightweight structure that can support:
+
+* formId
+* parentRiderId
+* formName
+* formType
+* description
+* elementOverride
+* classOverride
+* statOverrides
+* skillReferences
+* assetReferences
+* unlockRequirement
+* independentRiderId
+* availabilityStatus
+
+Supported logical Form types:
+
+* BASE_FORM
+* UNLOCKABLE_FORM
+* INDEPENDENT_VARIANT
+
+Adapt field names to the existing project architecture.
+
+Do not create unnecessary nested objects.
+
+Do not duplicate complete Rider definitions inside Form definitions.
+
+Use stable IDs and references.
+
+Base Form
+
+Every existing Rider must retain its current Base Form.
+
+Preserve the 20 existing Heisei Rider definitions.
+
+Do not change their existing stable IDs.
+
+Unlockable Form
+
+Store unlocked Form IDs within the parent Rider’s player-owned progression record when needed.
+
+Do not create duplicate character Levels or Equipment inventories.
+
+Independent Variant
+
+Use a unique Rider definition and separate player-owned progression record when implemented in a future phase.
+
+Data Validation
+
+Prevent:
+
+* Duplicate Form IDs.
+* Invalid parent Rider references.
+* Circular parent references.
+* Invalid Element overrides.
+* Invalid Class overrides.
+* Duplicate progression records.
+* Incorrect ownership inheritance.
+
+Keep the initial implementation small and extensible.
+
+17. HYBRID FORM EXAMPLE — KUUGA
+
+Use the following conceptual example to understand the intended architecture.
+
+MAIN RIDER:
+
+Kuuga — Mighty Form.
+
+Potential Unlockable Forms:
+
+* Dragon Form.
+* Pegasus Form.
+* Titan Form.
+
+Potential Independent Rider Variants:
+
+* Amazing Mighty Form.
+* Ultimate Form.
+
+IMPORTANT:
+
+This is an architectural example only.
+
+The classification of these specific Forms is not finalized.
+
+Do not permanently assign these Forms to either category without approved data.
+
+Do not assign permanent Rarity values.
+
+Do not assign new Elements.
+
+Do not create playable additional Rider entries.
+
+Do not generate additional Form artwork.
+
+If development examples are necessary, keep them separate from actual player data and clearly mark them as provisional.
+
+The initial playable Rider roster must remain unchanged.
+
+18. FORMS TAB INTERFACE
+
+Create a functional read-only Forms tab.
+
+Organize available information into three sections.
+
+CURRENT BASE FORM
+
+Display:
+
+* Base Form name.
+* Existing artwork.
+* Existing Element.
+* Existing Class.
+* Current availability.
+
+UNLOCKABLE FORMS
+
+Display confirmed Form metadata when available.
+
+Supported future states:
+
+* Locked.
+* Unlocked.
+* Equipped.
+* Coming Soon.
+
+Only display ownership and unlock states based on actual data.
+
+INDEPENDENT RIDER VARIANTS
+
+Display confirmed related Rider variants when available.
+
+Supported future states:
+
+* Owned.
+* Unowned.
+* Coming Soon.
+
+Do not automatically grant ownership.
+
+Do not add unconfirmed variants to Heroes Collection.
+
+Form Preview Behavior
+
+If valid Form metadata and artwork already exist, allow read-only preview.
+
+A preview must not:
+
+* Change the equipped Form.
+* Change player progression.
+* Change combat stats.
+* Unlock a Form.
+* Consume currencies.
+* Change the selected Rider’s permanent Element.
+* Change the selected Rider’s permanent Class.
+
+Clearly distinguish PREVIEW from an equipped or active Form.
+
+Provide a way to return to the Base Form preview.
+
+If no alternate Forms are configured, display:
+
+ADDITIONAL FORMS UNDER DEVELOPMENT
+
+Do not create fake unlock requirements.
+
+19. FUTURE COMBAT COMPATIBILITY
+
+Preserve compatibility with the previously planned combat system.
+
+* Four Riders per team.
+* Basic Attacks.
+* Two Active Skills.
+* Passive Skills.
+* Ultimate Skills.
+* Cooldown-based skill usage.
+* No AP system.
+* Ultimate Energy and Cooldown requirements.
+* Normal Skill Queue with a maximum of 3 skills.
+* Repeat Battle Priority Queue with a maximum of 10 skills.
+* Looping repeat queue.
+* Automatic Ultimate behavior.
+* Chibi Pixel Art battle sprites.
+
+The Hybrid Form architecture must support future Form-specific skill configurations.
+
+Do not implement:
+
+* In-battle transformation.
+* Pre-battle Form equipment.
+* Form switching cooldowns.
+* Transformation energy costs.
+* Form-specific combat mechanics.
+
+These gameplay rules will be designed in later phases.
+
+20. OWNERSHIP AND READ-ONLY PREVIEW
+
+Owned Riders:
+
+* Display actual player progression.
+* Display actual ownership status.
+* Allow available read-only management features.
+
+Unowned Riders:
+
+* Display Rider identity.
+* Display available artwork.
+* Display Element.
+* Display Class.
+* Display valid Rarity.
+* Display Base Stats when available.
+* Display available skill descriptions.
+* Display available Form information.
+
+Unowned Riders must not:
+
+* Gain experience.
+* Gain Levels.
+* Unlock Forms.
+* Equip items.
+* Upgrade skills.
+* Modify player data.
+
+Viewing a Rider must never grant ownership.
+
+21. RESPONSIVE LANDSCAPE DESIGN
+
+Maintain landscape-only orientation across all supported devices.
+
+Support:
+
+* Desktop.
+* Laptop.
+* iPad.
+* Android tablets.
+* iPhone.
+* Android phones.
+
+Support common landscape aspect ratios:
+
+* 16:9
+* 16:10
+* 4:3
+* 19.5:9
+* 20:9
+
+Requirements:
+
+* Keep the four-section layout on screens with sufficient space.
+* Reduce menu width on smaller screens.
+* Use compact icon-based navigation when necessary.
+* Keep Rider Full Art visible.
+* Keep character information readable.
+* Support touch-friendly controls.
+* Support safe-area insets.
+* Allow independent vertical scrolling where required.
+* Prevent horizontal page scrolling.
+* Prevent overlapping interface elements.
+* Prevent clipped buttons.
+* Preserve the existing portrait-orientation warning.
+
+Do not force fixed desktop dimensions onto mobile devices.
+
+22. PERFORMANCE AND FILE SIZE CONTROL
+
+The project must remain lightweight.
+
+Use:
+
+* Existing components.
+* Existing state management.
+* Existing Rider Database.
+* Existing Element metadata.
+* Existing Class metadata.
+* Existing Rarity metadata.
+* Shared portrait components.
+* Shared static background styles.
+* Shared placeholders.
+* Lazy-loaded artwork.
+
+Only load the Full Art required for the selected Rider.
+
+Avoid:
+
+* Preloading all 20 Full Art images.
+* Large animation libraries.
+* Continuous animation loops.
+* Heavy WebGL effects.
+* Excessive image generation.
+* Large mock asset collections.
+* Duplicate databases.
+* Unnecessary file creation.
+* New state management frameworks.
+* Unnecessary dependencies.
+
+Prioritize stable rendering and fast character switching.
+
+23. VALIDATION AND TESTING
+
+Before completing Phase 03.3, verify:
+
+* The initial 20 Heisei Rider definitions remain intact.
+* Existing Rider IDs remain unchanged.
+* Existing Element assignments remain unchanged.
+* Existing Class assignments remain unchanged.
+* Ryuki remains FIRE.
+* Hibiki remains DARK.
+* Existing Rarity assignments remain unchanged.
+* Character Details opens from Heroes Collection.
+* Rider selection works.
+* Rider switching works.
+* Displayed information matches the selected Rider.
+* Core Stats display correctly.
+* Advanced Stats panel works.
+* All six management tabs work.
+* Missing artwork is handled safely.
+* Missing skill data is handled safely.
+* Missing Form data is handled safely.
+* Unowned Riders remain read-only.
+* Hybrid Form references are valid.
+* No additional playable Rider entries are introduced.
+* No new animations exist in Character Details.
+* Existing Heroes Collection animations remain intact.
+* Back navigation works.
+* Home navigation works.
+* Collection filters and scroll position are preserved.
+* Existing save data remains intact.
+* Landscape layouts remain usable.
+* No broken imports.
+* No missing asset crashes.
+* No TypeScript errors, if applicable.
+
+Run the existing build and available tests.
+
+Fix errors introduced by this phase.
+
+Do not claim successful testing unless the relevant checks have actually been executed.
+
+24. PHASE BOUNDARY
+
+Implement PHASE 03.3 ONLY.
+
+Do not implement:
+
+* Complete Rider Skill System.
+* Character leveling gameplay.
+* Skill upgrades.
+* Equipment gameplay.
+* Crest gameplay.
+* Potential gameplay.
+* Form unlocking gameplay.
+* In-battle transformations.
+* New playable Rider variants.
+* Summoning.
+* Summon probabilities.
+* Team Formation.
+* Combat.
+* New game modes.
+* Additional Rider generations.
+* New character animations.
+
+Do not expand the project beyond the current phase.
+
+25. FINAL ACCEPTANCE CRITERIA
+
+The completed Character Details screen must:
+
+1. Have an original Dark Premium Pixel RPG identity.
+2. Use static non-chibi Rider Full Art.
+3. Use the centralized Rider Database.
+4. Support direct Rider switching.
+5. Display actual available character information.
+6. Support Core Stats and Advanced Stats.
+7. Include six functional management tabs.
+8. Reuse existing Rarity styling in static form.
+9. Support read-only character previews.
+10. Establish the Hybrid Form data foundation.
+11. Preserve the initial 20-Rider roster.
+12. Preserve existing player data.
+13. Support responsive landscape layouts.
+14. Contain no new animation systems.
+15. Remain lightweight and stable.
+
+26. FINAL IMPLEMENTATION REPORT
+
+After completion, provide:
+
+* Modified files.
+* Newly created files.
+* Reused components.
+* Character Details route location.
+* Rider Selector component location.
+* Stat display implementation.
+* Hybrid Form data structure location.
+* Implemented management tabs.
+* Existing artwork reused.
+* Missing Full Art assets.
+* Artwork requiring background removal.
+* Missing skill data.
+* Missing Form data.
+* Temporary placeholders.
+* Save compatibility changes.
+* Responsive layout results.
+* Build results.
+* Test results.
+* Remaining limitations.
+
+Stop after Phase 03.3.
+
+Wait for explicit user approval before beginning Phase 03.4.

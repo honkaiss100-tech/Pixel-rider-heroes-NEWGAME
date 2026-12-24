@@ -1,0 +1,430 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { ElementId, RiderClassId } from './riderDatabase';
+import type {
+  PassiveTriggerType,
+  SkillEffectType,
+  SkillSlotKey,
+  SkillTargetType,
+  StatusId,
+} from './skillDatabase';
+
+export type Language = 'en' | 'th';
+
+export const LANGUAGE_STORAGE_KEY = 'prh_language_v1';
+
+export function loadLanguage(): Language {
+  if (typeof window === 'undefined') {
+    return 'en';
+  }
+  try {
+    const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    return saved === 'th' ? 'th' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export function saveLanguage(lang: Language): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage errors safely.
+  }
+}
+
+interface LanguageContextValue {
+  lang: Language;
+  setLang: (next: Language) => void;
+  toggleLang: () => void;
+}
+
+const LanguageContext = createContext<LanguageContextValue>({
+  lang: 'en',
+  setLang: () => {},
+  toggleLang: () => {},
+});
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Language>(loadLanguage);
+
+  const setLang = useCallback((next: Language) => {
+    setLangState(next);
+    saveLanguage(next);
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLangState((prev) => {
+      const next: Language = prev === 'en' ? 'th' : 'en';
+      saveLanguage(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
+
+  return (
+    <LanguageContext.Provider value={{ lang, setLang, toggleLang }}>
+      {children}
+    </LanguageContext.Provider>
+  );
+}
+
+export function useLanguage(): LanguageContextValue {
+  return useContext(LanguageContext);
+}
+
+/** Compact static TH | EN switcher styled in Dark Premium Pixel RPG tokens. */
+export function LanguageToggle({ className = '' }: { className?: string }) {
+  const { lang, setLang } = useLanguage();
+  return (
+    <div
+      className={`inline-flex shrink-0 items-center border border-[#303642] bg-[#0C0E12] ${className}`}
+      role="group"
+      aria-label="Language"
+    >
+      <button
+        type="button"
+        onClick={() => setLang('th')}
+        aria-pressed={lang === 'th'}
+        className={`h-[30px] px-2 text-[10px] font-bold tracking-[0.04em] cursor-pointer ${
+          lang === 'th'
+            ? 'bg-[#D4B477] text-[#0C0E12]'
+            : 'bg-transparent text-[#9299A6] hover:text-[#E8E9ED]'
+        }`}
+      >
+        TH
+      </button>
+      <button
+        type="button"
+        onClick={() => setLang('en')}
+        aria-pressed={lang === 'en'}
+        className={`h-[30px] px-2 text-[10px] font-bold tracking-[0.04em] cursor-pointer ${
+          lang === 'en'
+            ? 'bg-[#D4B477] text-[#0C0E12]'
+            : 'bg-transparent text-[#9299A6] hover:text-[#E8E9ED]'
+        }`}
+      >
+        EN
+      </button>
+    </div>
+  );
+}
+
+// =============================================================================
+// EXACT THAI SKILL DESCRIPTIONS (HEISEI RIDER BATCH 01)
+// =============================================================================
+
+export const SKILL_DESCRIPTION_TH: Readonly<Record<string, string>> = {
+  // 01. Kuuga — Mighty Form
+  skill_heisei_01_kuuga_mighty_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK',
+  skill_heisei_01_kuuga_mighty_active:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 250% ATK และมีโอกาส 60% ทำให้เป้าหมายติดสถานะ Burn เป็นเวลา 6 วินาที',
+  skill_heisei_01_kuuga_mighty_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 500% ATK หากเป้าหมายติดสถานะ Burn จะสร้างความเสียหายเพิ่มขึ้น 20%',
+  skill_heisei_01_kuuga_mighty_passive:
+    'ทุกครั้งที่ใช้ความสามารถโจมตีสำเร็จ จะเพิ่ม ATK ของตนเอง 5% สะสมได้สูงสุด 5 Stack รวมเป็น 25% โดยผลจะคงอยู่จนจบการต่อสู้ การโจมตีหลาย Hit นับเป็นการสะสมเพียง 1 Stack ต่อการใช้ความสามารถ และความเสียหายต่อเนื่องไม่นับรวม',
+
+  // 02. Agito — Ground Form
+  skill_heisei_02_agito_ground_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK',
+  skill_heisei_02_agito_ground_active:
+    'สร้างโล่ป้องกันให้ตนเองเท่ากับ 20% ของ Max HP เป็นเวลา 8 วินาที พร้อมทำให้ศัตรูทั้งหมดติดสถานะ Taunt เป็นเวลา 5 วินาที โดยมีโอกาสพื้นฐาน 100% ก่อนคำนวณการต้านทานสถานะ',
+  skill_heisei_02_agito_ground_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 300% DEF พร้อมลดความเสียหายที่สมาชิกทีมทุกคนได้รับลง 20% เป็นเวลา 8 วินาที',
+  skill_heisei_02_agito_ground_passive:
+    'เมื่อ HP ของตนเองต่ำกว่า 50% จะได้รับ DEF เพิ่มขึ้น 25% ตราบใดที่ HP ยังต่ำกว่าเกณฑ์ดังกล่าว และเมื่อ HP ต่ำกว่า 50% เป็นครั้งแรก จะฟื้นฟู HP ให้ตนเอง 15% ของ Max HP โดยสามารถฟื้นฟูด้วยความสามารถนี้ได้เพียง 1 ครั้งต่อการต่อสู้',
+
+  // 03. Ryuki — Base Form
+  skill_heisei_03_ryuki_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK',
+  skill_heisei_03_ryuki_base_active:
+    'เรียก Dragreder ออกมาโจมตีศัตรูทั้งหมด สร้างความเสียหาย 150% ATK ต่อเป้าหมาย และมีโอกาส 70% ทำให้ศัตรูแต่ละตัวติดสถานะ Burn เป็นเวลา 6 วินาที',
+  skill_heisei_03_ryuki_base_ultimate:
+    'โจมตีศัตรูเป้าหมายหลัก สร้างความเสียหาย 420% ATK พร้อมสร้างความเสียหาย 150% ATK แก่ศัตรูตัวอื่นทั้งหมด',
+  skill_heisei_03_ryuki_base_passive:
+    'เมื่อโจมตีศัตรูที่ติดสถานะ Burn จะสร้างความเสียหายโดยตรงเพิ่มขึ้น 15% โดยไม่เพิ่มความเสียหายต่อเนื่องจาก Burn',
+
+  // 04. Faiz — Base Form
+  skill_heisei_04_faiz_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK',
+  skill_heisei_04_faiz_base_active:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 230% ATK โดยการโจมตีครั้งนี้จะได้รับ CRIT Rate เพิ่มขึ้น 25 จุดเปอร์เซ็นต์',
+  skill_heisei_04_faiz_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 480% ATK โดยไม่สนใจค่า DEF ของเป้าหมาย 25%',
+  skill_heisei_04_faiz_base_passive:
+    'เมื่อโจมตีโดยตรงติดคริติคอล จะเพิ่ม SPD ของตนเอง 15% เป็นเวลา 5 วินาที ผลของความสามารถนี้ไม่สามารถสะสมได้ แต่สามารถรีเฟรชระยะเวลาเมื่อโจมตีติดคริติคอลอีกครั้ง',
+
+  // 05. Blade — Base Form
+  skill_heisei_05_blade_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK',
+  skill_heisei_05_blade_base_active:
+    'โจมตีศัตรู 1 ตัว จำนวน 2 Hit โดยแต่ละ Hit สร้างความเสียหาย 120% ATK รวมเป็น 240% ATK และมีโอกาส 50% ต่อการใช้สกิล ทำให้เป้าหมายติดสถานะ Shock เป็นเวลา 5 วินาที',
+  skill_heisei_05_blade_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายพื้นฐาน 400% ATK และเพิ่มตัวคูณความเสียหายอีก 40% ATK ต่อ Rouse Stack ที่มีอยู่ สูงสุด 600% ATK เมื่อสะสมครบ 5 Stack หลังจากโจมตีสำเร็จจะใช้ Rouse Stack ทั้งหมด โดยสามารถใช้ท่าไม้ตายได้แม้ไม่มี Stack',
+  skill_heisei_05_blade_base_passive:
+    'ทุกครั้งที่ใช้ Basic Attack หรือ Active Skill โจมตีสำเร็จ จะได้รับ Rouse Stack จำนวน 1 หน่วย สะสมได้สูงสุด 5 หน่วย โดยการโจมตีหลาย Hit จะได้รับเพียง 1 Stack ต่อการใช้ความสามารถ และ Stack จะคงอยู่จนกว่าจะถูกใช้หรือจบการต่อสู้',
+};
+
+export const STATUS_DESC_TH: Readonly<Partial<Record<StatusId, string>>> = {
+  BURN: 'สร้างความเสียหายต่อเนื่อง 20% ของ ATK ผู้ใช้ทุก 2 วินาที เป็นเวลา 6 วินาที (ค่าชั่วคราว) การติดซ้ำจะรีเฟรชเวลาและแทนที่ผู้สร้างสถานะเดิม',
+  SHOCK: 'ลด SPD ของเป้าหมายลง 15% เป็นเวลา 5 วินาที (ค่าชั่วคราว) การติดซ้ำจะรีเฟรชเวลา',
+  TAUNT: 'บังคับให้การโจมตีเป้าหมายเดี่ยวของศัตรูหันมาที่ผู้ใช้ Taunt เป็นเวลา 5 วินาที (ไม่มีผลกับการโจมตีหมู่)',
+  SHIELD: 'ดูดซับความเสียหายที่ได้รับตามค่าโล่คงเหลือ รองรับการตั้งระยะเวลาและผู้สร้างสถานะ',
+  DAMAGE_REDUCTION: 'ลดความเสียหายที่ได้รับตามเปอร์เซ็นต์ที่กำหนดตามระยะเวลาของบัฟ',
+  ATK_UP: 'เพิ่ม ATK ตามเปอร์เซ็นต์ที่กำหนด รองรับเงื่อนไขและการสะสม Stack สูงสุด 5 Stack',
+  DEF_UP: 'เพิ่ม DEF ตามเปอร์เซ็นต์ที่กำหนด รองรับผลแบบมีเงื่อนไข',
+  SPD_UP: 'เพิ่ม SPD ตามเปอร์เซ็นต์ที่กำหนด ไม่สะสมทับซ้อน การติดซ้ำจะรีเฟรชเวลา',
+};
+
+export const SKILL_SLOT_LABELS_TH: Readonly<Record<SkillSlotKey, { label: string; shortLabel: string }>> = {
+  basicAttack: { label: 'โจมตีปกติ', shortLabel: 'ปกติ' },
+  activeSkill: { label: 'สกิลใช้งาน', shortLabel: 'สกิล' },
+  ultimateSkill: { label: 'ท่าไม้ตาย', shortLabel: 'ไม้ตาย' },
+  passiveSkill: { label: 'สกิลติดตัว', shortLabel: 'ติดตัว' },
+};
+
+export const SKILL_TARGET_LABELS_TH: Readonly<Record<SkillTargetType, string>> = {
+  SELF: 'ตนเอง',
+  SINGLE_ENEMY: 'ศัตรู 1 ตัว',
+  ALL_ENEMIES: 'ศัตรูทั้งหมด',
+  ALL_OTHER_ENEMIES: 'ศัตรูตัวอื่นทั้งหมด',
+  RANDOM_ENEMY: 'ศัตรูสุ่ม',
+  MULTIPLE_ENEMIES: 'ศัตรูหลายตัว',
+  LOWEST_HP_ENEMY: 'ศัตรู HP ต่ำสุด',
+  SINGLE_ALLY: 'พันธมิตร 1 ตัว',
+  ALL_ALLIES: 'สมาชิกทีมทุกคน',
+  LOWEST_HP_ALLY: 'พันธมิตร HP ต่ำสุด',
+  HIGHEST_ATK_ALLY: 'พันธมิตร ATK สูงสุด',
+};
+
+export const PASSIVE_TRIGGER_LABELS_TH: Readonly<Record<PassiveTriggerType, string>> = {
+  BATTLE_START: 'เริ่มการต่อสู้',
+  BEFORE_BASIC_ATTACK: 'ก่อนโจมตีปกติ',
+  AFTER_BASIC_ATTACK: 'หลังโจมตีปกติ',
+  BEFORE_SKILL_USE: 'ก่อนใช้สกิล',
+  AFTER_SKILL_USE: 'หลังใช้สกิล',
+  AFTER_ULTIMATE_USE: 'หลังใช้ท่าไม้ตาย',
+  ON_DAMAGE_DEALT: 'เมื่อใช้ความสามารถโจมตีสำเร็จ',
+  ON_DAMAGE_RECEIVED: 'เมื่อได้รับความเสียหาย',
+  ON_CRITICAL_HIT: 'เมื่อโจมตีติดคริติคอล',
+  ON_ALLY_DAMAGE_RECEIVED: 'เมื่อพันธมิตรได้รับความเสียหาย',
+  ON_HP_THRESHOLD: 'เมื่อ HP ถึงเกณฑ์ที่กำหนด',
+  ON_ENEMY_DEFEAT: 'เมื่อกำจัดศัตรูได้',
+  ON_STATUS_EFFECT_APPLIED: 'เมื่อติดสถานะ',
+  ON_HEALING_RECEIVED: 'เมื่อได้รับการฟื้นฟู',
+};
+
+export const SKILL_EFFECT_LABELS_TH: Readonly<Record<SkillEffectType, string>> = {
+  DAMAGE: 'ความเสียหาย',
+  HEAL: 'ฟื้นฟู HP',
+  SHIELD: 'โล่ป้องกัน',
+  APPLY_BUFF: 'มอบบัฟ',
+  APPLY_DEBUFF: 'ทำให้ติดดีบัฟ',
+  CLEANSE: 'ล้างดีบัฟ',
+  DISPEL: 'ลบบัฟศัตรู',
+  MODIFY_COOLDOWN: 'ปรับคูลดาวน์',
+  MODIFY_STAT: 'ปรับค่าสถานะ',
+  CONDITIONAL_EFFECT: 'โบนัสตามเงื่อนไข',
+  ADDITIONAL_ATTACK: 'โจมตีเพิ่มเติม',
+};
+
+export const ELEMENT_LABELS_TH: Readonly<Record<ElementId, string>> = {
+  FIRE: 'ไฟ',
+  WATER: 'น้ำ',
+  WIND: 'ลม',
+  LIGHT: 'แสง',
+  DARK: 'มืด',
+};
+
+export const CLASS_LABELS_TH: Readonly<Record<RiderClassId, string>> = {
+  DPS: 'โจมตี (DPS)',
+  TANK: 'ป้องกัน (Tank)',
+  SUPPORT: 'สนับสนุน (Support)',
+};
+
+export const UI_STRINGS = {
+  en: {
+    riderArchive: 'RIDER ARCHIVE',
+    riderDetails: 'RIDER DETAILS',
+    archive: 'Archive',
+    home: 'Home',
+    back: 'Back',
+    close: 'Close',
+    ok: 'OK',
+    done: 'DONE',
+    reset: 'RESET',
+    owned: 'Owned',
+    notOwned: 'NOT OWNED',
+    level: 'Level',
+    ascension: 'Ascension',
+    exp: 'EXP',
+    cap: 'Cap',
+    unset: 'Unset',
+    progression: 'PROGRESSION',
+    progressionUnowned: 'NOT OWNED — Progression unavailable in read-only preview.',
+    baseStats: 'LV.1 BASE STATS',
+    provisional: 'Provisional',
+    advanced: 'Advanced',
+    advancedStats: 'ADVANCED STATS',
+    levelUp: 'LEVEL UP',
+    underDev: 'Under Development',
+    abilitiesHeader: 'ABILITIES (4 SLOTS)',
+    cooldownBased: 'Cooldown-based',
+    target: 'Target',
+    secondary: 'Secondary',
+    cooldown: 'Cooldown',
+    initialCd: 'Initial CD',
+    activation: 'Activation',
+    autoNoCd: 'Automatic (No CD)',
+    trigger: 'Trigger',
+    internalCd: 'Internal CD',
+    maxActivations: 'Max Activations',
+    condition: 'Condition',
+    effects: 'EFFECTS',
+    baseChance: 'Base Chance',
+    duration: 'Duration',
+    maxStacks: 'Max Stacks',
+    secondsSuffix: 's',
+    skillDataUnderDev: 'SKILL DATA UNDER DEVELOPMENT',
+    skillReservation: 'SKILL RESERVATION',
+    reservedCount: 'Reserved',
+    reservationHelp:
+      'Reserve up to {max} Active or Ultimate Skills in execution order. Reserved skills do not loop and remain subject to individual Cooldowns. Basic Attacks and Passive Skills cannot be reserved.',
+    reservationSubtitle: 'Max 3 Riders · Active & Ultimate only',
+    reservationInstruction:
+      'Long-press a skill icon (or click i / right-click) to inspect Skill details without reserving.',
+    emptySlot: 'Empty',
+    systemUnderDev: 'SYSTEM UNDER DEVELOPMENT',
+    equipmentDesc: 'Rider equipment slots and loadouts are reserved for a future development phase.',
+    crestDesc: 'Rider Crest progression and passive bonuses are reserved for a future development phase.',
+    potentialDesc: 'Potential upgrades and stat nodes are reserved for a future development phase.',
+    currentBaseForm: 'CURRENT BASE FORM',
+    unlockableForms: 'UNLOCKABLE FORMS',
+    independentVariants: 'INDEPENDENT RIDER VARIANTS',
+    additionalFormsUnderDev: 'ADDITIONAL FORMS UNDER DEVELOPMENT',
+    languageLabel: 'LANGUAGE',
+    visualQuality: 'VISUAL QUALITY',
+    settings: 'SETTINGS',
+    returnToTitle: 'RETURN TO TITLE',
+    changeRider: 'Change Rider',
+    titleBtn: 'Title',
+    tabs: {
+      STATUS: 'Status',
+      SKILLS: 'Skills',
+      EQUIPMENT: 'Equipment',
+      CREST: 'Crest',
+      POTENTIAL: 'Potential',
+      FORMS: 'Forms',
+    },
+    tabsShort: {
+      STATUS: 'Status',
+      SKILLS: 'Skills',
+      EQUIPMENT: 'Equip',
+      CREST: 'Crest',
+      POTENTIAL: 'Potent.',
+      FORMS: 'Forms',
+    },
+    all: 'All',
+    ridersCount: 'Riders',
+    framePreview: 'Preview',
+  },
+  th: {
+    riderArchive: 'คลังไรเดอร์',
+    riderDetails: 'รายละเอียดไรเดอร์',
+    archive: 'คลัง',
+    home: 'หน้าหลัก',
+    back: 'ย้อนกลับ',
+    close: 'ปิด',
+    ok: 'ตกลง',
+    done: 'เสร็จสิ้น',
+    reset: 'รีเซ็ต',
+    owned: 'ครอบครองแล้ว',
+    notOwned: 'ยังไม่มีตัวละคร',
+    level: 'เลเวล',
+    ascension: 'เลื่อนขั้น',
+    exp: 'EXP',
+    cap: 'เพดาน',
+    unset: 'ยังไม่กำหนด',
+    progression: 'ความคืบหน้า',
+    progressionUnowned: 'ยังไม่ได้ครอบครอง — ดูข้อมูลแบบอ่านอย่างเดียวเท่านั้น',
+    baseStats: 'ค่าสถานะพื้นฐาน LV.1',
+    provisional: 'ค่าชั่วคราว',
+    advanced: 'ขั้นสูง',
+    advancedStats: 'ค่าสถานะขั้นสูง',
+    levelUp: 'อัปเลเวล',
+    underDev: 'กำลังพัฒนา',
+    abilitiesHeader: 'ความสามารถ (4 ช่อง)',
+    cooldownBased: 'ระบบคูลดาวน์',
+    target: 'เป้าหมาย',
+    secondary: 'เป้าหมายรอง',
+    cooldown: 'คูลดาวน์',
+    initialCd: 'คูลดาวน์เริ่มต้น',
+    activation: 'การใช้งาน',
+    autoNoCd: 'อัตโนมัติ (ไม่มีคูลดาวน์)',
+    trigger: 'เงื่อนไขทำงาน',
+    internalCd: 'คูลดาวน์ภายใน',
+    maxActivations: 'จำนวนทำงานสูงสุด',
+    condition: 'เงื่อนไข',
+    effects: 'ผลลัพธ์',
+    baseChance: 'โอกาสพื้นฐาน',
+    duration: 'ระยะเวลา',
+    maxStacks: 'สะสมสูงสุด',
+    secondsSuffix: ' วินาที',
+    skillDataUnderDev: 'ข้อมูลสกิลอยู่ระหว่างการพัฒนา',
+    skillReservation: 'จองสกิลล่วงหน้า',
+    reservedCount: 'จองแล้ว',
+    reservationHelp:
+      'จองสกิลใช้งานหรือท่าไม้ตายล่วงหน้าได้สูงสุด {max} สกิลตามลำดับ สกิลที่จองจะไม่วนลูปและยังขึ้นอยู่กับคูลดาวน์ของแต่ละสกิล โจมตีปกติและสกิลติดตัวไม่สามารถจองได้',
+    reservationSubtitle: 'สูงสุด 3 ตัวละคร · เฉพาะสกิลใช้งานและท่าไม้ตาย',
+    reservationInstruction:
+      'แตะค้างที่ไอคอนสกิล (หรือกดปุ่ม i / คลิกขวา) เพื่อดูรายละเอียดโดยไม่จองสกิล',
+    emptySlot: 'ว่าง',
+    systemUnderDev: 'ระบบอยู่ระหว่างการพัฒนา',
+    equipmentDesc: 'ช่องอุปกรณ์และเซตสวมใส่เตรียมไว้สำหรับเฟสถัดไป',
+    crestDesc: 'ระบบตราและโบนัสติดตัวเตรียมไว้สำหรับเฟสถัดไป',
+    potentialDesc: 'ระบบปลดล็อกศักยภาพเตรียมไว้สำหรับเฟสถัดไป',
+    currentBaseForm: 'ร่างพื้นฐานปัจจุบัน',
+    unlockableForms: 'ร่างที่ปลดล็อกได้',
+    independentVariants: 'ไรเดอร์ร่างแยกอิสระ',
+    additionalFormsUnderDev: 'ร่างเพิ่มเติมอยู่ระหว่างการพัฒนา',
+    languageLabel: 'ภาษา / LANGUAGE',
+    visualQuality: 'คุณภาพกราฟิก',
+    settings: 'ตั้งค่า',
+    returnToTitle: 'กลับหน้าไตเติล',
+    changeRider: 'เปลี่ยนไรเดอร์',
+    titleBtn: 'หน้าไตเติล',
+    tabs: {
+      STATUS: 'สถานะ',
+      SKILLS: 'สกิล',
+      EQUIPMENT: 'อุปกรณ์',
+      CREST: 'ตรา',
+      POTENTIAL: 'ศักยภาพ',
+      FORMS: 'ร่างแปลง',
+    },
+    tabsShort: {
+      STATUS: 'สถานะ',
+      SKILLS: 'สกิล',
+      EQUIPMENT: 'อุปกรณ์',
+      CREST: 'ตรา',
+      POTENTIAL: 'พลัง',
+      FORMS: 'ร่าง',
+    },
+    all: 'ทั้งหมด',
+    ridersCount: 'ตัวละคร',
+    framePreview: 'ตัวอย่างกรอบ',
+  },
+} as const;
