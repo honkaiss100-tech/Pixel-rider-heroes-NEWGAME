@@ -462,6 +462,7 @@ export default function App() {
     if (transitionLockRef.current) {
       return;
     }
+    setActiveBattleSnapshot(null);
     setScreen(previousScreen === 'battle' ? 'home' : previousScreen);
   }, [previousScreen]);
 
@@ -840,6 +841,7 @@ export default function App() {
       ) : screen === 'battle' ? (
         <BattleScreen
           battleSnapshot={activeBattleSnapshot}
+          roster={roster}
           onExit={handleCloseBattlePreview}
         />
       ) : (

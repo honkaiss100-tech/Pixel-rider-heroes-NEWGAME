@@ -10,6 +10,8 @@ import type { ElementId } from './riderDatabase';
 import type { TeamFormationSlot } from './skillDatabase';
 import { BattleSprite } from './BattleSprite';
 import { PremiumPixelHPBar } from './PremiumPixelHPBar';
+import { getUnitCurrentHp, getUnitMaxHp } from './combatState';
+import type { CombatLifeState, CombatUnit } from './combatState';
 import {
   BATTLE_LAYER_Z_INDEX,
   DEFAULT_FORMATION_SLOTS,
@@ -116,7 +118,9 @@ export function BattleCamera({ mode = 'DEFAULT', children }: BattleCameraProps) 
 export interface CharacterOverheadHUDProps {
   label: string;
   side: BattleSide;
-  hpPercent: number;
+  currentHP?: number;
+  maxHP?: number;
+  hpPercent?: number;
   element?: ElementId | null;
   buffs?: readonly OverheadStatusSlotData[];
   debuffs?: readonly OverheadStatusSlotData[];
@@ -127,6 +131,8 @@ export interface CharacterOverheadHUDProps {
 export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
   label,
   side,
+  currentHP,
+  maxHP,
   hpPercent,
   element = null,
   buffs = [],
@@ -145,6 +151,8 @@ export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
     >
       <PremiumPixelHPBar
         label={label}
+        currentHP={currentHP}
+        maxHP={maxHP}
         hpPercentage={hpPercent}
         element={side === 'PLAYER' ? element : null}
         isEnemy={side === 'ENEMY'}
@@ -343,7 +351,11 @@ interface RenderUnitEntry {
   readonly shadowWidthPx: number;
   readonly shadowHeightPx: number;
   readonly label: string;
-  readonly hpPercent: number;
+  readonly currentHP?: number;
+  readonly maxHP?: number;
+  readonly hpPercent?: number;
+  readonly lifeState: CombatLifeState;
+  readonly remainingSeconds?: number;
   readonly element: ElementId | null;
   readonly riderId?: string;
   readonly formId?: string | null;
@@ -354,6 +366,10 @@ interface RenderUnitEntry {
 export interface BattleFormationProps {
   teamSlots: readonly TeamFormationSlot[];
   enemies: readonly BattleEnemyPlaceholder[];
+  /** Authoritative player Combat Units from CombatSession (overrides demo HP when provided). */
+  playerUnits?: readonly CombatUnit[];
+  /** Authoritative enemy Combat Units from CombatSession (overrides demo HP when provided). */
+  enemyUnits?: readonly CombatUnit[];
   baseCanvasSize: number;
   bgRect: BattleBackgroundRect;
   floorRegion: BattleFloorRegion;
@@ -369,6 +385,8 @@ export interface BattleFormationProps {
 export const BattleFormation = memo(function BattleFormation({
   teamSlots,
   enemies,
+  playerUnits,
+  enemyUnits,
   baseCanvasSize,
   bgRect,
   floorRegion,
@@ -381,9 +399,23 @@ export const BattleFormation = memo(function BattleFormation({
       playerBySlot.set(slot.teamSlotId, slot);
     }
 
+    const playerCombatBySlot = new Map<string, CombatUnit>();
+    if (playerUnits) {
+      for (const unit of playerUnits) {
+        playerCombatBySlot.set(unit.slotId, unit);
+      }
+    }
+
     const enemyBySlot = new Map<string, BattleEnemyPlaceholder>();
     for (const enemy of enemies) {
       enemyBySlot.set(enemy.slotId, enemy);
+    }
+
+    const enemyCombatBySlot = new Map<string, CombatUnit>();
+    if (enemyUnits) {
+      for (const unit of enemyUnits) {
+        enemyCombatBySlot.set(unit.slotId, unit);
+      }
     }
 
     const list: RenderUnitEntry[] = [];
@@ -391,9 +423,12 @@ export const BattleFormation = memo(function BattleFormation({
     // Player Riders
     for (const slotId of PLAYER_SLOT_ORDER) {
       const placement = DEFAULT_FORMATION_SLOTS[slotId];
+      const combatUnit = playerCombatBySlot.get(slotId);
       const slot = playerBySlot.get(slotId);
-      const rider = slot?.riderId ? RIDER_BY_ID[slot.riderId] : undefined;
-      if (!slot || !slot.riderId || !rider) continue;
+      const riderId = combatUnit?.riderId ?? slot?.riderId ?? null;
+      const rider = riderId ? RIDER_BY_ID[riderId] : undefined;
+      if (!combatUnit && (!slot || !slot.riderId)) continue;
+      if (!rider) continue;
 
       const anchor = resolveGroundAnchor(rider.id, placement.facing);
       const point = projectFloorPoint(placement.x, placement.y, bgRect);
@@ -402,15 +437,21 @@ export const BattleFormation = memo(function BattleFormation({
       const shadowHeightPx = Math.max(8, Math.round(shadowWidthPx * 0.17));
 
       const activeForm =
-        (slot.formId
-          ? RIDER_FORMS.find((f) => f.formId === slot.formId && f.parentRiderId === rider.id)
+        (slot?.formId ?? combatUnit?.formId
+          ? RIDER_FORMS.find(
+              (f) =>
+                f.formId === (combatUnit?.formId ?? slot?.formId) &&
+                f.parentRiderId === rider.id
+            )
           : undefined) ?? getRiderBaseForm(rider.id);
-      const effectiveElement = activeForm
-        ? resolveEffectiveFormTraits(rider, activeForm).element
-        : rider.element;
+      const effectiveElement =
+        combatUnit?.element ??
+        (activeForm
+          ? resolveEffectiveFormTraits(rider, activeForm).element
+          : rider.element);
 
       list.push({
-        key: slotId,
+        key: combatUnit?.battleUnitId ?? slotId,
         slotId,
         side: 'PLAYER',
         role: placement.role,
@@ -426,20 +467,36 @@ export const BattleFormation = memo(function BattleFormation({
         headTopY: anchor.headTopY,
         shadowWidthPx,
         shadowHeightPx,
-        label: rider.name,
-        hpPercent: placement.demoHpPercent,
+        label: combatUnit?.displayName ?? rider.name,
+        currentHP: combatUnit ? getUnitCurrentHp(combatUnit) : undefined,
+        maxHP: combatUnit ? getUnitMaxHp(combatUnit) : undefined,
+        hpPercent: combatUnit ? undefined : placement.demoHpPercent,
+        lifeState: combatUnit?.lifeState ?? 'alive',
+        remainingSeconds: combatUnit?.actionTimer.remainingSeconds,
         element: effectiveElement,
         riderId: rider.id,
-        formId: activeForm?.formId ?? slot.formId ?? null,
+        formId: activeForm?.formId ?? combatUnit?.formId ?? slot?.formId ?? null,
         facing: placement.facing,
       });
     }
 
-    // Neutral Enemy Silhouettes
+    // Neutral Enemy Villain Rider Silhouettes
     for (const slotId of ENEMY_SLOT_ORDER) {
       const placement = DEFAULT_FORMATION_SLOTS[slotId];
+      const combatUnit = enemyCombatBySlot.get(slotId);
       const enemy = enemyBySlot.get(slotId);
-      if (!enemy) continue;
+      if (!combatUnit && !enemy) continue;
+
+      const resolvedEnemy: BattleEnemyPlaceholder = enemy ?? {
+        slotId,
+        tempId: combatUnit!.riderId,
+        displayLabel: combatUnit!.displayName,
+        accentColor: combatUnit!.assets.accentColor ?? '#D74444',
+        silhouetteVariant:
+          combatUnit!.assets.silhouetteVariant ??
+          (slotId === 'E1' ? 'front' : slotId === 'E2' ? 'upper' : 'lower'),
+        demoHpPercent: 100,
+      };
 
       const anchor = resolveGroundAnchor(null, placement.facing);
       const point = projectFloorPoint(placement.x, placement.y, bgRect);
@@ -448,7 +505,7 @@ export const BattleFormation = memo(function BattleFormation({
       const shadowHeightPx = Math.max(8, Math.round(shadowWidthPx * 0.17));
 
       list.push({
-        key: slotId,
+        key: combatUnit?.battleUnitId ?? slotId,
         slotId,
         side: 'ENEMY',
         role: placement.role,
@@ -464,17 +521,21 @@ export const BattleFormation = memo(function BattleFormation({
         headTopY: 0.08,
         shadowWidthPx,
         shadowHeightPx,
-        label: enemy.displayLabel,
-        hpPercent: enemy.demoHpPercent,
-        element: null, // Do not invent elements for enemy placeholders
+        label: combatUnit?.displayName ?? resolvedEnemy.displayLabel,
+        currentHP: combatUnit ? getUnitCurrentHp(combatUnit) : undefined,
+        maxHP: combatUnit ? getUnitMaxHp(combatUnit) : undefined,
+        hpPercent: combatUnit ? undefined : resolvedEnemy.demoHpPercent,
+        lifeState: combatUnit?.lifeState ?? 'alive',
+        remainingSeconds: combatUnit?.actionTimer.remainingSeconds,
+        element: combatUnit?.element ?? null,
         facing: placement.facing,
-        enemy,
+        enemy: resolvedEnemy,
       });
     }
 
     // Depth sort strictly by ground-contact depth (never rarity, class, or ID)
     return list.sort((a, b) => a.renderDepth - b.renderDepth || a.screenY - b.screenY);
-  }, [baseCanvasSize, bgRect, enemies, teamSlots]);
+  }, [baseCanvasSize, bgRect, enemies, enemyUnits, playerUnits, teamSlots]);
 
   const floorTopLeft = projectFloorPoint(floorRegion.leftX, floorRegion.topY, bgRect);
   const floorBottomRight = projectFloorPoint(floorRegion.rightX, floorRegion.bottomY, bgRect);
@@ -487,20 +548,22 @@ export const BattleFormation = memo(function BattleFormation({
         style={{ zIndex: BATTLE_LAYER_Z_INDEX.contactShadows }}
         aria-hidden="true"
       >
-        {units.map((unit) => (
-          <span
-            key={`shadow_${unit.key}`}
-            className={`battle-contact-shadow ${
-              unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
-            }`}
-            style={{
-              left: `${unit.screenX}px`,
-              top: `${unit.screenY}px`,
-              width: `${unit.shadowWidthPx}px`,
-              height: `${unit.shadowHeightPx}px`,
-            }}
-          />
-        ))}
+        {units.map((unit) =>
+          unit.lifeState === 'defeated' ? null : (
+            <span
+              key={`shadow_${unit.key}`}
+              className={`battle-contact-shadow ${
+                unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
+              }`}
+              style={{
+                left: `${unit.screenX}px`,
+                top: `${unit.screenY}px`,
+                width: `${unit.shadowWidthPx}px`,
+                height: `${unit.shadowHeightPx}px`,
+              }}
+            />
+          )
+        )}
       </div>
 
       {/* Layer 4: Depth-Sorted Character Sprites */}
@@ -512,9 +575,12 @@ export const BattleFormation = memo(function BattleFormation({
         {units.map((unit, idx) => (
           <div
             key={unit.key}
-            className="battle-unit-anchor"
+            className={`battle-unit-anchor ${
+              unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
+            }`}
             data-slot-id={unit.slotId}
             data-role={unit.role}
+            data-life-state={unit.lifeState}
             data-render-depth={unit.renderDepth}
             data-perspective-scale={unit.perspectiveScale}
             style={{
@@ -550,6 +616,9 @@ export const BattleFormation = memo(function BattleFormation({
         aria-label="Character overhead health bars"
       >
         {units.map((unit) => {
+          if (unit.lifeState === 'defeated') {
+            return null;
+          }
           // Exact head-top clearance derived from measured sprite bounds & scale
           const visibleHeightAboveFoot = (unit.anchorY - unit.headTopY) * unit.canvasPx;
           const clearancePx = Math.max(6, Math.round(unit.canvasPx * 0.032));
@@ -569,6 +638,8 @@ export const BattleFormation = memo(function BattleFormation({
               <CharacterOverheadHUD
                 label={unit.label}
                 side={unit.side}
+                currentHP={unit.currentHP}
+                maxHP={unit.maxHP}
                 hpPercent={unit.hpPercent}
                 element={unit.element}
                 isTargeted={selectedSlotId === unit.slotId}
@@ -631,6 +702,13 @@ export const BattleFormation = memo(function BattleFormation({
                 <span className="battle-debug-cross-v" />
                 <span className="battle-debug-meta">
                   {unit.slotId} · ({unit.normX.toFixed(2)},{unit.normY.toFixed(2)}) · z{unit.renderDepth} · {Math.round(unit.perspectiveScale * 100)}%
+                  {typeof unit.currentHP === 'number' && typeof unit.maxHP === 'number'
+                    ? ` · ${unit.currentHP}/${unit.maxHP}`
+                    : ''}
+                  {typeof unit.remainingSeconds === 'number'
+                    ? ` · ${unit.remainingSeconds.toFixed(2)}s`
+                    : ''}
+                  {unit.lifeState === 'defeated' ? ' · KO' : ''}
                 </span>
               </div>
             </div>

@@ -44,6 +44,8 @@ import type {
   BattleSlotId,
   BattleSpeedMode,
 } from './battleData';
+import { getUnitCurrentHp, getUnitMaxHp } from './combatState';
+import type { CombatUnit } from './combatState';
 
 const LONG_PRESS_MS = 450;
 
@@ -169,6 +171,7 @@ export interface BattleCharacterPortraitProps {
   rider: RiderDefinition;
   accentColor: string;
   fullArtOverride?: string | null;
+  isDefeated?: boolean;
 }
 
 /**
@@ -180,6 +183,7 @@ export const BattleCharacterPortrait = memo(function BattleCharacterPortrait({
   rider,
   accentColor,
   fullArtOverride = null,
+  isDefeated = false,
 }: BattleCharacterPortraitProps) {
   const [failed, setFailed] = useState(false);
   const fullArtSrc = fullArtOverride ?? rider.assets.fullArt;
@@ -191,8 +195,10 @@ export const BattleCharacterPortrait = memo(function BattleCharacterPortrait({
 
   return (
     <div
-      className="battle-portrait-frame"
-      style={{ borderTopColor: accentColor }}
+      className={`battle-portrait-frame ${
+        isDefeated ? 'battle-portrait-defeated' : ''
+      }`}
+      style={{ borderTopColor: isDefeated ? '#303642' : accentColor }}
     >
       {fullArtSrc && !failed ? (
         <img
@@ -394,6 +400,8 @@ export const BattleSkillButton = memo(function BattleSkillButton({
 
 export interface BattleControlProps {
   teamSlots: readonly TeamFormationSlot[];
+  /** Authoritative player Combat Units from CombatSession (overrides demo HP when provided). */
+  playerUnits?: readonly CombatUnit[];
   reservations: readonly SkillReservationEntry[];
   maxReservations: number;
   selectedSkillKey: string | null;
@@ -407,12 +415,14 @@ export interface BattleControlProps {
 
 /**
  * Compact 7K-inspired bottom-right floating Battle Control:
- *  - 3 horizontally arranged Rider units
+ *  - Only deployed members rendered, anchored bottom-right (1..3 Riders)
  *  - Each unit: Non-Chibi Full Art portrait + stacked A (upper) / U (lower) + compact HP bar
+ *  - Reads authoritative HP & lifeState from CombatUnit when provided
  *  - Basic Attack and Passive Skill never occupy manual slots
  */
 export const BattleControl = memo(function BattleControl({
   teamSlots,
+  playerUnits,
   reservations,
   maxReservations,
   selectedSkillKey,
@@ -459,27 +469,41 @@ export const BattleControl = memo(function BattleControl({
         </button>
       </div>
 
-      {/* 3 horizontally grouped Rider units */}
+      {/* Deployed Rider units (1..3, anchored bottom-right) */}
       <div className="battle-control-units" role="group" aria-label="Team Rider battle skills">
         {teamSlots.slice(0, 3).map((slot) => {
-          const rider = slot.riderId ? RIDER_BY_ID[slot.riderId] : undefined;
+          const combatUnit = playerUnits?.find((u) => u.slotId === slot.teamSlotId) ?? null;
+          const rider = combatUnit
+            ? RIDER_BY_ID[combatUnit.riderId]
+            : slot.riderId
+              ? RIDER_BY_ID[slot.riderId]
+              : undefined;
           if (!rider) return null;
 
           const activeForm =
-            (slot.formId
+            (combatUnit?.formId ?? slot.formId
               ? RIDER_FORMS.find(
-                  (f) => f.formId === slot.formId && f.parentRiderId === rider.id
+                  (f) =>
+                    f.formId === (combatUnit?.formId ?? slot.formId) &&
+                    f.parentRiderId === rider.id
                 )
               : undefined) ?? getRiderBaseForm(rider.id);
           const effective = activeForm
             ? resolveEffectiveFormTraits(rider, activeForm)
             : { element: rider.element, fullArt: rider.assets.fullArt };
-          const skills = resolveRiderSkills(rider, activeForm);
-          const activeSkill = skills.activeSkill;
-          const ultimateSkill = skills.ultimateSkill;
-          const elemColor = ELEMENTS[effective.element].color;
+          const fallbackSkills = resolveRiderSkills(rider, activeForm);
+          const activeSkill = combatUnit
+            ? combatUnit.skills.activeSkill.definition
+            : fallbackSkills.activeSkill;
+          const ultimateSkill = combatUnit
+            ? combatUnit.skills.ultimateSkill.definition
+            : fallbackSkills.ultimateSkill;
+          const elemColor = ELEMENTS[combatUnit?.element ?? effective.element].color;
           const placement = DEFAULT_FORMATION_SLOTS[slot.teamSlotId as BattleSlotId];
-          const demoHp = placement?.demoHpPercent ?? 100;
+          const isDefeated = combatUnit?.lifeState === 'defeated';
+          const currentHP = combatUnit ? getUnitCurrentHp(combatUnit) : undefined;
+          const maxHP = combatUnit ? getUnitMaxHp(combatUnit) : undefined;
+          const fallbackDemoHp = combatUnit ? undefined : placement?.demoHpPercent ?? 100;
 
           const activeKey = activeSkill ? `${slot.teamSlotId}:${activeSkill.skillId}` : null;
           const ultimateKey = ultimateSkill ? `${slot.teamSlotId}:${ultimateSkill.skillId}` : null;
@@ -501,6 +525,7 @@ export const BattleControl = memo(function BattleControl({
             cooldown: number | null
           ): BattleSkillVisualState => {
             if (!skill) return 'unavailable';
+            if (isDefeated) return 'disabled';
             if (typeof cooldown === 'number' && cooldown > 0) return 'cooldown';
             if (order !== null) return 'reserved';
             if (key && selectedSkillKey === key) return 'selected';
@@ -510,22 +535,28 @@ export const BattleControl = memo(function BattleControl({
 
           return (
             <div
-              key={slot.teamSlotId}
-              className="battle-unit-card"
+              key={combatUnit?.battleUnitId ?? slot.teamSlotId}
+              className={`battle-unit-card ${
+                isDefeated ? 'battle-unit-card-defeated' : ''
+              }`}
               data-control-slot={slot.teamSlotId}
+              data-life-state={combatUnit?.lifeState ?? 'alive'}
             >
               <div className="battle-unit-top-row">
-                {/* Non-Chibi Full Art Portrait + tiny name strip */}
+                {/* Non-Chibi Full Art Portrait + tiny HP bar */}
                 <div className="battle-unit-portrait-col">
                   <BattleCharacterPortrait
                     rider={rider}
                     accentColor={elemColor}
-                    fullArtOverride={effective.fullArt}
+                    fullArtOverride={combatUnit?.assets.fullArt ?? effective.fullArt}
+                    isDefeated={isDefeated}
                   />
                   <div className="battle-unit-hp-slot">
                     <PremiumPixelHPBar
-                      label={rider.name}
-                      hpPercentage={demoHp}
+                      label={combatUnit?.displayName ?? rider.name}
+                      currentHP={currentHP}
+                      maxHP={maxHP}
+                      hpPercentage={fallbackDemoHp}
                       displayVariant="compact"
                     />
                   </div>

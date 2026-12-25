@@ -1,0 +1,1406 @@
+PIXEL RIDER HEROES
+
+PHASE 04.3.1 — COMBAT STATE & INITIALIZATION
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Implement the foundational Combat State and Battle Initialization architecture required for the future real-time hybrid combat system.
+
+The current Battle Screen is primarily a static visual presentation connected to the Team Formation System.
+
+This phase must establish a reliable, data-driven combat session architecture without implementing actual combat execution.
+
+Prepare the foundation for:
+
+* Individual Action Timers.
+* Sequential Action Execution.
+* Damage Calculation.
+* Automatic Basic Attacks.
+* Active Skills.
+* Ultimate Skills.
+* Passive Skills.
+* Skill Reservation.
+* HSR-inspired Action Order UI.
+* Combat Feedback.
+* Enemy AI.
+* Future cinematic battle animations.
+
+Do not implement these complete systems yet.
+
+The primary objective is a stable and extensible combat state foundation.
+
+⸻
+
+02. EXISTING PROJECT PROTECTION
+
+Before implementation, inspect the actual existing project architecture.
+
+Review:
+
+* Centralized Rider Database.
+* Player Ownership Data.
+* Character Progression Data.
+* Hybrid Form System.
+* Skill Database.
+* Team Formation System.
+* Five Team Presets.
+* Auto Save System.
+* Battle Entry Snapshot.
+* Existing Battle Screen.
+* Battlefield Standard V1.0.
+* Battle Chibi rendering components.
+* Premium Metallic Pixel HP Bars.
+* Seven Knights Re:BIRTH-inspired Battle Control.
+* Existing Skill Reservation interactions.
+* Existing Developer Debug Mode.
+
+Reuse existing architecture wherever possible.
+
+Do not rebuild the game.
+
+Do not replace existing working systems unnecessarily.
+
+Do not create duplicate Rider databases, skill databases, or player ownership databases.
+
+Preserve all existing Rider IDs, Form IDs, Skill IDs, rarity assignments, elemental assignments, class assignments, character statistics, and player progression.
+
+Do not reset existing player saves.
+
+⸻
+
+03. APPROVED COMBAT DESIGN
+
+The future combat system must follow these approved specifications.
+
+COMBAT TYPE
+
+* Real-Time Hybrid Combat.
+* Individual Action Timers.
+* Sequential Action Execution.
+* Only one primary combat action executing at a time.
+* Other eligible unit timers continue progressing during an action.
+
+TEAM STRUCTURE
+
+* One to three player Riders.
+* One to three enemy Villain Riders.
+* Free class composition.
+* Free elemental composition.
+* Existing Triangle Formation.
+
+ABILITY STRUCTURE
+
+* One Basic Attack.
+* One Active Skill.
+* One Ultimate Skill.
+* One Passive Skill.
+
+RESOURCE SYSTEM
+
+* No Energy.
+* No Action Points.
+* No Mana.
+* No card-based combat resources.
+
+FUTURE SKILL SYSTEM
+
+* Active Skill cooldown.
+* Ultimate Skill cooldown.
+* Maximum three reserved skills.
+* No player-configurable Priority Queue.
+* No Loop Queue.
+
+BATTLE PRESENTATION
+
+* HSR-inspired Action Order.
+* Seven Knights Re:BIRTH-inspired Battle Control.
+* Cinematic battlefield composition.
+* Premium HD Pixel Art.
+
+These specifications define future compatibility requirements.
+
+Do not implement the complete combat mechanics in this phase.
+
+⸻
+
+04. COMBAT SESSION ARCHITECTURE
+
+Introduce a temporary Combat Session representing one battle instance.
+
+A Combat Session must be independent of permanent player progression.
+
+The session should contain or reference:
+
+* Unique Battle Session ID.
+* Stage ID.
+* Current Wave.
+* Total Waves.
+* Player Combat Units.
+* Enemy Combat Units.
+* Battle Status.
+* Elapsed Simulation Time.
+* Battle Speed.
+* Pause State.
+* Current Action reference.
+* Future combat event information.
+
+Use a centralized combat state model.
+
+Avoid scattering independent HP values or combat states across unrelated UI components.
+
+The Battle Screen must consume the authoritative Combat Session.
+
+Do not store temporary combat HP in the permanent Rider Database.
+
+⸻
+
+05. BATTLE LIFECYCLE
+
+Prepare the following conceptual battle lifecycle:
+
+1. INITIALIZING
+2. READY
+3. RUNNING
+4. PAUSED
+5. VICTORY
+6. DEFEAT
+7. ABORTED
+8. ERROR
+
+For this phase:
+
+* INITIALIZING may resolve and validate battle data.
+* READY represents successful initialization.
+* ABORTED may represent leaving the battle.
+* ERROR may represent failed initialization.
+
+Prepare the remaining states for future phases.
+
+Do not automatically transition into RUNNING combat.
+
+Do not start a combat simulation loop.
+
+Do not implement victory rewards, defeat penalties, or result screens.
+
+The initialized battle must remain a stable static presentation.
+
+⸻
+
+06. BATTLE ENTRY SNAPSHOT INTEGRATION
+
+Reuse the Battle Entry Snapshot introduced in Phase 04.2.
+
+When entering a battle:
+
+1. Resolve the selected Team Preset.
+2. Validate assigned Rider references.
+3. Validate ownership.
+4. Validate selected Forms.
+5. Validate canonical Rider identities.
+6. Validate team size.
+7. Resolve character statistics.
+8. Resolve character artwork.
+9. Resolve existing skill references.
+10. Initialize a new Combat Session.
+
+The battle session must not directly mutate the saved Team Preset.
+
+Preserve the exact formation positions selected by the player.
+
+Do not force a single Rider into the Front position.
+
+Do not create fake units in empty positions.
+
+Do not restore the previous hardcoded Kuuga, Agito, and Ryuki demonstration team.
+
+⸻
+
+07. COMBAT UNIT DATA MODEL
+
+Every deployed character must become an independent Combat Unit.
+
+Suggested conceptual structure:
+
+type CombatSide = "player" | "enemy";
+type CombatPosition =
+  | "front"
+  | "rearUpper"
+  | "rearLower";
+type CombatLifeState =
+  | "alive"
+  | "defeated";
+interface CombatUnit {
+  battleUnitId: string;
+  riderId: string;
+  riderIdentityId?: string;
+  formId?: string;
+  side: CombatSide;
+  position: CombatPosition;
+  level: number;
+  element: string;
+  classId: string;
+  baseStats: CombatStats;
+  effectiveStats: CombatStats;
+  maxHp: number;
+  currentHp: number;
+  lifeState: CombatLifeState;
+  actionTimer: ActionTimerState;
+  skills: CombatSkillReferences;
+  statusEffects: CombatStatusEffect[];
+  assets: CombatAssetReferences;
+}
+
+This is a conceptual reference.
+
+Adapt the structure to the existing project conventions.
+
+Do not unnecessarily duplicate existing types.
+
+Every Combat Unit must have a unique battleUnitId, even if the same Rider definition is reused in isolated test fixtures.
+
+Permanent Rider IDs must remain unchanged.
+
+⸻
+
+08. COMBAT STAT RESOLUTION
+
+Resolve character statistics using the existing authoritative character data.
+
+PRIMARY STATS
+
+* HP.
+* ATK.
+* DEF.
+* SPD.
+* CRIT Rate.
+* CRIT DMG.
+
+ADVANCED STATS
+
+* Effect Hit Rate.
+* Effect Resistance.
+* Block.
+* Healing Bonus.
+
+Preserve advanced statistics for future skill execution.
+
+Do not implement their complete gameplay effects yet.
+
+Do not reactivate Energy Recovery as a combat resource.
+
+If legacy Energy Recovery data exists, preserve save compatibility without using it in the new combat system.
+
+Resolve existing level, equipment, Crest, Potential, and Form modifiers only when their actual systems are available.
+
+Do not invent progression bonuses.
+
+Do not apply the same modifier twice.
+
+⸻
+
+09. BASE STATS AND EFFECTIVE STATS
+
+Maintain a clear distinction between:
+
+BASE STATS
+
+The resolved statistics of a character when entering the battle.
+
+EFFECTIVE STATS
+
+The current battle statistics after temporary combat modifiers.
+
+At initialization:
+
+* Effective Stats must equal the resolved Base Stats.
+* No temporary combat modifiers are active unless explicitly defined by an existing supported system.
+
+Future buffs and debuffs must modify temporary combat state rather than permanent character data.
+
+Do not implement Buff or Debuff execution in this phase.
+
+Do not modify permanent Rider statistics.
+
+⸻
+
+10. HP INITIALIZATION
+
+Every valid Combat Unit must begin a new standard battle with full HP.
+
+Initialization rule:
+
+maxHp = resolvedCombatStats.hp;
+currentHp = maxHp;
+lifeState = "alive";
+
+Validate that Max HP is finite and greater than zero.
+
+Do not silently replace invalid HP with invented character statistics.
+
+Remove hardcoded demonstration HP percentages from the normal initialized battle presentation.
+
+Examples of previous demonstration values that must not remain as actual combat HP:
+
+* Kuuga starting at 80%.
+* Agito starting at 45%.
+* Ryuki starting at 20%.
+* Enemies starting with arbitrary damaged HP.
+
+Such values may remain only in isolated Developer Debug fixtures.
+
+Both battlefield HP Bars and Battle Control HP Bars must read from the same Combat Unit.
+
+⸻
+
+11. CENTRALIZED HP STATE
+
+Prepare safe centralized HP state operations for future combat systems.
+
+Suggested conceptual operations:
+
+* Read Current HP.
+* Read Max HP.
+* Set Current HP.
+* Clamp HP.
+* Resolve Life State.
+
+HP must always remain within:
+
+0 <= currentHp && currentHp <= maxHp
+
+When Current HP becomes zero through a valid state operation:
+
+* Set Life State to defeated.
+* Mark the unit as ineligible for future actions.
+* Mark the unit as ineligible for normal targeting.
+
+Do not implement actual damage or healing formulas.
+
+HP changes during this phase may be tested only through isolated developer controls or automated tests.
+
+Do not expose debug HP manipulation to normal players.
+
+⸻
+
+12. ENEMY COMBAT UNIT INITIALIZATION
+
+Prepare the same Combat Unit architecture for enemy Villain Riders.
+
+Enemies must use the same fundamental combat state structure as player Riders.
+
+Enemy Combat Units must support:
+
+* Unique Battle Unit ID.
+* Enemy definition reference.
+* Formation position.
+* HP.
+* ATK.
+* DEF.
+* SPD.
+* Critical statistics.
+* Element.
+* Class.
+* Skill references.
+* Battle sprite reference.
+* Portrait reference.
+* Life State.
+
+The future enemies and bosses of PIXEL RIDER HEROES will primarily be Villain Riders.
+
+Do not introduce giant monster designs.
+
+Preserve the approved character scale.
+
+Reuse existing enemy definitions when available.
+
+If production enemy definitions do not yet exist, create a clearly isolated Stage 1-1 development encounter fixture.
+
+Any fixture statistics must be explicitly identified as temporary test values.
+
+Do not add development enemies to the playable Rider Collection.
+
+Do not grant enemy ownership to the player.
+
+Do not generate new Villain Rider artwork.
+
+Existing enemy placeholders may remain.
+
+⸻
+
+13. FORMATION POSITION INTEGRATION
+
+Preserve Battlefield Standard V1.0.
+
+PLAYER POSITIONS
+
+* P1 — Front.
+* P2 — Rear Upper.
+* P3 — Rear Lower.
+
+ENEMY POSITIONS
+
+* E1 — Front.
+* E2 — Rear Upper.
+* E3 — Rear Lower.
+
+Reuse existing formation coordinates, perspective scales, ground anchors, contact shadows, and render order.
+
+Do not create a conflicting formation configuration.
+
+Do not reposition units when another position is empty.
+
+Do not implement position-based statistical bonuses.
+
+Each side may contain one, two, or three valid units.
+
+⸻
+
+14. INDIVIDUAL ACTION TIMER FOUNDATION
+
+Prepare an independent Action Timer state for every Combat Unit.
+
+Suggested conceptual structure:
+
+interface ActionTimerState {
+  intervalSeconds: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  isReady: boolean;
+}
+
+Use one authoritative representation of timer progress internally.
+
+Derive redundant display values when practical to prevent inconsistent timer states.
+
+Proposed initial timing formula:
+
+attackIntervalSeconds = 300 / effectiveSPD;
+
+Examples:
+
+* SPD 75 = 4 seconds.
+* SPD 100 = 3 seconds.
+* SPD 120 = 2.5 seconds.
+* SPD 150 = 2 seconds.
+* SPD 200 = 1.5 seconds.
+
+Store the timing coefficient in centralized combat configuration.
+
+Do not hardcode it independently for each Rider.
+
+Validate that effective SPD is finite and greater than zero.
+
+The formula is a provisional balancing baseline.
+
+Do not modify existing Rider SPD values.
+
+⸻
+
+15. OPENING ACTION INITIALIZATION
+
+The approved opening attack behavior is to wait for the first Action Timer.
+
+At the beginning of a standard battle:
+
+* Elapsed Action Time = 0.
+* Remaining Action Time = calculated Action Interval.
+* Action Ready = false.
+
+Characters must not automatically attack immediately upon battle entry.
+
+Higher SPD will result in earlier readiness when the future simulation begins.
+
+For Phase 04.3.1:
+
+* Calculate and initialize timer values.
+* Do not advance the timers.
+* Do not execute Basic Attacks.
+* Do not start automatic combat.
+
+⸻
+
+16. SEQUENTIAL ACTION CONTROLLER FOUNDATION
+
+Prepare a lightweight Combat Action Controller interface.
+
+The future controller must ensure that only one primary combat action executes at a time.
+
+Suggested conceptual action categories:
+
+type CombatActionType =
+  | "basic"
+  | "active"
+  | "ultimate"
+  | "passive";
+
+Suggested conceptual controller state:
+
+interface CombatActionControllerState {
+  currentAction: CombatAction | null;
+  isActionLocked: boolean;
+}
+
+Initialize:
+
+* Current Action = null.
+* Action Locked = false.
+
+Prepare for future action lifecycle handling:
+
+* Action selection.
+* Action validation.
+* Action start.
+* Action resolution.
+* Action completion.
+
+Do not implement action execution yet.
+
+Do not create an active action processing loop.
+
+The internal action controller must remain separate from the player’s Skill Reservation system.
+
+Do not reintroduce Priority Queue or Loop Queue gameplay features.
+
+⸻
+
+17. FUTURE TIMER PROGRESSION RULES
+
+Document the approved future timing behavior.
+
+During an active combat action:
+
+* Other eligible units continue accumulating Action Timer progress.
+* Units that become ready must wait for the current primary action to finish.
+* Ready units must not accumulate unlimited duplicate Basic Attack requests.
+* Defeated units must stop accumulating actionable readiness.
+
+A unit’s pending readiness must be validated before execution.
+
+Future action selection should be deterministic when multiple units become ready simultaneously.
+
+Suggested tie-breaking order:
+
+1. Earliest readiness time.
+2. Higher effective SPD.
+3. Stable Battle Unit ID.
+
+Do not implement the complete scheduler in this phase.
+
+These rules are architectural preparation for Phase 04.3.3.
+
+⸻
+
+18. TARGET SELECTION FOUNDATION
+
+Prepare formation-aware targeting utilities.
+
+Approved normal targeting priority:
+
+1. Front.
+2. Rear Upper.
+3. Rear Lower.
+
+Target selection must:
+
+* Consider only opposing units.
+* Exclude defeated units.
+* Skip empty formation positions.
+* Return no target when no eligible opposing unit exists.
+
+Use the same default targeting rules for both sides.
+
+Do not move remaining units to fill empty positions.
+
+Future skills may override normal targeting through their own targeting definitions.
+
+Future Taunt and other status effects may modify target eligibility.
+
+Do not implement actual attack execution or status-based targeting overrides in this phase.
+
+⸻
+
+19. SKILL REFERENCE INITIALIZATION
+
+Resolve existing skill references for every Combat Unit.
+
+Required ability categories:
+
+* Basic Attack.
+* Active Skill.
+* Ultimate Skill.
+* Passive Skill.
+
+Use the centralized Skill Database.
+
+Preserve existing Rider and Form-specific skill assignments.
+
+Do not create new skills.
+
+Do not change existing skill multipliers.
+
+Do not change existing cooldown durations.
+
+Do not fabricate missing skill definitions.
+
+If a skill is not yet implemented:
+
+* Represent its availability explicitly.
+* Preserve existing placeholder behavior.
+* Report the missing definition.
+
+Do not execute Passive Skills during initialization.
+
+Battle-start Passive Skill execution will be implemented in Phase 04.4.
+
+⸻
+
+20. FUTURE STATUS EFFECT FOUNDATION
+
+Prepare a lightweight collection of temporary Combat Status Effects.
+
+At normal initialization:
+
+statusEffects = [];
+
+The future system must support existing planned effects such as:
+
+* Burn.
+* Shock.
+* Taunt.
+* Shield.
+* ATK Up.
+* DEF Up.
+* SPD Up.
+* Damage Reduction.
+* Healing effects.
+* Character-specific stacks.
+
+Reuse existing status effect schemas from Phase 03 when available.
+
+Prepare compatibility for future Action Order modifiers:
+
+* SPD Up.
+* SPD Down.
+* Action Advance.
+* Action Delay.
+* Stun.
+* Extra Action.
+* Revive.
+
+Do not implement these effects yet.
+
+Do not add unapproved status effects to existing character skills.
+
+⸻
+
+21. HSR-INSPIRED ACTION ORDER DATA FOUNDATION
+
+Prepare the data required for the future Action Order UI.
+
+The approved future Action Order presentation will display a compact vertical sequence of character portraits on the left side of the Battle Screen.
+
+The future UI should display:
+
+* Player Rider portraits.
+* Enemy Villain Rider portraits.
+* Current Action indicator.
+* Upcoming action readiness.
+* Remaining time in seconds.
+* Ally and enemy visual differentiation.
+
+Prepare a read-only Action Order selector derived from authoritative Combat State.
+
+Suggested conceptual display entry:
+
+interface ActionOrderEntry {
+  battleUnitId: string;
+  side: CombatSide;
+  portraitAsset?: string;
+  remainingSeconds: number;
+  isCurrentAction: boolean;
+  isReady: boolean;
+}
+
+At initialization, the selector may return the initial readiness order based on the initialized Action Timers.
+
+Exclude defeated units.
+
+Do not create a second independent timer system for the UI.
+
+Do not implement the production Action Order interface yet.
+
+Do not add a large permanent panel to the Battle Screen.
+
+Do not implement repeated future action prediction.
+
+The complete HSR-inspired Action Order UI will be developed in Phase 04.3.4.
+
+⸻
+
+22. FUTURE ACTION ORDER VISUAL SPECIFICATION
+
+Preserve the following approved visual direction for future implementation:
+
+* Vertical portrait sequence.
+* Compact left-side placement.
+* Position below the Stage HUD.
+* Premium Metallic Pixel frames.
+* Cyan or blue ally indicators.
+* Red enemy indicators.
+* Gold highlight for the current action.
+* Existing Non-Chibi portrait artwork.
+* Remaining time displayed in seconds.
+* No rarity frames inside the Action Order.
+* No additional Action Gauge beneath battlefield HP Bars.
+
+The Action Order must remain visually separate from Skill Reservation.
+
+Do not implement the final visual component in this phase.
+
+Do not modify battlefield character positions to accommodate an unfinished Action Order UI.
+
+⸻
+
+23. BATTLE CONTROL DATA INTEGRATION
+
+Preserve the existing approved Seven Knights Re:BIRTH-inspired Battle Control.
+
+Maintain:
+
+* Compact bottom-right placement.
+* Non-Chibi Full Art portraits.
+* Active Skill icon beside each portrait.
+* Ultimate Skill icon beside each portrait.
+* Metallic Pixel HP Bar.
+* Reservation count.
+* Reservation reset control.
+
+Replace demonstration HP sources with authoritative Combat Unit HP.
+
+For every deployed player unit:
+
+* Resolve the correct portrait.
+* Resolve the correct Active Skill icon.
+* Resolve the correct Ultimate Skill icon.
+* Display the correct Current HP.
+* Display the correct Max HP.
+* Preserve the existing compact control dimensions.
+
+For teams with fewer than three Riders:
+
+* Render only deployed members.
+* Keep the group anchored to the bottom-right.
+* Do not stretch remaining controls.
+
+Do not implement actual skill execution.
+
+Do not implement cooldown progression.
+
+Do not redesign the approved Battle Control.
+
+⸻
+
+24. PREMIUM METALLIC PIXEL HP BAR INTEGRATION
+
+Reuse the existing approved HP Bar component.
+
+Both battlefield HP Bars and Battle Control HP Bars must use the same authoritative HP ratio.
+
+hpRatio = currentHp / maxHp;
+
+Preserve:
+
+* Metallic pixel borders.
+* Stepped angular edges.
+* Dark internal track.
+* Existing highlights.
+* Existing element icons.
+* Existing compact proportions.
+
+Preserve existing approved HP color behavior.
+
+If no centralized color thresholds exist, use these provisional thresholds:
+
+PLAYER UNITS
+
+* Above 50%: Green.
+* Above 20% and up to 50%: Yellow.
+* 20% or below: Red.
+
+ENEMY UNITS
+
+* Red HP fill.
+
+Do not redesign the HP Bar.
+
+Do not add floating damage numbers yet.
+
+Do not add animated HP interpolation in this phase.
+
+⸻
+
+25. DEFEATED STATE FOUNDATION
+
+Prepare the approved defeated-character presentation.
+
+When a unit reaches zero HP:
+
+* Life State becomes defeated.
+* Future action eligibility becomes false.
+* Normal targeting eligibility becomes false.
+* The corresponding skill controls become unavailable.
+* The unit is excluded from Action Order data.
+
+Approved future presentation:
+
+* Battle Chibi fades out.
+* Battlefield HP Bar disappears.
+* Contact shadow disappears.
+* Player Battle Control portrait becomes grayscale.
+* Active and Ultimate icons become disabled.
+
+For this phase, implement or reuse static defeated-state rendering where necessary for developer testing.
+
+The final fade-out transition will be implemented in Phase 04.3.5.
+
+Do not implement death animations.
+
+Do not implement revival.
+
+Do not delete defeated Combat Units from session data.
+
+⸻
+
+26. BATTLE SPEED FOUNDATION
+
+Preserve the existing Battle Speed controls.
+
+Supported speeds:
+
+* ×1.
+* ×2.
+
+Store the selected speed in the Combat Session.
+
+Future simulation time must be affected by Battle Speed.
+
+The speed setting must not permanently modify character SPD.
+
+Do not divide or multiply stored character statistics when switching Battle Speed.
+
+Do not implement the running simulation clock yet.
+
+Do not introduce additional battle speed options.
+
+⸻
+
+27. PAUSE STATE FOUNDATION
+
+Prepare a centralized Pause State.
+
+Future Pause behavior must stop:
+
+* Simulation time.
+* Action Timer progression.
+* Skill cooldown progression.
+* Combat action progression.
+* Status effect duration progression.
+
+Preserve the existing Pause control.
+
+During this phase, pause state may be initialized and inspected.
+
+Do not implement a complete pause menu or simulation loop.
+
+Do not create independent timers that ignore the central pause state.
+
+⸻
+
+28. SKILL RESERVATION SEPARATION
+
+Preserve the existing approved Skill Reservation interaction.
+
+Future reservation rules remain:
+
+* Active and Ultimate Skills only.
+* Maximum three reserved skills.
+* Number badges directly on skill icons.
+* Tap again to cancel.
+* Reset control.
+* No Priority Queue.
+* No Loop Queue.
+
+The Skill Reservation system represents player intent.
+
+The Action Order system represents combat readiness.
+
+These systems must remain logically separate.
+
+Initialize a new battle with no carried-over reservations.
+
+Do not execute reserved skills.
+
+Do not implement reservation priority against Basic Attacks yet.
+
+⸻
+
+29. DEVELOPER DEBUG MODE
+
+Extend the existing Developer Debug Mode.
+
+Do not create a new player-facing menu.
+
+Add a lightweight Combat State Inspector available only in development mode.
+
+Display:
+
+SESSION INFORMATION
+
+* Battle Session ID.
+* Stage ID.
+* Wave.
+* Battle Status.
+* Player Unit Count.
+* Enemy Unit Count.
+* Battle Speed.
+* Pause State.
+* Elapsed Simulation Time.
+* Current Action.
+
+UNIT INFORMATION
+
+* Battle Unit ID.
+* Rider name.
+* Form.
+* Side.
+* Position.
+* Level.
+* Current HP.
+* Max HP.
+* ATK.
+* DEF.
+* SPD.
+* CRIT Rate.
+* CRIT DMG.
+* Initialized Action Interval.
+* Remaining Action Time.
+* Life State.
+* Skill reference availability.
+
+ACTION ORDER DATA
+
+* Initial readiness order.
+* Remaining time.
+* Current Action status.
+
+The inspector may provide isolated development controls for:
+
+* Setting a unit to 100% HP.
+* Setting a unit to 50% HP.
+* Setting a unit to 20% HP.
+* Setting a unit to 0% HP.
+* Reinitializing the development session.
+
+These controls must not modify permanent player data.
+
+Do not enable automatic combat through the inspector.
+
+Keep the inspector hidden during normal gameplay.
+
+⸻
+
+30. MISSING DATA AND ASSET SAFETY
+
+Handle incomplete project data safely.
+
+Possible conditions:
+
+* Missing Rider reference.
+* Missing Form reference.
+* Invalid HP.
+* Invalid SPD.
+* Missing Battle Chibi.
+* Missing portrait.
+* Missing skill definition.
+* Missing enemy definition.
+* Invalid formation position.
+
+Missing visual assets may use existing approved placeholders.
+
+Invalid required combat statistics must produce a clear initialization error rather than silently generating arbitrary production values.
+
+Do not crash the entire application.
+
+Allow safe navigation back to Team Formation.
+
+Do not overwrite valid saved data when initialization fails.
+
+Report all missing required data.
+
+⸻
+
+31. SESSION RESET AND CLEANUP
+
+When entering a new battle:
+
+* Create a fresh Combat Session.
+* Initialize fresh Combat Units.
+* Initialize full HP.
+* Initialize Action Timers.
+* Clear temporary status effects.
+* Clear previous Current Action.
+* Clear temporary Skill Reservations.
+
+When leaving a battle:
+
+* Dispose of temporary session state.
+* Remove development-only temporary state.
+* Preserve the saved Team Preset.
+* Preserve character ownership.
+* Preserve character progression.
+
+Do not allow temporary HP or defeated states to leak into the next battle.
+
+Do not persist Combat Session state as permanent player progression.
+
+⸻
+
+32. BATTLEFIELD VISUAL PROTECTION
+
+The approved Phase 04.1.1 battlefield must remain intact.
+
+Preserve:
+
+* Burning Church environment.
+* Existing camera composition.
+* Existing character size.
+* Ground Anchor System.
+* Contact shadows.
+* Perspective scaling.
+* Depth-based render order.
+* Triangle Formation.
+* Premium Metallic Pixel HP Bars.
+* Pixel Element Icons.
+* Existing Stage HUD.
+* Existing Wave HUD.
+* Compact Battle Control.
+
+Do not generate a new battlefield.
+
+Do not redesign character sprites.
+
+Do not enlarge the Battle Control.
+
+Do not introduce character movement.
+
+Do not implement cinematic camera changes.
+
+Do not add particle effects.
+
+The primary visible difference during normal battle entry should be accurate initialized HP and correct data-driven unit presentation.
+
+⸻
+
+33. PERFORMANCE AND ARCHITECTURE REQUIREMENTS
+
+Project stability remains a critical priority.
+
+Use:
+
+* Lightweight centralized state.
+* Existing project dependencies.
+* Reusable types and selectors.
+* Pure initialization functions where practical.
+* Deterministic validation.
+* Existing rendering components.
+* Existing image assets.
+
+Avoid:
+
+* New game engine dependencies.
+* Duplicate global state systems.
+* Separate HP states for each UI component.
+* Independent timers for every UI element.
+* Continuous rendering loops.
+* Unnecessary animation libraries.
+* Heavy particle systems.
+* Excessive component duplication.
+* Large Base64 assets.
+
+Do not introduce setInterval or requestAnimationFrame combat loops during this phase.
+
+Prepare the architecture for a future single authoritative simulation clock.
+
+⸻
+
+34. RESPONSIVE LANDSCAPE VALIDATION
+
+Preserve landscape-only presentation.
+
+Test representative viewports:
+
+* 844 × 390.
+* 1180 × 820.
+* 1366 × 768.
+* 1920 × 1080.
+
+Verify:
+
+* Battlefield remains visible.
+* HP Bars remain correctly positioned.
+* Battle Control remains compact.
+* Partial teams render correctly.
+* Stage HUD remains readable.
+* Debug Mode does not permanently obstruct gameplay.
+* No new unwanted page scrolling occurs.
+
+Do not create a portrait-mode interface.
+
+⸻
+
+35. STRICT DEVELOPMENT BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Actual combat simulation.
+* Damage Calculation Engine.
+* Automatic Basic Attacks.
+* Running Action Timers.
+* Complete Action Scheduler.
+* Active Skill execution.
+* Ultimate Skill execution.
+* Passive Skill execution.
+* Buff execution.
+* Debuff execution.
+* Healing execution.
+* Actual cooldown timers.
+* Skill Reservation execution.
+* Enemy AI.
+* Auto Battle AI.
+* Production Action Order UI.
+* Floating Damage Numbers.
+* Attack animations.
+* Idle animations.
+* Defeated fade-out animations.
+* Ultimate Cutscenes.
+* Camera animations.
+* Battle rewards.
+* Victory or Defeat result screens.
+* New Rider characters.
+* New character progression systems.
+
+Do not begin Phase 04.3.2.
+
+Stop after implementing the Combat State and Initialization foundation.
+
+⸻
+
+36. ACCEPTANCE CRITERIA
+
+Phase 04.3.1 is complete when:
+
+1. A valid Team Preset initializes a Combat Session.
+2. Player Combat Units match the selected team.
+3. Enemy Combat Units initialize from valid definitions or isolated development fixtures.
+4. Each Combat Unit has a unique Battle Unit ID.
+5. Character statistics resolve from authoritative data.
+6. Selected Forms resolve correctly.
+7. All valid units begin with full HP.
+8. Battlefield HP Bars read from Combat State.
+9. Battle Control HP Bars read from the same Combat State.
+10. One-Rider teams initialize correctly.
+11. Two-Rider teams initialize correctly.
+12. Three-Rider teams initialize correctly.
+13. Empty formation positions remain empty.
+14. Existing formation positions remain unchanged.
+15. Action Intervals initialize from SPD.
+16. Action Timers remain static.
+17. Initial Action Order data can be inspected.
+18. Defeated units can be identified safely.
+19. HP cannot become negative or exceed Max HP.
+20. Defeated units are excluded from normal targeting.
+21. Battle Speed is stored without modifying character SPD.
+22. Temporary combat data remains separate from permanent player data.
+23. Starting a new battle resets temporary state.
+24. Existing Team Presets remain intact.
+25. Missing assets use safe placeholders.
+26. Invalid required statistics are handled safely.
+27. Existing Battle UI remains intact.
+28. No actual combat execution has been introduced.
+29. The project remains stable and lightweight.
+
+⸻
+
+37. VALIDATION TEST CASES
+
+Perform the following tests where supported.
+
+TEST A — SINGLE RIDER
+
+Initialize a team with one owned Rider in Rear Lower.
+
+Verify:
+
+* One player Combat Unit.
+* Correct formation position.
+* Full HP.
+* Correct Battle Control.
+
+TEST B — FULL TEAM
+
+Initialize three valid owned Riders.
+
+Verify:
+
+* Three unique Combat Units.
+* Correct statistics.
+* Correct Form references.
+* Correct artwork and skill references.
+
+Use isolated fixtures if the current player does not own enough Riders.
+
+Do not grant production ownership for testing.
+
+TEST C — HP SYNCHRONIZATION
+
+Use the development inspector to set a unit to 50% HP.
+
+Verify both battlefield and Battle Control HP Bars display the same ratio.
+
+TEST D — DEFEATED STATE
+
+Set a test unit to zero HP.
+
+Verify:
+
+* Defeated Life State.
+* Disabled action eligibility.
+* Disabled normal targeting eligibility.
+* Exclusion from Action Order data.
+* Appropriate static defeated presentation.
+
+TEST E — ACTION TIMER INITIALIZATION
+
+Use isolated test units with SPD values of 75, 100, 120, and 150.
+
+Verify calculated intervals:
+
+* 4 seconds.
+* 3 seconds.
+* 2.5 seconds.
+* 2 seconds.
+
+Verify no timer progression occurs.
+
+TEST F — TARGET PRIORITY
+
+Verify target selection:
+
+* Front first.
+* Rear Upper when Front is unavailable.
+* Rear Lower when both earlier positions are unavailable.
+* No target when all opposing units are unavailable.
+
+TEST G — ACTION ORDER DATA
+
+Verify initial readiness order follows initialized remaining time.
+
+Verify defeated units are excluded.
+
+Verify no production Action Order panel has been introduced.
+
+TEST H — SESSION RESET
+
+Change HP in an isolated development session.
+
+Leave the battle and start a new battle.
+
+Verify fresh full HP and clean temporary state.
+
+TEST I — PLAYER DATA SAFETY
+
+Verify that combat initialization and debug operations do not change:
+
+* Rider ownership.
+* Character level.
+* Permanent character statistics.
+* Saved Team Presets.
+* Form unlock status.
+
+TEST J — INVALID DATA
+
+Test invalid HP, invalid SPD, and missing required references.
+
+Verify safe initialization failure and clear diagnostics.
+
+TEST K — EXISTING UI
+
+Verify the approved Battlefield Standard and compact Battle Control remain visually intact.
+
+⸻
+
+38. FINAL DEVELOPMENT REPORT
+
+After implementation:
+
+* Run available build commands.
+* Check for runtime errors.
+* Check existing Team Formation functionality.
+* Check Battle Screen navigation.
+* Check combat initialization.
+* Check HP synchronization.
+* Check temporary state isolation.
+* Check Action Timer initialization.
+* Check initial Action Order data.
+* Check missing data handling.
+
+Provide a concise development report containing:
+
+1. Modified files.
+2. Reused components.
+3. New Combat State architecture.
+4. Combat Session structure.
+5. Combat Unit structure.
+6. Stat resolution approach.
+7. Enemy initialization approach.
+8. HP synchronization.
+9. Action Timer initialization.
+10. Action Order data foundation.
+11. Developer Debug Mode changes.
+12. Save data protection.
+13. Missing assets or definitions.
+14. Temporary fixture values, if any.
+15. Test results.
+16. Build results.
+17. Remaining limitations.
+
+Provide screenshots if supported.
+
+Do not claim tests passed unless they were actually performed.
+
+Do not begin the next development phase automatically.
+
+⸻
+
+FINAL DEVELOPMENT PRIORITIES
+
+1. Preserve project stability.
+2. Preserve existing player saves.
+3. Establish one authoritative Combat State.
+4. Initialize player and enemy Combat Units correctly.
+5. Resolve real character statistics.
+6. Initialize accurate HP.
+7. Synchronize all HP displays.
+8. Prepare Individual Action Timers.
+9. Prepare Sequential Action architecture.
+10. Prepare HSR-inspired Action Order data.
+11. Preserve Seven Knights Re:BIRTH-inspired Battle Control.
+12. Keep actual combat execution outside this phase.
+
+Continue the existing project.
+
+Do not rebuild the game.
+
+END OF PHASE 04.3.1 MASTER PROMPT.

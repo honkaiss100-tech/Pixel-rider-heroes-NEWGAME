@@ -1,0 +1,1486 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * PIXEL RIDER HEROES — Phase 04.3.1 Combat State & Initialization Foundation
+ *
+ * Single authoritative, data-driven temporary Combat Session architecture.
+ * Prepared for future real-time hybrid combat:
+ *  - Individual Action Timers (static in Phase 04.3.1)
+ *  - Sequential Action Controller (locked=false, currentAction=null)
+ *  - Centralized HP & Life State clamping (0 <= currentHp <= maxHp)
+ *  - Formation-aware normal target priority (front -> rearUpper -> rearLower)
+ *  - Read-only HSR-inspired Action Order selector
+ *  - Isolated Stage 1-1 enemy Villain Rider development fixture
+ *
+ * STRICT PHASE BOUNDARIES:
+ *  - NO combat simulation loop (zero setInterval / requestAnimationFrame)
+ *  - NO damage/healing/buff/debuff/passive execution
+ *  - NO mutation of permanent Rider Database, Skill Database, Roster, or Team Presets
+ *  - NO persistence of temporary combat session state to localStorage
+ */
+
+import {
+  BURNING_CHURCH_STAGE,
+  DEFAULT_FORMATION_SLOTS,
+  ENEMY_SLOT_ORDER,
+  PLAYER_SLOT_ORDER,
+  PROTOTYPE_ENEMY_PLACEHOLDERS,
+  PROTOTYPE_PLAYER_TEAM,
+} from './battleData';
+import type { BattleSlotId, BattleSpeedMode } from './battleData';
+import {
+  RIDER_BY_ID,
+  RIDER_FORMS,
+  getRiderAssetOrFallback,
+  getRiderById,
+  resolveEffectiveFormTraits,
+  resolveRiderBattleSprite,
+  resolveRiderSkills,
+} from './riderDatabase';
+import type {
+  ElementId,
+  PlayerRosterSaveData,
+  RiderClassId,
+  RiderFormDefinition,
+  RiderStats,
+} from './riderDatabase';
+import { getSkillById } from './skillDatabase';
+import type {
+  SkillDefinition,
+  SkillSlotKey,
+  StatusId,
+} from './skillDatabase';
+import {
+  MAX_TEAM_SIZE,
+  MIN_BATTLE_TEAM_SIZE,
+  TEAM_POSITIONS,
+  isFormUnlockedForPlayer,
+  isRiderOwned,
+  resolveFormStats,
+  resolveMemberForm,
+  resolveRiderIdentityId,
+} from './teamFormation';
+import type {
+  BattleEntrySnapshot,
+  DeployedBattleMember,
+  TeamPosition,
+} from './teamFormation';
+
+// =============================================================================
+// CENTRALIZED COMBAT CONFIGURATION
+// =============================================================================
+
+/**
+ * Provisional combat timing configuration.
+ * Formula: attackIntervalSeconds = actionIntervalCoefficient / effectiveSPD
+ * Examples: SPD 75 -> 4s, SPD 100 -> 3s, SPD 120 -> 2.5s, SPD 150 -> 2s, SPD 200 -> 1.5s
+ */
+export const COMBAT_TIMING_CONFIG = {
+  actionIntervalCoefficient: 300,
+  /** Tie-breaking tolerance for deterministic remainingSeconds comparisons. */
+  readinessEpsilon: 1e-9,
+} as const;
+
+/**
+ * Future timer progression contract (documented for Phase 04.3.3 — inactive now):
+ *  - While one primary action executes, other eligible alive units continue accumulating elapsedSeconds.
+ *  - Units reaching remainingSeconds <= 0 mark isReady = true and wait for isActionLocked === false.
+ *  - Ready units must NOT queue duplicate Basic Attack requests.
+ *  - Defeated units stop accumulating actionable readiness.
+ *  - Deterministic selection tie-break order:
+ *      1) Earliest readiness (smallest remainingSeconds)
+ *      2) Higher effectiveStats.speed
+ *      3) Stable battleUnitId (lexicographic)
+ */
+export const FUTURE_ACTION_SCHEDULER_RULES = {
+  singlePrimaryActionOnly: true,
+  otherTimersContinueDuringAction: true,
+  deduplicateReadyBasicAttacks: true,
+  tieBreakOrder: ['earliestReadiness', 'higherEffectiveSpd', 'stableBattleUnitId'],
+} as const;
+
+export const NORMAL_TARGET_PRIORITY: readonly CombatPosition[] = [
+  'front',
+  'rearUpper',
+  'rearLower',
+];
+
+export const SLOT_ID_TO_COMBAT_POSITION: Readonly<Record<BattleSlotId, CombatPosition>> = {
+  P1: 'front',
+  P2: 'rearUpper',
+  P3: 'rearLower',
+  E1: 'front',
+  E2: 'rearUpper',
+  E3: 'rearLower',
+};
+
+export const PLAYER_POSITION_TO_SLOT_ID: Readonly<Record<CombatPosition, Extract<BattleSlotId, 'P1' | 'P2' | 'P3'>>> = {
+  front: 'P1',
+  rearUpper: 'P2',
+  rearLower: 'P3',
+};
+
+export const ENEMY_POSITION_TO_SLOT_ID: Readonly<Record<CombatPosition, Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>>> = {
+  front: 'E1',
+  rearUpper: 'E2',
+  rearLower: 'E3',
+};
+
+export function getCombatPositionForSlot(slotId: BattleSlotId): CombatPosition {
+  return SLOT_ID_TO_COMBAT_POSITION[slotId];
+}
+
+// =============================================================================
+// CORE COMBAT STATE TYPES
+// =============================================================================
+
+export type CombatSide = 'player' | 'enemy';
+
+export type CombatPosition = 'front' | 'rearUpper' | 'rearLower';
+
+export type CombatLifeState = 'alive' | 'defeated';
+
+export type BattleLifecycleStatus =
+  | 'INITIALIZING'
+  | 'READY'
+  | 'RUNNING'
+  | 'PAUSED'
+  | 'VICTORY'
+  | 'DEFEAT'
+  | 'ABORTED'
+  | 'ERROR';
+
+/**
+ * Reuses existing RiderStats directly (6 primary + 4 advanced stats, NO Energy Recovery):
+ *  Primary: hp, attack, defense, speed, criticalRate, criticalDamage
+ *  Advanced: effectHitRate, effectResistance, blockRate, healingBonus
+ */
+export type CombatStats = RiderStats;
+
+export interface ActionTimerState {
+  /** Authoritative calculated interval: 300 / effectiveStats.speed */
+  readonly intervalSeconds: number;
+  /** Authoritative elapsed progress (0 at standard battle start). */
+  readonly elapsedSeconds: number;
+  /** Derived remaining time: max(0, intervalSeconds - elapsedSeconds). */
+  readonly remainingSeconds: number;
+  /** Derived readiness flag: remainingSeconds <= readinessEpsilon. */
+  readonly isReady: boolean;
+}
+
+export interface CombatSkillSlotRef {
+  readonly skillId: string | null;
+  readonly definition: SkillDefinition | null;
+  readonly available: boolean;
+  readonly missingReason?: string;
+}
+
+export interface CombatSkillReferences {
+  readonly basicAttack: CombatSkillSlotRef;
+  readonly activeSkill: CombatSkillSlotRef;
+  readonly ultimateSkill: CombatSkillSlotRef;
+  readonly passiveSkill: CombatSkillSlotRef;
+}
+
+/**
+ * Prepared for future status effect execution (empty at normal initialization).
+ * Compatible with existing Phase 03 StatusId schema and future Action Order modifiers:
+ *  SPD Up, SPD Down, Action Advance, Action Delay, Stun, Extra Action, Revive.
+ */
+export interface CombatStatusEffect {
+  readonly instanceId: string;
+  readonly statusId: StatusId | string;
+  readonly sourceBattleUnitId: string | null;
+  readonly remainingDurationSeconds: number | null;
+  readonly stacks: number;
+  readonly metadata?: Readonly<Record<string, number | string | boolean>>;
+}
+
+export interface CombatAssetReferences {
+  readonly battleSprite: string | null;
+  readonly portrait: string | null;
+  readonly fullArt: string | null;
+  /** Optional neutral silhouette metadata for temporary enemy Villain Riders. */
+  readonly silhouetteVariant?: 'front' | 'upper' | 'lower';
+  readonly accentColor?: string;
+}
+
+export interface CombatUnit {
+  readonly battleUnitId: string;
+  readonly riderId: string;
+  readonly riderIdentityId?: string;
+  readonly formId?: string | null;
+  readonly formName?: string;
+  readonly displayName: string;
+  readonly side: CombatSide;
+  readonly position: CombatPosition;
+  readonly slotId: BattleSlotId;
+  readonly level: number;
+  /** Null for neutral placeholder enemies without assigned elements. */
+  readonly element: ElementId | null;
+  readonly classId: RiderClassId | 'UNKNOWN';
+  /** Snapshot of resolved stats when entering the battle. */
+  readonly baseStats: CombatStats;
+  /** Current temporary battle stats (equals baseStats at initialization). */
+  readonly effectiveStats: CombatStats;
+  readonly maxHp: number;
+  readonly currentHp: number;
+  readonly lifeState: CombatLifeState;
+  readonly actionTimer: ActionTimerState;
+  readonly skills: CombatSkillReferences;
+  readonly statusEffects: readonly CombatStatusEffect[];
+  readonly assets: CombatAssetReferences;
+  /** True only for temporary development encounter / test fixtures. */
+  readonly isTemporaryFixture?: boolean;
+}
+
+export type CombatActionType = 'basic' | 'active' | 'ultimate' | 'passive';
+
+export interface CombatAction {
+  readonly actionId: string;
+  readonly actorBattleUnitId: string;
+  readonly actionType: CombatActionType;
+  readonly skillId: string | null;
+  readonly targetBattleUnitIds: readonly string[];
+  readonly lifecycle: 'PENDING' | 'STARTED' | 'RESOLVING' | 'COMPLETED';
+}
+
+export interface CombatActionControllerState {
+  readonly currentAction: CombatAction | null;
+  readonly isActionLocked: boolean;
+}
+
+export interface CombatEventRecord {
+  readonly eventId: string;
+  readonly timestampSeconds: number;
+  readonly type: string;
+  readonly payload?: Readonly<Record<string, unknown>>;
+}
+
+export interface CombatDiagnostic {
+  readonly severity: 'error' | 'warning';
+  readonly code:
+    | 'EMPTY_TEAM'
+    | 'TOO_MANY_MEMBERS'
+    | 'INVALID_RIDER'
+    | 'UNOWNED_RIDER'
+    | 'INVALID_FORM'
+    | 'LOCKED_FORM'
+    | 'DUPLICATE_IDENTITY'
+    | 'INVALID_POSITION'
+    | 'DUPLICATE_POSITION'
+    | 'INVALID_HP'
+    | 'INVALID_SPD'
+    | 'INVALID_STAT'
+    | 'MISSING_ENEMY_DEFINITION'
+    | 'MISSING_SKILL'
+    | 'MISSING_ASSET';
+  readonly message: string;
+  readonly slotId?: BattleSlotId;
+  readonly battleUnitId?: string;
+}
+
+export interface CombatSession {
+  readonly sessionId: string;
+  readonly stageId: string;
+  readonly stageCode: string;
+  readonly stageName: string;
+  readonly waveCurrent: number;
+  readonly waveTotal: number;
+  readonly presetId: string | null;
+  readonly presetName: string | null;
+  readonly createdAt: number;
+  readonly status: BattleLifecycleStatus;
+  readonly elapsedSimulationTime: number;
+  readonly battleSpeed: BattleSpeedMode;
+  readonly isPaused: boolean;
+  readonly actionController: CombatActionControllerState;
+  readonly playerUnits: readonly CombatUnit[];
+  readonly enemyUnits: readonly CombatUnit[];
+  readonly events: readonly CombatEventRecord[];
+  readonly diagnostics: readonly CombatDiagnostic[];
+  readonly isDevFixtureSession: boolean;
+}
+
+export interface ActionOrderEntry {
+  readonly battleUnitId: string;
+  readonly side: CombatSide;
+  readonly displayName: string;
+  readonly position: CombatPosition;
+  readonly slotId: BattleSlotId;
+  readonly portraitAsset: string | null;
+  readonly accentColor: string | null;
+  readonly remainingSeconds: number;
+  readonly intervalSeconds: number;
+  readonly isCurrentAction: boolean;
+  readonly isReady: boolean;
+}
+
+// =============================================================================
+// ISOLATED STAGE 1-1 ENEMY VILLAIN RIDER DEVELOPMENT FIXTURE
+// =============================================================================
+
+/**
+ * Explicitly isolated Stage 1-1 development encounter fixture.
+ *  - NOT registered in RIDER_DATABASE
+ *  - NOT added to player ownership or collection
+ *  - Humanoid Villain Rider scale (no giant monsters)
+ *  - All stats below are TEMPORARY TEST VALUES for Phase 04.3.1 initialization only
+ */
+export interface EnemyEncounterDefinition {
+  readonly enemyId: string;
+  readonly displayName: string;
+  readonly slotId: Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>;
+  readonly position: CombatPosition;
+  readonly level: number;
+  readonly element: ElementId | null;
+  readonly classId: RiderClassId;
+  readonly baseStats: CombatStats;
+  readonly skillIds: {
+    readonly basicAttack: string | null;
+    readonly activeSkill: string | null;
+    readonly ultimateSkill: string | null;
+    readonly passiveSkill: string | null;
+  };
+  readonly battleSpriteAsset: string | null;
+  readonly portraitAsset: string | null;
+  readonly silhouetteVariant: 'front' | 'upper' | 'lower';
+  readonly accentColor: string;
+  readonly isTemporaryFixture: true;
+}
+
+export const STAGE_1_1_DEV_ENEMY_FIXTURE: readonly EnemyEncounterDefinition[] = [
+  {
+    enemyId: 'dev_fixture_villain_rider_01',
+    displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy 01',
+    slotId: 'E1',
+    position: 'front',
+    level: 1,
+    element: null, // Neutral placeholder — no invented element
+    classId: 'TANK',
+    // TEMPORARY TEST VALUES — not final enemy balance
+    baseStats: {
+      hp: 1200,
+      attack: 95,
+      defense: 90,
+      speed: 75, // 300 / 75 = 4.0s
+      criticalRate: 5,
+      criticalDamage: 150,
+      effectHitRate: 0,
+      effectResistance: 10,
+      blockRate: 10,
+      healingBonus: 0,
+    },
+    skillIds: {
+      basicAttack: null,
+      activeSkill: null,
+      ultimateSkill: null,
+      passiveSkill: null,
+    },
+    battleSpriteAsset: null,
+    portraitAsset: null,
+    silhouetteVariant: 'front',
+    accentColor: '#D74444',
+    isTemporaryFixture: true,
+  },
+  {
+    enemyId: 'dev_fixture_villain_rider_02',
+    displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[1]?.displayLabel ?? 'Enemy 02',
+    slotId: 'E2',
+    position: 'rearUpper',
+    level: 1,
+    element: null,
+    classId: 'DPS',
+    // TEMPORARY TEST VALUES — not final enemy balance
+    baseStats: {
+      hp: 950,
+      attack: 120,
+      defense: 65,
+      speed: 100, // 300 / 100 = 3.0s
+      criticalRate: 10,
+      criticalDamage: 150,
+      effectHitRate: 5,
+      effectResistance: 0,
+      blockRate: 0,
+      healingBonus: 0,
+    },
+    skillIds: {
+      basicAttack: null,
+      activeSkill: null,
+      ultimateSkill: null,
+      passiveSkill: null,
+    },
+    battleSpriteAsset: null,
+    portraitAsset: null,
+    silhouetteVariant: 'upper',
+    accentColor: '#B83636',
+    isTemporaryFixture: true,
+  },
+  {
+    enemyId: 'dev_fixture_villain_rider_03',
+    displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[2]?.displayLabel ?? 'Enemy 03',
+    slotId: 'E3',
+    position: 'rearLower',
+    level: 1,
+    element: null,
+    classId: 'DPS',
+    // TEMPORARY TEST VALUES — not final enemy balance
+    baseStats: {
+      hp: 900,
+      attack: 115,
+      defense: 60,
+      speed: 110, // 300 / 110 = ~2.73s
+      criticalRate: 10,
+      criticalDamage: 150,
+      effectHitRate: 5,
+      effectResistance: 0,
+      blockRate: 0,
+      healingBonus: 0,
+    },
+    skillIds: {
+      basicAttack: null,
+      activeSkill: null,
+      ultimateSkill: null,
+      passiveSkill: null,
+    },
+    battleSpriteAsset: null,
+    portraitAsset: null,
+    silhouetteVariant: 'lower',
+    accentColor: '#9E2D2D',
+    isTemporaryFixture: true,
+  },
+];
+
+// =============================================================================
+// SESSION ID & ACTION TIMER HELPERS
+// =============================================================================
+
+let sessionSequence = 0;
+
+export function createBattleSessionId(stageId: string): string {
+  sessionSequence += 1;
+  const ts = Date.now().toString(36);
+  const seq = String(sessionSequence).padStart(3, '0');
+  const shortStage = stageId.replace(/[^a-zA-Z0-9]/g, '').slice(-8) || 'stage';
+  return `battle_${shortStage}_${ts}_${seq}`;
+}
+
+export function createBattleUnitId(
+  sessionId: string,
+  side: CombatSide,
+  slotId: BattleSlotId,
+  ordinal: number
+): string {
+  const prefix = side === 'player' ? 'p' : 'e';
+  return `${sessionId}_${prefix}_${slotId.toLowerCase()}_${ordinal}`;
+}
+
+/**
+ * Pure calculation of Action Interval from effective SPD.
+ * Returns null if SPD is not finite or <= 0 (caller must raise diagnostic error).
+ */
+export function calculateActionIntervalSeconds(effectiveSpd: number): number | null {
+  if (typeof effectiveSpd !== 'number' || !Number.isFinite(effectiveSpd) || effectiveSpd <= 0) {
+    return null;
+  }
+  return COMBAT_TIMING_CONFIG.actionIntervalCoefficient / effectiveSpd;
+}
+
+/**
+ * Derives remainingSeconds and isReady from authoritative intervalSeconds & elapsedSeconds.
+ */
+export function createActionTimerState(
+  intervalSeconds: number,
+  elapsedSeconds: number
+): ActionTimerState {
+  const safeInterval = Number.isFinite(intervalSeconds) && intervalSeconds > 0 ? intervalSeconds : 0;
+  const safeElapsed = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? elapsedSeconds : 0;
+  const remainingSeconds = Math.max(0, safeInterval - safeElapsed);
+  return {
+    intervalSeconds: safeInterval,
+    elapsedSeconds: safeElapsed,
+    remainingSeconds,
+    isReady: safeInterval > 0 && remainingSeconds <= COMBAT_TIMING_CONFIG.readinessEpsilon,
+  };
+}
+
+/**
+ * Opening action rule: wait for the first Action Timer (elapsed = 0, ready = false).
+ */
+export function createInitialActionTimer(effectiveSpd: number): ActionTimerState | null {
+  const intervalSeconds = calculateActionIntervalSeconds(effectiveSpd);
+  if (intervalSeconds === null) {
+    return null;
+  }
+  return createActionTimerState(intervalSeconds, 0);
+}
+
+// =============================================================================
+// STAT & SKILL VALIDATION HELPERS
+// =============================================================================
+
+function cloneCombatStats(stats: CombatStats): CombatStats {
+  return {
+    hp: stats.hp,
+    attack: stats.attack,
+    defense: stats.defense,
+    speed: stats.speed,
+    criticalRate: stats.criticalRate,
+    criticalDamage: stats.criticalDamage,
+    effectHitRate: stats.effectHitRate,
+    effectResistance: stats.effectResistance,
+    blockRate: stats.blockRate,
+    healingBonus: stats.healingBonus,
+  };
+}
+
+export function validateCombatStats(
+  stats: Partial<CombatStats> | null | undefined,
+  contextLabel: string,
+  slotId?: BattleSlotId
+): CombatDiagnostic[] {
+  const diagnostics: CombatDiagnostic[] = [];
+  if (!stats || typeof stats !== 'object') {
+    diagnostics.push({
+      severity: 'error',
+      code: 'INVALID_STAT',
+      slotId,
+      message: `${contextLabel}: Missing combat statistics object.`,
+    });
+    return diagnostics;
+  }
+
+  // Max HP must be finite and strictly > 0
+  if (typeof stats.hp !== 'number' || !Number.isFinite(stats.hp) || stats.hp <= 0) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'INVALID_HP',
+      slotId,
+      message: `${contextLabel}: Invalid HP (${String(stats.hp)}). Must be finite and > 0.`,
+    });
+  }
+
+  // SPD must be finite and strictly > 0 for Action Timer initialization
+  if (typeof stats.speed !== 'number' || !Number.isFinite(stats.speed) || stats.speed <= 0) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'INVALID_SPD',
+      slotId,
+      message: `${contextLabel}: Invalid SPD (${String(stats.speed)}). Must be finite and > 0.`,
+    });
+  }
+
+  const nonNegativeKeys: (keyof CombatStats)[] = [
+    'attack',
+    'defense',
+    'criticalRate',
+    'criticalDamage',
+    'effectHitRate',
+    'effectResistance',
+    'blockRate',
+    'healingBonus',
+  ];
+
+  for (const key of nonNegativeKeys) {
+    const val = stats[key];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_STAT',
+        slotId,
+        message: `${contextLabel}: Invalid ${key} (${String(val)}). Must be finite and >= 0.`,
+      });
+    }
+  }
+
+  return diagnostics;
+}
+
+function buildSkillSlotRef(
+  slotKey: SkillSlotKey,
+  skillId: string | null | undefined,
+  resolvedDefinition: SkillDefinition | null | undefined,
+  ownerLabel: string,
+  slotId: BattleSlotId,
+  diagnostics: CombatDiagnostic[],
+  isEnemyPlaceholder: boolean
+): CombatSkillSlotRef {
+  if (!skillId) {
+    if (!isEnemyPlaceholder) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'MISSING_SKILL',
+        slotId,
+        message: `${ownerLabel}: Missing ${slotKey} reference.`,
+      });
+    }
+    return {
+      skillId: null,
+      definition: null,
+      available: false,
+      missingReason: isEnemyPlaceholder
+        ? 'No enemy skill definition assigned yet (fixture).'
+        : `No ${slotKey} assigned.`,
+    };
+  }
+
+  const def = resolvedDefinition ?? getSkillById(skillId) ?? null;
+  if (!def) {
+    diagnostics.push({
+      severity: 'warning',
+      code: 'MISSING_SKILL',
+      slotId,
+      message: `${ownerLabel}: Skill definition "${skillId}" not found in Skill Database.`,
+    });
+    return {
+      skillId,
+      definition: null,
+      available: false,
+      missingReason: `Definition "${skillId}" not found.`,
+    };
+  }
+
+  return {
+    skillId: def.skillId,
+    definition: def,
+    available: true,
+  };
+}
+
+// =============================================================================
+// CENTRALIZED HP & LIFE STATE OPERATIONS
+// =============================================================================
+
+export function clampHp(value: number, maxHp: number): number {
+  if (!Number.isFinite(maxHp) || maxHp <= 0) {
+    return 0;
+  }
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(maxHp, Math.round(value)));
+}
+
+export function resolveLifeStateFromHp(currentHp: number): CombatLifeState {
+  return currentHp > 0 ? 'alive' : 'defeated';
+}
+
+export function getUnitCurrentHp(unit: CombatUnit): number {
+  return clampHp(unit.currentHp, unit.maxHp);
+}
+
+export function getUnitMaxHp(unit: CombatUnit): number {
+  return Number.isFinite(unit.maxHp) && unit.maxHp > 0 ? unit.maxHp : 0;
+}
+
+export function getUnitHpRatio(unit: CombatUnit): number {
+  const maxHp = getUnitMaxHp(unit);
+  if (maxHp <= 0) return 0;
+  return Math.max(0, Math.min(1, getUnitCurrentHp(unit) / maxHp));
+}
+
+export function getUnitHpPercent(unit: CombatUnit): number {
+  return getUnitHpRatio(unit) * 100;
+}
+
+export function isUnitEligibleForAction(unit: CombatUnit): boolean {
+  return unit.lifeState === 'alive' && unit.currentHp > 0;
+}
+
+export function isUnitEligibleForNormalTarget(unit: CombatUnit): boolean {
+  return unit.lifeState === 'alive' && unit.currentHp > 0;
+}
+
+export function getAllCombatUnits(session: CombatSession): CombatUnit[] {
+  return [...session.playerUnits, ...session.enemyUnits];
+}
+
+export function getCombatUnitById(
+  session: CombatSession,
+  battleUnitId: string
+): CombatUnit | null {
+  for (const unit of session.playerUnits) {
+    if (unit.battleUnitId === battleUnitId) return unit;
+  }
+  for (const unit of session.enemyUnits) {
+    if (unit.battleUnitId === battleUnitId) return unit;
+  }
+  return null;
+}
+
+/**
+ * Safe immutable HP setter on the authoritative CombatSession.
+ * Always clamps 0 <= currentHp <= maxHp and updates lifeState accordingly.
+ * Never mutates permanent Rider data or previous session snapshots.
+ */
+export function setUnitCurrentHp(
+  session: CombatSession,
+  battleUnitId: string,
+  nextHp: number
+): CombatSession {
+  const updateList = (units: readonly CombatUnit[]): readonly CombatUnit[] => {
+    let changed = false;
+    const mapped = units.map((unit) => {
+      if (unit.battleUnitId !== battleUnitId) return unit;
+      const clampedHp = clampHp(nextHp, unit.maxHp);
+      const nextLifeState = resolveLifeStateFromHp(clampedHp);
+      if (clampedHp === unit.currentHp && nextLifeState === unit.lifeState) {
+        return unit;
+      }
+      changed = true;
+      return {
+        ...unit,
+        currentHp: clampedHp,
+        lifeState: nextLifeState,
+      };
+    });
+    return changed ? mapped : units;
+  };
+
+  const nextPlayers = updateList(session.playerUnits);
+  const nextEnemies = updateList(session.enemyUnits);
+  if (nextPlayers === session.playerUnits && nextEnemies === session.enemyUnits) {
+    return session;
+  }
+
+  return {
+    ...session,
+    playerUnits: nextPlayers,
+    enemyUnits: nextEnemies,
+  };
+}
+
+/**
+ * Convenience helper for Developer Debug Mode inspector (100% / 50% / 20% / 0%).
+ */
+export function setUnitHpRatio(
+  session: CombatSession,
+  battleUnitId: string,
+  ratio: number
+): CombatSession {
+  const unit = getCombatUnitById(session, battleUnitId);
+  if (!unit) return session;
+  const clampedRatio = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
+  return setUnitCurrentHp(session, battleUnitId, unit.maxHp * clampedRatio);
+}
+
+// =============================================================================
+// BATTLE SPEED, PAUSE & LIFECYCLE CONTROLS (NO SIMULATION LOOP)
+// =============================================================================
+
+/**
+ * Updates session battle speed (x1 or x2) without modifying character SPD stats.
+ */
+export function setSessionBattleSpeed(
+  session: CombatSession,
+  speed: BattleSpeedMode
+): CombatSession {
+  const safeSpeed: BattleSpeedMode = speed === 2 ? 2 : 1;
+  if (session.battleSpeed === safeSpeed) return session;
+  return {
+    ...session,
+    battleSpeed: safeSpeed,
+  };
+}
+
+/**
+ * Updates centralized pause flag without introducing independent timers.
+ */
+export function setSessionPaused(
+  session: CombatSession,
+  isPaused: boolean
+): CombatSession {
+  if (session.isPaused === isPaused) return session;
+  return {
+    ...session,
+    isPaused,
+  };
+}
+
+export function abortCombatSession(session: CombatSession): CombatSession {
+  if (session.status === 'ABORTED') return session;
+  return {
+    ...session,
+    status: 'ABORTED',
+    isPaused: true,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+}
+
+// =============================================================================
+// FORMATION-AWARE TARGET SELECTION FOUNDATION
+// =============================================================================
+
+/**
+ * Selects the default single-target enemy according to approved priority:
+ *   1. front
+ *   2. rearUpper
+ *   3. rearLower
+ *
+ * Excludes defeated units and skips empty formation positions.
+ * Returns null if no opposing unit is eligible.
+ */
+export function selectNormalTarget(
+  session: CombatSession,
+  attackerSide: CombatSide
+): CombatUnit | null {
+  const opposingUnits =
+    attackerSide === 'player' ? session.enemyUnits : session.playerUnits;
+
+  for (const priorityPos of NORMAL_TARGET_PRIORITY) {
+    const candidate = opposingUnits.find(
+      (unit) => unit.position === priorityPos && isUnitEligibleForNormalTarget(unit)
+    );
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Pure helper accepting any CombatUnit array directly (useful for isolated tests).
+ */
+export function selectNormalTargetFromUnits(
+  units: readonly CombatUnit[],
+  attackerSide: CombatSide
+): CombatUnit | null {
+  const opposingSide: CombatSide = attackerSide === 'player' ? 'enemy' : 'player';
+  for (const priorityPos of NORMAL_TARGET_PRIORITY) {
+    const candidate = units.find(
+      (unit) =>
+        unit.side === opposingSide &&
+        unit.position === priorityPos &&
+        isUnitEligibleForNormalTarget(unit)
+    );
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+// =============================================================================
+// HSR-INSPIRED ACTION ORDER READ-ONLY SELECTOR
+// =============================================================================
+
+/**
+ * Derives a read-only Action Order preview directly from authoritative CombatSession.
+ *  - Excludes defeated units
+ *  - Never maintains an independent UI timer
+ *  - Deterministic ordering:
+ *      1) Current executing action first (if any)
+ *      2) Earliest readiness (smallest remainingSeconds)
+ *      3) Higher effectiveStats.speed
+ *      4) Stable battleUnitId
+ */
+export function selectActionOrder(session: CombatSession): ActionOrderEntry[] {
+  const currentActorId = session.actionController.currentAction?.actorBattleUnitId ?? null;
+  const eligible = getAllCombatUnits(session).filter(isUnitEligibleForAction);
+
+  const sorted = [...eligible].sort((a, b) => {
+    const aCurrent = currentActorId !== null && a.battleUnitId === currentActorId;
+    const bCurrent = currentActorId !== null && b.battleUnitId === currentActorId;
+    if (aCurrent !== bCurrent) return aCurrent ? -1 : 1;
+
+    const deltaRemaining = a.actionTimer.remainingSeconds - b.actionTimer.remainingSeconds;
+    if (Math.abs(deltaRemaining) > COMBAT_TIMING_CONFIG.readinessEpsilon) {
+      return deltaRemaining;
+    }
+
+    const deltaSpd = b.effectiveStats.speed - a.effectiveStats.speed;
+    if (deltaSpd !== 0) {
+      return deltaSpd;
+    }
+
+    return a.battleUnitId.localeCompare(b.battleUnitId);
+  });
+
+  return sorted.map((unit) => ({
+    battleUnitId: unit.battleUnitId,
+    side: unit.side,
+    displayName: unit.displayName,
+    position: unit.position,
+    slotId: unit.slotId,
+    portraitAsset: unit.assets.portrait ?? unit.assets.fullArt ?? null,
+    accentColor: unit.assets.accentColor ?? null,
+    remainingSeconds: unit.actionTimer.remainingSeconds,
+    intervalSeconds: unit.actionTimer.intervalSeconds,
+    isCurrentAction: currentActorId !== null && unit.battleUnitId === currentActorId,
+    isReady: unit.actionTimer.isReady,
+  }));
+}
+
+// =============================================================================
+// COMBAT SESSION INITIALIZATION (FROM BATTLE ENTRY SNAPSHOT)
+// =============================================================================
+
+export interface InitializeCombatSessionOptions {
+  /** Authoritative roster for strict ownership & unlock verification. */
+  roster?: PlayerRosterSaveData;
+  /** Optional custom forms registry for isolated unit tests. */
+  forms?: readonly RiderFormDefinition[];
+  /** Optional explicit identity map override for isolated unit tests. */
+  identityMap?: Readonly<Record<string, string>>;
+  /** Optional custom enemy encounter definitions (defaults to Stage 1-1 dev fixture). */
+  enemies?: readonly EnemyEncounterDefinition[];
+  /** Explicit flag marking isolated dev/prototype sessions. */
+  isDevFixtureSession?: boolean;
+  /** Optional override for stage metadata. */
+  stageCode?: string;
+  stageName?: string;
+  waveCurrent?: number;
+  waveTotal?: number;
+}
+
+const VALID_PLAYER_SLOTS = new Set<string>(TEAM_POSITIONS);
+const VALID_ENEMY_SLOTS = new Set<string>(ENEMY_SLOT_ORDER);
+
+function buildErrorSession(
+  sessionId: string,
+  snapshot: BattleEntrySnapshot | null,
+  diagnostics: CombatDiagnostic[],
+  isDevFixtureSession: boolean,
+  stageMeta: { stageCode: string; stageName: string; waveCurrent: number; waveTotal: number }
+): CombatSession {
+  return {
+    sessionId,
+    stageId: snapshot?.stageId ?? BURNING_CHURCH_STAGE.stageId,
+    stageCode: stageMeta.stageCode,
+    stageName: stageMeta.stageName,
+    waveCurrent: stageMeta.waveCurrent,
+    waveTotal: stageMeta.waveTotal,
+    presetId: snapshot?.presetId ?? null,
+    presetName: snapshot?.presetName ?? null,
+    createdAt: Date.now(),
+    status: 'ERROR',
+    elapsedSimulationTime: 0,
+    battleSpeed: 1,
+    isPaused: true,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+    playerUnits: [],
+    enemyUnits: [],
+    events: [],
+    diagnostics,
+    isDevFixtureSession,
+  };
+}
+
+/**
+ * Resolves an immutable BattleEntrySnapshot into a fresh, isolated CombatSession.
+ *
+ * Strictly validates:
+ *  - Team size (1..3)
+ *  - Formation slot positions (no duplicates, no fake units in empty slots)
+ *  - Rider definition existence
+ *  - Ownership (when roster is provided and session is not an isolated dev fixture)
+ *  - Selected Form validity & unlock state
+ *  - Canonical Rider identity uniqueness
+ *  - Required combat statistics (HP > 0 finite, SPD > 0 finite, others >= 0 finite)
+ *  - Skill references (explicit missing status)
+ *  - Artwork references (safe placeholder fallback with warning)
+ */
+export function initializeCombatSessionFromSnapshot(
+  snapshot: BattleEntrySnapshot | null,
+  options?: InitializeCombatSessionOptions
+): CombatSession {
+  const forms = options?.forms ?? RIDER_FORMS;
+  const isDevFixtureSession = Boolean(options?.isDevFixtureSession);
+  const stageMeta = {
+    stageCode: options?.stageCode ?? BURNING_CHURCH_STAGE.stageCode,
+    stageName: options?.stageName ?? BURNING_CHURCH_STAGE.stageName,
+    waveCurrent: options?.waveCurrent ?? BURNING_CHURCH_STAGE.waveCurrent,
+    waveTotal: options?.waveTotal ?? BURNING_CHURCH_STAGE.waveTotal,
+  };
+  const sessionId = createBattleSessionId(snapshot?.stageId ?? BURNING_CHURCH_STAGE.stageId);
+  const diagnostics: CombatDiagnostic[] = [];
+
+  if (!snapshot || !Array.isArray(snapshot.members)) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'EMPTY_TEAM',
+      message: 'Battle Entry Snapshot is missing or invalid.',
+    });
+    return buildErrorSession(sessionId, snapshot, diagnostics, isDevFixtureSession, stageMeta);
+  }
+
+  if (snapshot.members.length < MIN_BATTLE_TEAM_SIZE) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'EMPTY_TEAM',
+      message: 'At least 1 valid Rider is required to initialize combat.',
+    });
+  }
+
+  if (snapshot.members.length > MAX_TEAM_SIZE) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'TOO_MANY_MEMBERS',
+      message: `Maximum ${MAX_TEAM_SIZE} player Riders allowed in combat.`,
+    });
+  }
+
+  const seenPlayerSlots = new Set<string>();
+  const seenIdentities = new Map<string, BattleSlotId>();
+  const playerUnits: CombatUnit[] = [];
+
+  snapshot.members.forEach((member, idx) => {
+    const slotId = member.teamSlotId;
+    if (!VALID_PLAYER_SLOTS.has(slotId)) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_POSITION',
+        slotId,
+        message: `Invalid player formation position "${String(slotId)}".`,
+      });
+      return;
+    }
+
+    if (seenPlayerSlots.has(slotId)) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'DUPLICATE_POSITION',
+        slotId,
+        message: `Duplicate player unit assigned to position ${slotId}.`,
+      });
+      return;
+    }
+    seenPlayerSlots.add(slotId);
+
+    const rider = getRiderById(member.riderId);
+    if (!rider) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_RIDER',
+        slotId,
+        message: `${slotId}: Rider reference "${member.riderId}" does not exist.`,
+      });
+      return;
+    }
+
+    if (options?.roster && !isDevFixtureSession && !isRiderOwned(rider.id, options.roster)) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'UNOWNED_RIDER',
+        slotId,
+        message: `${slotId}: ${rider.name} is not owned by the player.`,
+      });
+      return;
+    }
+
+    if (member.formId) {
+      const explicitForm = forms.find(
+        (f) => f.formId === member.formId && f.parentRiderId === rider.id
+      );
+      if (!explicitForm) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'INVALID_FORM',
+          slotId,
+          message: `${slotId}: Form "${member.formId}" is invalid for ${rider.name}.`,
+        });
+        return;
+      }
+      if (
+        options?.roster &&
+        !isDevFixtureSession &&
+        !isFormUnlockedForPlayer(explicitForm, options.roster)
+      ) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'LOCKED_FORM',
+          slotId,
+          message: `${slotId}: Form "${explicitForm.formName}" is locked.`,
+        });
+        return;
+      }
+    }
+
+    const identityId = resolveRiderIdentityId(rider.id, forms, options?.identityMap);
+    const conflictSlot = seenIdentities.get(identityId);
+    if (conflictSlot) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'DUPLICATE_IDENTITY',
+        slotId,
+        message: `${slotId}: ${rider.name} shares canonical identity "${identityId}" with ${conflictSlot}.`,
+      });
+      return;
+    }
+    seenIdentities.set(identityId, slotId);
+
+    const resolvedForm = resolveMemberForm(rider.id, member.formId, forms);
+    const effectiveTraits = resolvedForm
+      ? resolveEffectiveFormTraits(rider, resolvedForm)
+      : {
+          element: rider.element,
+          riderClass: rider.class,
+          fullArt: rider.assets.fullArt,
+          portrait: rider.assets.portrait,
+        };
+
+    // Use snapshot's resolvedStats when present (preserves isolated test overrides),
+    // otherwise resolve strictly from authoritative Rider/Form definitions.
+    const statSource = member.resolvedStats ?? resolveFormStats(rider, resolvedForm);
+    const statDiagnostics = validateCombatStats(statSource, `${slotId} (${rider.name})`, slotId);
+    diagnostics.push(...statDiagnostics);
+    if (statDiagnostics.some((d) => d.severity === 'error')) {
+      return;
+    }
+
+    const baseStats = cloneCombatStats(statSource);
+    const effectiveStats = cloneCombatStats(baseStats);
+    const maxHp = Math.round(baseStats.hp);
+    const actionTimer = createInitialActionTimer(effectiveStats.speed);
+    if (!actionTimer) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_SPD',
+        slotId,
+        message: `${slotId} (${rider.name}): Failed to calculate Action Interval from SPD ${effectiveStats.speed}.`,
+      });
+      return;
+    }
+
+    const skillDefs = resolveRiderSkills(rider, resolvedForm);
+    const battleUnitId = createBattleUnitId(sessionId, 'player', slotId, idx + 1);
+
+    const skills: CombatSkillReferences = {
+      basicAttack: buildSkillSlotRef(
+        'basicAttack',
+        member.skillIds?.basicAttack ?? skillDefs.basicAttack?.skillId ?? rider.skills.basicAttack,
+        skillDefs.basicAttack,
+        rider.name,
+        slotId,
+        diagnostics,
+        false
+      ),
+      activeSkill: buildSkillSlotRef(
+        'activeSkill',
+        member.skillIds?.activeSkill ?? skillDefs.activeSkill?.skillId ?? rider.skills.activeSkill,
+        skillDefs.activeSkill,
+        rider.name,
+        slotId,
+        diagnostics,
+        false
+      ),
+      ultimateSkill: buildSkillSlotRef(
+        'ultimateSkill',
+        member.skillIds?.ultimateSkill ?? skillDefs.ultimateSkill?.skillId ?? rider.skills.ultimateSkill,
+        skillDefs.ultimateSkill,
+        rider.name,
+        slotId,
+        diagnostics,
+        false
+      ),
+      passiveSkill: buildSkillSlotRef(
+        'passiveSkill',
+        member.skillIds?.passiveSkill ?? skillDefs.passiveSkill?.skillId ?? rider.skills.passiveSkill,
+        skillDefs.passiveSkill,
+        rider.name,
+        slotId,
+        diagnostics,
+        false
+      ),
+    };
+
+    const resolvedSprite =
+      member.battleSpriteAsset ??
+      resolveRiderBattleSprite(rider.id, resolvedForm?.formId ?? null, 'idle')?.assetPath ??
+      null;
+    const resolvedFullArt = member.fullArtAsset ?? effectiveTraits.fullArt ?? null;
+    const resolvedPortrait = member.portraitAsset ?? effectiveTraits.portrait ?? resolvedFullArt;
+
+    if (!resolvedSprite) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'MISSING_ASSET',
+        slotId,
+        battleUnitId,
+        message: `${slotId} (${rider.name}): Missing Battle Chibi sprite; placeholder will be used.`,
+      });
+    }
+    if (!resolvedPortrait) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'MISSING_ASSET',
+        slotId,
+        battleUnitId,
+        message: `${slotId} (${rider.name}): Missing portrait artwork; placeholder will be used.`,
+      });
+    }
+
+    playerUnits.push({
+      battleUnitId,
+      riderId: rider.id,
+      riderIdentityId: identityId,
+      formId: resolvedForm?.formId ?? null,
+      formName: resolvedForm?.formName ?? rider.baseForm,
+      displayName: rider.name,
+      side: 'player',
+      position: getCombatPositionForSlot(slotId),
+      slotId,
+      level: Number.isFinite(member.level) && member.level >= 1 ? member.level : 1,
+      element: effectiveTraits.element,
+      classId: effectiveTraits.riderClass,
+      baseStats,
+      effectiveStats,
+      maxHp,
+      currentHp: maxHp,
+      lifeState: 'alive',
+      actionTimer,
+      skills,
+      statusEffects: [],
+      assets: {
+        battleSprite: resolvedSprite,
+        portrait: resolvedPortrait ?? getRiderAssetOrFallback(null),
+        fullArt: resolvedFullArt,
+      },
+      isTemporaryFixture: isDevFixtureSession,
+    });
+  });
+
+  // Sort player units deterministically in canonical slot order (never forces Front)
+  playerUnits.sort(
+    (a, b) => PLAYER_SLOT_ORDER.indexOf(a.slotId as 'P1' | 'P2' | 'P3') -
+      PLAYER_SLOT_ORDER.indexOf(b.slotId as 'P1' | 'P2' | 'P3')
+  );
+
+  // Initialize enemy Villain Rider Combat Units (same CombatUnit architecture)
+  const enemyDefinitions = options?.enemies ?? STAGE_1_1_DEV_ENEMY_FIXTURE;
+  const seenEnemySlots = new Set<string>();
+  const enemyUnits: CombatUnit[] = [];
+
+  if (!Array.isArray(enemyDefinitions) || enemyDefinitions.length === 0) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'MISSING_ENEMY_DEFINITION',
+      message: 'No enemy encounter definitions supplied.',
+    });
+  } else {
+    enemyDefinitions.forEach((enemy, idx) => {
+      if (!enemy || typeof enemy !== 'object') {
+        diagnostics.push({
+          severity: 'error',
+          code: 'MISSING_ENEMY_DEFINITION',
+          message: `Enemy entry #${idx + 1} is missing or invalid.`,
+        });
+        return;
+      }
+
+      if (!VALID_ENEMY_SLOTS.has(enemy.slotId)) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'INVALID_POSITION',
+          slotId: enemy.slotId,
+          message: `Invalid enemy formation position "${String(enemy.slotId)}".`,
+        });
+        return;
+      }
+
+      if (seenEnemySlots.has(enemy.slotId)) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'DUPLICATE_POSITION',
+          slotId: enemy.slotId,
+          message: `Duplicate enemy unit assigned to position ${enemy.slotId}.`,
+        });
+        return;
+      }
+      seenEnemySlots.add(enemy.slotId);
+
+      const statDiagnostics = validateCombatStats(
+        enemy.baseStats,
+        `${enemy.slotId} (${enemy.displayName})`,
+        enemy.slotId
+      );
+      diagnostics.push(...statDiagnostics);
+      if (statDiagnostics.some((d) => d.severity === 'error')) {
+        return;
+      }
+
+      const baseStats = cloneCombatStats(enemy.baseStats);
+      const effectiveStats = cloneCombatStats(baseStats);
+      const maxHp = Math.round(baseStats.hp);
+      const actionTimer = createInitialActionTimer(effectiveStats.speed);
+      if (!actionTimer) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'INVALID_SPD',
+          slotId: enemy.slotId,
+          message: `${enemy.slotId} (${enemy.displayName}): Invalid enemy SPD ${effectiveStats.speed}.`,
+        });
+        return;
+      }
+
+      const battleUnitId = createBattleUnitId(sessionId, 'enemy', enemy.slotId, idx + 1);
+      const skills: CombatSkillReferences = {
+        basicAttack: buildSkillSlotRef(
+          'basicAttack',
+          enemy.skillIds.basicAttack,
+          null,
+          enemy.displayName,
+          enemy.slotId,
+          diagnostics,
+          true
+        ),
+        activeSkill: buildSkillSlotRef(
+          'activeSkill',
+          enemy.skillIds.activeSkill,
+          null,
+          enemy.displayName,
+          enemy.slotId,
+          diagnostics,
+          true
+        ),
+        ultimateSkill: buildSkillSlotRef(
+          'ultimateSkill',
+          enemy.skillIds.ultimateSkill,
+          null,
+          enemy.displayName,
+          enemy.slotId,
+          diagnostics,
+          true
+        ),
+        passiveSkill: buildSkillSlotRef(
+          'passiveSkill',
+          enemy.skillIds.passiveSkill,
+          null,
+          enemy.displayName,
+          enemy.slotId,
+          diagnostics,
+          true
+        ),
+      };
+
+      enemyUnits.push({
+        battleUnitId,
+        riderId: enemy.enemyId,
+        displayName: enemy.displayName,
+        side: 'enemy',
+        position: getCombatPositionForSlot(enemy.slotId),
+        slotId: enemy.slotId,
+        level: enemy.level,
+        element: enemy.element,
+        classId: enemy.classId,
+        baseStats,
+        effectiveStats,
+        maxHp,
+        currentHp: maxHp,
+        lifeState: 'alive',
+        actionTimer,
+        skills,
+        statusEffects: [],
+        assets: {
+          battleSprite: enemy.battleSpriteAsset,
+          portrait: enemy.portraitAsset,
+          fullArt: enemy.portraitAsset,
+          silhouetteVariant: enemy.silhouetteVariant,
+          accentColor: enemy.accentColor,
+        },
+        isTemporaryFixture: enemy.isTemporaryFixture,
+      });
+    });
+  }
+
+  enemyUnits.sort(
+    (a, b) => ENEMY_SLOT_ORDER.indexOf(a.slotId as 'E1' | 'E2' | 'E3') -
+      ENEMY_SLOT_ORDER.indexOf(b.slotId as 'E1' | 'E2' | 'E3')
+  );
+
+  const hasErrors = diagnostics.some((d) => d.severity === 'error');
+  if (hasErrors) {
+    return buildErrorSession(sessionId, snapshot, diagnostics, isDevFixtureSession, stageMeta);
+  }
+
+  return {
+    sessionId,
+    stageId: snapshot.stageId,
+    stageCode: stageMeta.stageCode,
+    stageName: stageMeta.stageName,
+    waveCurrent: stageMeta.waveCurrent,
+    waveTotal: stageMeta.waveTotal,
+    presetId: snapshot.presetId,
+    presetName: snapshot.presetName,
+    createdAt: Date.now(),
+    status: 'READY',
+    elapsedSimulationTime: 0,
+    battleSpeed: 1,
+    isPaused: false,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+    playerUnits,
+    enemyUnits,
+    events: [],
+    diagnostics,
+    isDevFixtureSession,
+  };
+}
+
+/**
+ * Builds an isolated DEV-ONLY prototype BattleEntrySnapshot (never modifies player saves).
+ * Used exclusively when entering Battle Preview directly from the dev shortcut without a preset.
+ */
+export function createDevPrototypeSnapshot(): BattleEntrySnapshot {
+  const members: DeployedBattleMember[] = [];
+  for (const slot of PROTOTYPE_PLAYER_TEAM) {
+    const rider = slot.riderId ? RIDER_BY_ID[slot.riderId] : undefined;
+    if (!rider) continue;
+    const form = resolveMemberForm(rider.id, slot.formId ?? null);
+    const effective = form
+      ? resolveEffectiveFormTraits(rider, form)
+      : {
+          element: rider.element,
+          riderClass: rider.class,
+          fullArt: rider.assets.fullArt,
+          portrait: rider.assets.portrait,
+        };
+    const skills = resolveRiderSkills(rider, form);
+    const sprite = resolveRiderBattleSprite(rider.id, form?.formId ?? null, 'idle');
+    const placement = DEFAULT_FORMATION_SLOTS[slot.teamSlotId as BattleSlotId];
+
+    members.push({
+      teamSlotId: slot.teamSlotId as TeamPosition,
+      riderId: rider.id,
+      riderIdentityId: resolveRiderIdentityId(rider.id),
+      formId: form?.formId ?? null,
+      formName: form?.formName ?? rider.baseForm,
+      level: 1,
+      resolvedStats: resolveFormStats(rider, form),
+      element: effective.element,
+      riderClass: effective.riderClass,
+      battleSpriteAsset: sprite?.assetPath ?? null,
+      fullArtAsset: effective.fullArt ?? null,
+      portraitAsset: effective.portrait ?? effective.fullArt ?? null,
+      skillIds: {
+        basicAttack: skills.basicAttack?.skillId ?? null,
+        activeSkill: skills.activeSkill?.skillId ?? null,
+        ultimateSkill: skills.ultimateSkill?.skillId ?? null,
+        passiveSkill: skills.passiveSkill?.skillId ?? null,
+      },
+      // Legacy field kept for BattleEntrySnapshot type compatibility; CombatSession ignores it!
+      demoHpPercent: placement?.demoHpPercent ?? 100,
+    });
+  }
+
+  return {
+    stageId: BURNING_CHURCH_STAGE.stageId,
+    presetId: 'dev_prototype_fixture',
+    presetName: 'DEV Prototype',
+    createdAt: Date.now(),
+    members,
+    teamSlots: PROTOTYPE_PLAYER_TEAM.map((s) => ({ ...s })),
+  };
+}
