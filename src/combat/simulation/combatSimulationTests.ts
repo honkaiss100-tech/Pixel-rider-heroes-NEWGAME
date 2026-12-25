@@ -23,7 +23,7 @@ import {
 import type { CombatSession, CombatStats, EnemyEncounterDefinition } from '../../combatState';
 import { RIDER_DATABASE, validateRiderDatabase } from '../../riderDatabase';
 import { SKILL_DATABASE } from '../../skillDatabase';
-import { createSeededRandomSource } from '../damage';
+import { createFixedRandomSource, createSeededRandomSource } from '../damage';
 import {
   CombatSimulationDriver,
   advanceOpeningPresentation,
@@ -367,49 +367,60 @@ export function runAllSimulationTests(): SimulationTestSuiteReport {
     })
   );
 
-  // TEST F — FRONT-FIRST TARGETING (E1 -> E2 -> E3 & EMPTY SLOTS)
+  // TEST F — WEIGHTED DYNAMIC TARGETING (60/20/20, DEFEATED, EMPTY SLOTS, BOTH SIDES)
   results.push(
-    runTest('TEST_F', 'Validation Test F — Front-First Targeting (Both Sides & Empty Slots)', () => {
+    runTest('TEST_F', 'Validation Test F — Weighted Dynamic Targeting (Both Sides & Empty Slots)', () => {
       let s = createRunningSession(makeSinglePlayerSnapshot({ speed: 100 }), [
         makeEnemy('E1'),
         makeEnemy('E2'),
         makeEnemy('E3'),
       ]);
       const p = s.playerUnits[0];
-      assertEqual(resolveBasicAttackTarget(s, p)?.slotId, 'E1', 'targets E1 first');
+      assertEqual(resolveBasicAttackTarget(s, p, { targetingRandomSource: createFixedRandomSource(0.59) })?.slotId, 'E1', 'roll 0.59 -> E1 (60%)');
+      assertEqual(resolveBasicAttackTarget(s, p, { targetingRandomSource: createFixedRandomSource(0.60) })?.slotId, 'E2', 'roll 0.60 -> E2 (20%)');
+      assertEqual(resolveBasicAttackTarget(s, p, { targetingRandomSource: createFixedRandomSource(0.80) })?.slotId, 'E3', 'roll 0.80 -> E3 (20%)');
 
+      // Defeat E1 -> E2/E3 become 50% / 50%
       s = setUnitCurrentHp(s, s.enemyUnits.find((u) => u.slotId === 'E1')!.battleUnitId, 0);
-      assertEqual(resolveBasicAttackTarget(s, p)?.slotId, 'E2', 'skips defeated E1 -> E2');
+      assertEqual(resolveBasicAttackTarget(s, p, { targetingRandomSource: createFixedRandomSource(0.49) })?.slotId, 'E2', 'after E1 KO roll 0.49 -> E2');
+      assertEqual(resolveBasicAttackTarget(s, p, { targetingRandomSource: createFixedRandomSource(0.50) })?.slotId, 'E3', 'after E1 KO roll 0.50 -> E3');
 
+      // Defeat E2 -> E3 becomes 100% and keeps rearLower position
       s = setUnitCurrentHp(s, s.enemyUnits.find((u) => u.slotId === 'E2')!.battleUnitId, 0);
-      assertEqual(resolveBasicAttackTarget(s, p)?.slotId, 'E3', 'skips defeated E2 -> E3');
+      assertEqual(resolveBasicAttackTarget(s, p)?.slotId, 'E3', 'sole survivor E3 = 100%');
       assertEqual(
         s.enemyUnits.find((u) => u.slotId === 'E3')?.position,
         'rearLower',
         'surviving unit keeps original position'
       );
 
-      // Empty front slot test (only E2 and E3)
+      // Empty front slot test (only E2 and E3 -> 50% / 50%)
       const sEmptyFront = createRunningSession(makeSinglePlayerSnapshot({ speed: 100 }), [
         makeEnemy('E2'),
         makeEnemy('E3'),
       ]);
       assertEqual(
-        resolveBasicAttackTarget(sEmptyFront, sEmptyFront.playerUnits[0])?.slotId,
+        resolveBasicAttackTarget(sEmptyFront, sEmptyFront.playerUnits[0], { targetingRandomSource: createFixedRandomSource(0.1) })?.slotId,
         'E2',
-        'skips empty E1 -> E2'
+        'empty E1 -> E2 reachable'
+      );
+      assertEqual(
+        resolveBasicAttackTarget(sEmptyFront, sEmptyFront.playerUnits[0], { targetingRandomSource: createFixedRandomSource(0.9) })?.slotId,
+        'E3',
+        'empty E1 -> E3 reachable'
       );
 
-      // Enemy perspective (P1 -> P2 -> P3)
+      // Enemy perspective (identical 60/20/20 rules)
       let sFull = createRunningSession(createDevPrototypeSnapshot(), [makeEnemy('E1')]);
       const e1 = sFull.enemyUnits[0];
-      assertEqual(resolveBasicAttackTarget(sFull, e1)?.slotId, 'P1', 'enemy targets P1');
+      assertEqual(resolveBasicAttackTarget(sFull, e1, { targetingRandomSource: createFixedRandomSource(0.1) })?.slotId, 'P1', 'enemy roll 0.1 -> P1');
+      assertEqual(resolveBasicAttackTarget(sFull, e1, { targetingRandomSource: createFixedRandomSource(0.7) })?.slotId, 'P2', 'enemy roll 0.7 -> P2');
+      assertEqual(resolveBasicAttackTarget(sFull, e1, { targetingRandomSource: createFixedRandomSource(0.9) })?.slotId, 'P3', 'enemy roll 0.9 -> P3');
       sFull = setUnitCurrentHp(sFull, sFull.playerUnits.find((u) => u.slotId === 'P1')!.battleUnitId, 0);
-      assertEqual(resolveBasicAttackTarget(sFull, e1)?.slotId, 'P2', 'enemy skips P1 -> P2');
       sFull = setUnitCurrentHp(sFull, sFull.playerUnits.find((u) => u.slotId === 'P2')!.battleUnitId, 0);
-      assertEqual(resolveBasicAttackTarget(sFull, e1)?.slotId, 'P3', 'enemy skips P2 -> P3');
+      assertEqual(resolveBasicAttackTarget(sFull, e1)?.slotId, 'P3', 'enemy hits sole survivor P3');
 
-      return 'E1->E2->E3, P1->P2->P3, empty slots skipped, positions preserved';
+      return 'Both sides use Weighted Dynamic 60/20/20; defeated/empty slots excluded, positions preserved';
     })
   );
 
@@ -443,7 +454,11 @@ export function runAllSimulationTests(): SimulationTestSuiteReport {
         makeEnemy('E2', { stats: { hp: 1000, defense: 100, speed: 50 } }),
       ]);
       const targetId = s0.enemyUnits.find((u) => u.slotId === 'E1')!.battleUnitId;
-      const s = stepCombatSimulation(s0, 2700, { forceCritical: false, forceBlock: false }).session;
+      const s = stepCombatSimulation(s0, 2700, {
+        forceCritical: false,
+        forceBlock: false,
+        targetingRandomSource: createFixedRandomSource(0.1),
+      }).session;
       const defeated = getCombatUnitById(s, targetId)!;
       assertEqual(defeated.currentHp, 0, 'HP clamped to 0');
       assertEqual(defeated.lifeState, 'defeated', 'lifeState defeated');
@@ -506,6 +521,7 @@ export function runAllSimulationTests(): SimulationTestSuiteReport {
         const snap = createDevPrototypeSnapshot();
         const init = initializeCombatSessionFromSnapshot(snap, {
           isDevFixtureSession: true,
+          targetingSeed: 424242,
         });
         let s = startCombatSession(init).session;
         s = setCombatSessionSpeed(s, speed).session;
@@ -617,12 +633,12 @@ export function runAllSimulationTests(): SimulationTestSuiteReport {
         makeEnemy('E2', { stats: { hp: 1000, speed: 50 } }),
       ]);
       let sInv = stepCombatSimulation(sWind, 3100, { forceCritical: false, forceBlock: false }).session;
-      assertEqual(sInv.activeAction?.phase, 'windup', 'in windup targeting E1');
-      const e1Id = sInv.enemyUnits.find((u) => u.slotId === 'E1')!.battleUnitId;
-      const e2Id = sInv.enemyUnits.find((u) => u.slotId === 'E2')!.battleUnitId;
-      sInv = setUnitCurrentHp(sInv, e1Id, 0);
+      assertEqual(sInv.activeAction?.phase, 'windup', 'in windup with locked target');
+      const lockedTargetId = sInv.activeAction!.targetBattleUnitId;
+      const otherEnemyId = sInv.enemyUnits.find((u) => u.battleUnitId !== lockedTargetId)!.battleUnitId;
+      sInv = setUnitCurrentHp(sInv, lockedTargetId, 0);
       sInv = stepCombatSimulation(sInv, 200, { forceCritical: false, forceBlock: false }).session;
-      assertEqual(getCombatUnitById(sInv, e2Id)!.currentHp, 1000, 'E2 NOT hit by redirected swing');
+      assertEqual(getCombatUnitById(sInv, otherEnemyId)!.currentHp, 1000, 'other enemy NOT hit by redirected swing');
       assertTrue(
         sInv.events.some((e) => e.type === 'ACTION_CANCELLED'),
         'ACTION_CANCELLED emitted on target invalidation'

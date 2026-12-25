@@ -70,6 +70,12 @@ import type {
 } from './teamFormation';
 
 import type { DamageResult } from './combat/damage/damageTypes';
+import {
+  TARGETING_CONFIG,
+  deriveTargetingStreamSeed,
+  normalizeSeed,
+} from './combat/targeting/targetingConfig';
+import type { LockedActionTargets } from './combat/targeting/targetingTypes';
 
 // =============================================================================
 // CENTRALIZED COMBAT CONFIGURATION
@@ -125,7 +131,12 @@ export const FUTURE_ACTION_SCHEDULER_RULES = {
   tieBreakOrder: ['earliestReadiness', 'higherEffectiveSpd', 'stableBattleUnitId'],
 } as const;
 
-export const NORMAL_TARGET_PRIORITY: readonly CombatPosition[] = [
+/**
+ * Stable display ordering for Battlefield positions (UI / deterministic iteration only).
+ * Combat target selection is governed by the centralized Weighted Dynamic Target Resolver
+ * in `src/combat/targeting/targetResolver.ts` (Phase 04.3.3-A).
+ */
+export const POSITION_DISPLAY_ORDER: readonly CombatPosition[] = [
   'front',
   'rearUpper',
   'rearLower',
@@ -322,6 +333,8 @@ export interface ActiveCombatAction {
   readonly phase: ActiveActionPhase;
   readonly damageApplied: boolean;
   readonly cancellationReason?: string;
+  /** Locked target resolution snapshot from Phase 04.3.3-A Target Resolver. */
+  readonly lockedTargets?: LockedActionTargets;
 }
 
 export interface CombatActionControllerState {
@@ -334,6 +347,7 @@ export type CombatEventType =
   | 'BATTLE_OPENING_STARTED'
   | 'BATTLE_STARTED'
   | 'UNIT_READY'
+  | 'TARGET_RESOLVED'
   | 'ACTION_STARTED'
   | 'ACTION_HIT'
   | 'DAMAGE_APPLIED'
@@ -408,6 +422,9 @@ export interface CombatSession {
   readonly activeAction: ActiveCombatAction | null;
   readonly actionSequence: number;
   readonly eventSequence: number;
+  /** Base seed and immutable state cursor for dedicated TARGET_SELECTION_RNG stream. */
+  readonly targetingSeed: number;
+  readonly targetingRngState: number;
   readonly playerUnits: readonly CombatUnit[];
   readonly enemyUnits: readonly CombatUnit[];
   readonly events: readonly CombatEventRecord[];
@@ -1086,57 +1103,20 @@ export function abortCombatSession(session: CombatSession): CombatSession {
 }
 
 // =============================================================================
-// FORMATION-AWARE TARGET SELECTION FOUNDATION
+// TARGETING INTEGRATION NOTE (PHASE 04.3.3-A)
 // =============================================================================
+// Legacy Front-First `selectNormalTarget` / `selectNormalTargetFromUnits`
+// have been replaced by the single centralized Weighted Dynamic Target Resolver
+// in `src/combat/targeting/targetResolver.ts` (`resolveTarget`,
+// `previewSideTargetProbabilities`, `validateLockedTargetAtHitTime`).
 
-/**
- * Selects the default single-target enemy according to approved priority:
- *   1. front
- *   2. rearUpper
- *   3. rearLower
- *
- * Excludes defeated units and skips empty formation positions.
- * Returns null if no opposing unit is eligible.
- */
-export function selectNormalTarget(
-  session: CombatSession,
-  attackerSide: CombatSide
-): CombatUnit | null {
-  const opposingUnits =
-    attackerSide === 'player' ? session.enemyUnits : session.playerUnits;
-
-  for (const priorityPos of NORMAL_TARGET_PRIORITY) {
-    const candidate = opposingUnits.find(
-      (unit) => unit.position === priorityPos && isUnitEligibleForNormalTarget(unit)
-    );
-    if (candidate) {
-      return candidate;
-    }
+function deriveSessionTargetingSeed(sessionId: string): number {
+  let hash = 2166136261 >>> 0;
+  for (let i = 0; i < sessionId.length; i += 1) {
+    hash ^= sessionId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
   }
-
-  return null;
-}
-
-/**
- * Pure helper accepting any CombatUnit array directly (useful for isolated tests).
- */
-export function selectNormalTargetFromUnits(
-  units: readonly CombatUnit[],
-  attackerSide: CombatSide
-): CombatUnit | null {
-  const opposingSide: CombatSide = attackerSide === 'player' ? 'enemy' : 'player';
-  for (const priorityPos of NORMAL_TARGET_PRIORITY) {
-    const candidate = units.find(
-      (unit) =>
-        unit.side === opposingSide &&
-        unit.position === priorityPos &&
-        isUnitEligibleForNormalTarget(unit)
-    );
-    if (candidate) {
-      return candidate;
-    }
-  }
-  return null;
+  return hash || TARGETING_CONFIG.defaultSeed;
 }
 
 // =============================================================================
@@ -1210,6 +1190,8 @@ export interface InitializeCombatSessionOptions {
   stageName?: string;
   waveCurrent?: number;
   waveTotal?: number;
+  /** Optional deterministic seed for the dedicated TARGET_SELECTION_RNG stream. */
+  targetingSeed?: number;
 }
 
 const VALID_PLAYER_SLOTS = new Set<string>(TEAM_POSITIONS);
@@ -1249,6 +1231,8 @@ function buildErrorSession(
     activeAction: null,
     actionSequence: 0,
     eventSequence: 0,
+    targetingSeed: TARGETING_CONFIG.defaultSeed,
+    targetingRngState: deriveTargetingStreamSeed(TARGETING_CONFIG.defaultSeed),
     playerUnits: [],
     enemyUnits: [],
     events: [],
@@ -1694,6 +1678,11 @@ export function initializeCombatSessionFromSnapshot(
     return buildErrorSession(sessionId, snapshot, diagnostics, isDevFixtureSession, stageMeta);
   }
 
+  const resolvedTargetingSeed =
+    options?.targetingSeed !== undefined
+      ? normalizeSeed(options.targetingSeed)
+      : deriveSessionTargetingSeed(sessionId);
+
   return {
     sessionId,
     stageId: snapshot.stageId,
@@ -1721,6 +1710,8 @@ export function initializeCombatSessionFromSnapshot(
     activeAction: null,
     actionSequence: 0,
     eventSequence: 0,
+    targetingSeed: resolvedTargetingSeed,
+    targetingRngState: deriveTargetingStreamSeed(resolvedTargetingSeed),
     playerUnits,
     enemyUnits,
     events: [],

@@ -8,13 +8,14 @@ import {
   getAllCombatUnits,
   getCombatUnitById,
   getUnitRemainingWaitMs,
-  selectNormalTarget,
 } from './combatState';
 import type { CombatEventRecord, CombatSession, CombatUnit } from './combatState';
 import { selectActionOrderEntries } from './combat/simulation';
 import type { CombatSimulationDriver } from './combat/simulation';
+import { previewSideTargetProbabilities } from './combat/targeting';
 import { BATTLE_LAYER_Z_INDEX } from './battleData';
 import DamageLabModal from './DamageLabModal';
+import TargetingLabModal from './TargetingLabModal';
 
 export interface CombatStateInspectorProps {
   session: CombatSession;
@@ -99,6 +100,11 @@ function formatLogDetail(event: CombatEventRecord, session: CombatSession): stri
     return event.message;
   }
 
+  if (event.type === 'TARGET_RESOLVED' && event.payload) {
+    const rule = String(event.payload.appliedTargetRule ?? 'weighted_random');
+    return `[${rule.toUpperCase()}] → ${event.targetBattleUnitId ?? '?'}`;
+  }
+
   const actor = event.actorBattleUnitId
     ? getCombatUnitById(session, event.actorBattleUnitId)
     : null;
@@ -125,6 +131,7 @@ export const CombatStateInspector = memo(function CombatStateInspector({
   const [collapsed, setCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<InspectorTab>('timing');
   const [damageLabOpen, setDamageLabOpen] = useState(false);
+  const [targetingLabOpen, setTargetingLabOpen] = useState(false);
   const [liveSession, setLiveSession] = useState<CombatSession>(session);
 
   useEffect(() => {
@@ -142,12 +149,20 @@ export const CombatStateInspector = memo(function CombatStateInspector({
   const current = liveSession;
 
   const actionOrder = useMemo(() => selectActionOrderEntries(current), [current]);
-  const playerTarget = useMemo(
-    () => selectNormalTarget(current, 'player'),
+  const playerTargetPreview = useMemo(
+    () =>
+      previewSideTargetProbabilities(current, 'player')
+        .filter((c) => c.eligible)
+        .map((c) => `${c.slotId}:${Math.round(c.firstSelectionProbability * 100)}%`)
+        .join(' '),
     [current]
   );
-  const enemyTarget = useMemo(
-    () => selectNormalTarget(current, 'enemy'),
+  const enemyTargetPreview = useMemo(
+    () =>
+      previewSideTargetProbabilities(current, 'enemy')
+        .filter((c) => c.eligible)
+        .map((c) => `${c.slotId}:${Math.round(c.firstSelectionProbability * 100)}%`)
+        .join(' '),
     [current]
   );
   const allUnits = useMemo(() => getAllCombatUnits(current), [current]);
@@ -176,6 +191,14 @@ export const CombatStateInspector = memo(function CombatStateInspector({
             DEV COMBAT INSPECTOR
           </span>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setTargetingLabOpen(true)}
+              className="combat-inspector-btn border-[#45D9FF] text-[#45D9FF]"
+              title="Open Phase 04.3.3-A Advanced Targeting Lab"
+            >
+              TARGET LAB
+            </button>
             <button
               type="button"
               onClick={() => setDamageLabOpen(true)}
@@ -258,9 +281,13 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                       ? `${lockedTargetUnit.slotId} ${lockedTargetUnit.displayName}`
                       : '—'}
                   </span>
-                  <span>Next Target</span>
-                  <span className="truncate text-[#E8E9ED]">
-                    P→{playerTarget?.slotId ?? '—'} · E→{enemyTarget?.slotId ?? '—'}
+                  <span>Target Odds (P→E)</span>
+                  <span className="truncate tabular-nums text-[#45D9FF]" title={playerTargetPreview}>
+                    {playerTargetPreview || '—'}
+                  </span>
+                  <span>Target Odds (E→P)</span>
+                  <span className="truncate tabular-nums text-[#F06A6A]" title={enemyTargetPreview}>
+                    {enemyTargetPreview || '—'}
                   </span>
                   <span>Outcome</span>
                   <span className="uppercase text-[#D4B477]">
@@ -432,6 +459,9 @@ export const CombatStateInspector = memo(function CombatStateInspector({
           sourceSession={current}
           onClose={() => setDamageLabOpen(false)}
         />
+      )}
+      {targetingLabOpen && (
+        <TargetingLabModal onClose={() => setTargetingLabOpen(false)} />
       )}
     </>
   );

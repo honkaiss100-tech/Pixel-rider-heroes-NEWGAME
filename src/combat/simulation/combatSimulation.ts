@@ -13,7 +13,7 @@
  *  - Individual SPD-based Action Timers (300000 / effectiveSPD)
  *  - Single global Action Lock & deterministic sequential Action Scheduler
  *  - Ready State holding (no bonus attack accumulation, no negative backlog)
- *  - Front-first target resolution & target locking (no mid-swing retargeting)
+ *  - Weighted Dynamic target resolution (60/20/20) & target locking (no mid-swing retargeting)
  *  - Authoritative Basic Attack definition resolution from Skill Database
  *  - Exact 600ms Basic Attack lifecycle (200ms windup / 100ms hit / 300ms recovery)
  *  - Exactly-once damage integration via Phase 04.3.2 Damage Engine
@@ -41,7 +41,6 @@ import {
   getUnitRemainingWaitMs,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
-  selectNormalTarget,
 } from '../../combatState';
 import type {
   ActionState,
@@ -59,6 +58,16 @@ import {
   calculateAndApplyDamage,
 } from '../damage';
 import type { CombatRandomSource, DamageResult } from '../damage';
+import {
+  buildBasicAttackTargetingConfig,
+  createStatefulSeededRng,
+  resolveTarget,
+  validateLockedTargetAtHitTime,
+} from '../targeting';
+import type {
+  LockedActionTargets,
+  TargetResolutionResult,
+} from '../targeting';
 import { createDevEnemyBasicAttackFixture } from './combatFixtures';
 
 // =============================================================================
@@ -74,6 +83,8 @@ export interface BasicAttackResolution {
 export interface CombatSimulationStepOptions {
   /** Optional injectable RNG source (passed straight to Phase 04.3.2 Damage Engine). */
   readonly randomSource?: CombatRandomSource;
+  /** Optional injectable RNG source strictly for TARGET_SELECTION_RNG (separate from Damage RNG). */
+  readonly targetingRandomSource?: CombatRandomSource;
   /** Optional developer-only forced Crit/Block flags for controlled tests. */
   readonly forceCritical?: boolean;
   readonly forceBlock?: boolean;
@@ -263,14 +274,54 @@ export function compareReadyUnits(a: CombatUnit, b: CombatUnit): number {
 }
 
 /**
- * Reusable front-first Basic Attack target resolver.
- * Priority: FRONT -> REAR UPPER -> REAR LOWER (E1->E2->E3 / P1->P2->P3).
+ * Full Phase 04.3.3-A Basic Attack target resolution using the centralized
+ * Weighted Dynamic Target Resolver and isolated TARGET_SELECTION_RNG stream.
+ * Identical rules apply to both player and enemy units.
+ */
+export function resolveBasicAttackTargets(
+  session: CombatSession,
+  actor: CombatUnit,
+  skill?: SkillDefinition | null,
+  options?: {
+    actionId?: string;
+    targetingRandomSource?: CombatRandomSource;
+  }
+): { result: TargetResolutionResult; nextTargetingRngState: number } {
+  const sessionRng = options?.targetingRandomSource
+    ? null
+    : createStatefulSeededRng(session.targetingRngState);
+  const rng = options?.targetingRandomSource ?? sessionRng!;
+
+  const targetingConfig = buildBasicAttackTargetingConfig(skill?.targeting);
+  const result = resolveTarget({
+    combatSessionId: session.sessionId,
+    actorBattleUnitId: actor.battleUnitId,
+    skillId: skill?.skillId ?? 'basic_attack',
+    targetingConfig,
+    combatState: session,
+    actionId: options?.actionId,
+    randomSource: rng,
+  });
+
+  return {
+    result,
+    nextTargetingRngState: sessionRng ? sessionRng.getState() : session.targetingRngState,
+  };
+}
+
+/**
+ * Convenience single-target wrapper returning the resolved primary target unit
+ * from the centralized Weighted Dynamic Target Resolver (never mutates session).
  */
 export function resolveBasicAttackTarget(
   session: CombatSession,
-  actor: CombatUnit
+  actor: CombatUnit,
+  options?: { targetingRandomSource?: CombatRandomSource }
 ): CombatUnit | null {
-  return selectNormalTarget(session, actor.side);
+  const skill = resolveBasicAttackDefinition(actor).skill;
+  const { result } = resolveBasicAttackTargets(session, actor, skill, options);
+  if (!result.success || !result.primaryTargetId) return null;
+  return getCombatUnitById(session, result.primaryTargetId);
 }
 
 /**
@@ -835,11 +886,25 @@ function executeBasicAttackHit(
     return cancelActiveAction(session, action, 'ACTOR_INVALIDATED', false, emitted);
   }
 
-  // Validate locked target strictly (NO automatic redirection to another target!)
-  const target = getCombatUnitById(session, action.targetBattleUnitId);
-  if (!target || !isUnitEligibleForNormalTarget(target) || target.side === actor.side) {
-    return cancelActiveAction(session, action, 'TARGET_INVALIDATED', true, emitted);
+  // Validate locked target strictly at Hit Time (NO automatic retargeting, NO RNG!)
+  const hitValidation = validateLockedTargetAtHitTime({
+    expectedSessionId: action.combatSessionId,
+    expectedActionId: session.activeAction.actionId,
+    actualActionId: action.actionId,
+    combatState: session,
+    actorBattleUnitId: action.actorBattleUnitId,
+    targetBattleUnitId: action.targetBattleUnitId,
+    expectedTargetSide: 'enemy',
+  });
+  if (!hitValidation.valid) {
+    const cancelReason =
+      hitValidation.reason === 'ACTOR_INELIGIBLE' || hitValidation.reason === 'INVALID_ACTOR'
+        ? 'ACTOR_INVALIDATED'
+        : 'TARGET_INVALIDATED';
+    const resetTimer = cancelReason === 'TARGET_INVALIDATED';
+    return cancelActiveAction(session, action, cancelReason, resetTimer, emitted);
   }
+  const target = getCombatUnitById(session, action.targetBattleUnitId)!;
 
   const skillRes = resolveBasicAttackDefinition(actor);
   if (!skillRes.skill) {
@@ -977,7 +1042,8 @@ function executeBasicAttackHit(
 
 function tryScheduleNextAction(
   session: CombatSession,
-  emitted: CombatEventRecord[]
+  emitted: CombatEventRecord[],
+  options?: CombatSimulationStepOptions
 ): { session: CombatSession; started: boolean } {
   if (
     session.phase !== 'running' ||
@@ -1003,16 +1069,6 @@ function tryScheduleNextAction(
   let next = session;
 
   for (const candidate of readyUnits) {
-    const target = resolveBasicAttackTarget(next, candidate);
-    if (!target) {
-      const outcome = checkBattleOutcome(next);
-      if (outcome) {
-        next = finalizeBattleOutcome(next, outcome, emitted);
-        return { session: next, started: true };
-      }
-      continue;
-    }
-
     const skillRes = resolveBasicAttackDefinition(candidate);
     if (!skillRes.skill) {
       next = appendDiagnostic(next, {
@@ -1042,11 +1098,44 @@ function tryScheduleNextAction(
 
     const nextActionSeq = next.actionSequence + 1;
     const actionId = `${next.sessionId}_act_${String(nextActionSeq).padStart(4, '0')}`;
+    const targetRes = resolveBasicAttackTargets(next, candidate, skillRes.skill, {
+      actionId,
+      targetingRandomSource: options?.targetingRandomSource,
+    });
+    next = {
+      ...next,
+      targetingRngState: targetRes.nextTargetingRngState,
+    };
+
+    if (!targetRes.result.success || !targetRes.result.primaryTargetId) {
+      const outcome = checkBattleOutcome(next);
+      if (outcome) {
+        next = finalizeBattleOutcome(next, outcome, emitted);
+        return { session: next, started: true };
+      }
+      continue;
+    }
+
+    const target = getCombatUnitById(next, targetRes.result.primaryTargetId);
+    if (!target) {
+      continue;
+    }
+
     const startedAtMs = next.simulationTimeMs;
     const hitAtMs = startedAtMs + COMBAT_TIMING_CONFIG.windupDurationMs;
     const recoveryAtMs = hitAtMs + COMBAT_TIMING_CONFIG.hitPhaseDurationMs;
     const completesAtMs =
       startedAtMs + COMBAT_TIMING_CONFIG.basicAttackDurationMs;
+
+    const lockedTargets: LockedActionTargets = {
+      primaryTargetId: targetRes.result.primaryTargetId,
+      targetIds: targetRes.result.targetIds,
+      appliedTargetRule: targetRes.result.appliedTargetRule,
+      overrideSource: targetRes.result.overrideSource,
+      overrideDetail: targetRes.result.overrideDetail,
+      fallbackUsed: targetRes.result.fallbackUsed,
+      resolvedAtMs: startedAtMs,
+    };
 
     const activeAction: ActiveCombatAction = {
       actionId,
@@ -1062,6 +1151,7 @@ function tryScheduleNextAction(
       completesAtMs,
       phase: 'windup',
       damageApplied: false,
+      lockedTargets,
     };
 
     next = updateUnitById(next, candidate.battleUnitId, (u) => ({
@@ -1085,11 +1175,42 @@ function tryScheduleNextAction(
           actorBattleUnitId: candidate.battleUnitId,
           actionType: 'basic',
           skillId: skillRes.skill.skillId,
-          targetBattleUnitIds: [target.battleUnitId],
+          targetBattleUnitIds: [...targetRes.result.targetIds],
           lifecycle: 'STARTED',
         },
       },
     };
+
+    const candidateSlotSummary = targetRes.result.candidateIds
+      .map((id) => getCombatUnitById(next, id)?.slotId ?? id)
+      .join(' / ');
+    const weightSummary = targetRes.result.candidateWeights.join(' / ');
+
+    next = appendEvent(
+      next,
+      'TARGET_RESOLVED',
+      {
+        timestampMs: startedAtMs,
+        actorBattleUnitId: candidate.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        actionId,
+        skillId: skillRes.skill.skillId,
+        message: `${candidate.slotId} ${candidate.displayName} [${targetRes.result.appliedTargetRule.toUpperCase()}] ${candidateSlotSummary} (${weightSummary}) → ${target.slotId}`,
+        payload: {
+          combatSessionId: next.sessionId,
+          actionId,
+          actorBattleUnitId: candidate.battleUnitId,
+          skillId: skillRes.skill.skillId,
+          candidateIds: targetRes.result.candidateIds,
+          candidateWeights: targetRes.result.candidateWeights,
+          selectedTargetIds: targetRes.result.targetIds,
+          appliedTargetRule: targetRes.result.appliedTargetRule,
+          overrideSource: targetRes.result.overrideSource ?? null,
+          fallbackUsed: targetRes.result.fallbackUsed,
+        },
+      },
+      emitted
+    );
 
     next = appendEvent(
       next,
@@ -1265,7 +1386,7 @@ export function stepCombatSimulation(
       !next.actionController.isActionLocked &&
       !next.activeAction
     ) {
-      const schedRes = tryScheduleNextAction(next, emitted);
+      const schedRes = tryScheduleNextAction(next, emitted, options);
       next = schedRes.session;
       if (schedRes.started) progressed = true;
     }

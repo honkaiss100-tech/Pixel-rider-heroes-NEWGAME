@@ -37,6 +37,7 @@ import {
   SkillInformationOverlay,
 } from './BattleControls';
 import { CombatStateInspector } from './CombatStateInspector';
+import ActionOrderPanel from './ActionOrderPanel';
 
 export interface BattleScreenProps {
   battleSnapshot?: BattleEntrySnapshot | null;
@@ -416,6 +417,9 @@ export default function BattleScreen({
         waveTotal={combatSession.waveTotal}
         onPause={() => handleSetPaused(true)}
       />
+
+      {/* Left-Side Compact HSR-Inspired Dynamic Action Order Panel (Display Only) */}
+      <ActionOrderPanel session={combatSession} driver={activeDriver} />
 
       {/* Bottom-Left Compact Utility Controls (stored in CombatSession) */}
       <div className="battle-bottom-left" aria-label="Battle utility toggles">

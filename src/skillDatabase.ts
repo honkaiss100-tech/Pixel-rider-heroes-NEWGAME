@@ -19,6 +19,8 @@
  *  - Priority Queue, 10-slot Repeat Battle Queue, Loop Queue
  */
 
+import type { TargetingConfig } from './combat/targeting/targetingTypes';
+
 export type SkillType =
   | 'BASIC_ATTACK'
   | 'ACTIVE_SKILL'
@@ -164,6 +166,8 @@ export interface SkillEffectDefinition {
   readonly stackMechanicName?: string | null;
   readonly consumesStacks?: boolean;
   readonly applicationRule?: string | null;
+  /** Optional Phase 04.3.3-A per-effect targeting metadata foundation. */
+  readonly targeting?: Partial<TargetingConfig>;
   readonly note?: string;
 }
 
@@ -199,6 +203,8 @@ export interface SkillDefinition {
   readonly internalCooldownSeconds: number | null;
   readonly maximumActivations: number | null;
   readonly levelScaling: SkillLevelScalingMetadata | null;
+  /** Optional Phase 04.3.3-A skill-level targeting metadata foundation. */
+  readonly targeting?: Partial<TargetingConfig>;
   readonly developmentStatus: DevelopmentStatus;
 }
 

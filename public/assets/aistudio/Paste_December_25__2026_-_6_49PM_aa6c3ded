@@ -1,0 +1,2242 @@
+PIXEL RIDER HEROES
+
+PHASE 04.3.3-A — ADVANCED TARGETING SYSTEM
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Replace the existing deterministic Front-First Basic Attack targeting system with a flexible Weighted Dynamic Targeting System.
+
+The new targeting architecture must support:
+
+* Position-based targeting probability.
+* Dynamic target weights.
+* Weighted random selection.
+* Single-target selection.
+* Multi-target selection.
+* Area-of-effect targeting.
+* Taunt overrides.
+* Focus Target overrides.
+* Special targeting conditions.
+* Target Mark modifiers.
+* Future equipment targeting modifiers.
+* Target fallback behavior.
+* Target locking.
+* Deterministic seeded random selection.
+
+The immediate production gameplay objective is to integrate weighted targeting into existing automatic Basic Attacks for both player and enemy units.
+
+Other advanced targeting mechanics must be implemented as reusable resolver foundations and isolated developer tests without activating future skill or equipment gameplay.
+
+Do not rebuild the game.
+
+Do not redesign the Battlefield.
+
+Do not replace the existing Combat Engine.
+
+⸻
+
+02. EXISTING PROJECT INSPECTION
+
+Before implementation, inspect the actual project architecture.
+
+Review:
+
+* Centralized Rider Database.
+* Centralized Skill Database.
+* Hybrid Form System.
+* Team Formation System.
+* Battle Entry Snapshot.
+* Combat Session.
+* Combat Unit.
+* Combat State.
+* Formation position identifiers.
+* Existing Front-First Target Resolver.
+* Basic Attack Executor.
+* Action Scheduler.
+* Action Lock.
+* Damage Calculation Engine.
+* Damage Application Resolver.
+* Existing seeded RNG implementation.
+* Existing status effect metadata.
+* Existing developer tools.
+
+Reuse existing modules whenever possible.
+
+Identify the exact locations where Front-First targeting is currently enforced.
+
+Replace those production targeting decisions with the new centralized resolver.
+
+Do not leave multiple competing targeting systems active.
+
+Preserve existing player saves and stable identifiers.
+
+⸻
+
+03. APPROVED TARGETING SPECIFICATION
+
+Implement the following approved design:
+
+TARGETING SYSTEM:
+Weighted Dynamic Targeting
+FRONT TARGET WEIGHT:
+300
+REAR UPPER TARGET WEIGHT:
+100
+REAR LOWER TARGET WEIGHT:
+100
+FULL FORMATION PROBABILITY:
+60% / 20% / 20%
+TAUNT:
+100% forced targeting when valid
+CLASS-BASED AGGRO:
+Disabled
+MULTI-TARGET SELECTION:
+Weighted random without replacement
+TARGET OVERRIDE PRIORITY:
+Taunt before Focus and ordinary special rules
+TARGET FALLBACK:
+Default targeting when permitted
+TARGET LOCK:
+Per action
+MAXIMUM TEAM SIZE:
+3 units per side
+
+Apply identical rules to player and enemy teams.
+
+Do not grant either side an automatic targeting advantage.
+
+⸻
+
+04. CENTRALIZED TARGETING CONFIGURATION
+
+Create or extend one centralized targeting configuration.
+
+Suggested conceptual structure:
+
+const TARGETING_CONFIG = {
+  positionWeights: {
+    front: 300,
+    rearUpper: 100,
+    rearLower: 100,
+  },
+  defaultTargetRule: "weighted_random",
+  classBasedAggroEnabled: false,
+  tauntMode: "forced",
+  allowDuplicateTargets: false,
+  defaultFallbackEnabled: true,
+  lockTargetsPerAction: true,
+};
+
+Adapt this structure to the existing codebase.
+
+Do not independently hardcode position weights inside Rider components, enemy components, skill executors, or UI components.
+
+The approved 300/100/100 values are the initial balancing standard.
+
+Keep them configurable for future balancing.
+
+⸻
+
+05. FORMATION POSITION MAPPING
+
+Preserve Battlefield Standard V1.0.
+
+Player positions:
+
+P1 = FRONT
+P2 = REAR UPPER
+P3 = REAR LOWER
+
+Enemy positions:
+
+E1 = FRONT
+E2 = REAR UPPER
+E3 = REAR LOWER
+
+Use actual existing formation identifiers.
+
+Do not determine position from:
+
+* Screen coordinates.
+* Sprite size.
+* Character class.
+* Character rarity.
+* Array insertion order.
+* Character name.
+
+Do not reposition characters when another unit is defeated.
+
+Do not move surviving rear units into the front position.
+
+Empty formation positions must remain empty.
+
+⸻
+
+06. POSITION-BASED TARGET WEIGHT
+
+Assign the following base weights:
+
+Position	Base Weight
+Front	300
+Rear Upper	100
+Rear Lower	100
+
+When all three units are alive:
+
+Total Weight = 500
+Front:
+300 / 500 = 60%
+Rear Upper:
+100 / 500 = 20%
+Rear Lower:
+100 / 500 = 20%
+
+The front unit must have a higher probability of being targeted.
+
+However, rear units must remain valid targets.
+
+Do not require the front unit to be defeated before rear units can receive damage.
+
+⸻
+
+07. DYNAMIC TARGET PROBABILITY
+
+Calculate targeting probabilities from currently eligible units.
+
+Formula:
+
+targetProbability =
+  effectiveTargetWeight /
+  totalEligibleTargetWeight;
+
+Required examples:
+
+All three units alive:
+Front       = 60%
+Rear Upper  = 20%
+Rear Lower  = 20%
+Front defeated:
+Rear Upper  = 50%
+Rear Lower  = 50%
+Rear Upper defeated:
+Front       = 75%
+Rear Lower  = 25%
+Rear Lower defeated:
+Front       = 75%
+Rear Upper  = 25%
+Only one eligible unit remains:
+Remaining unit = 100%
+
+Apply the same behavior to empty formation slots.
+
+Do not maintain fixed percentages after the eligible target pool changes.
+
+Do not cache obsolete targeting probabilities.
+
+⸻
+
+08. CLASS-BASED AGGRO DISABLED
+
+Do not assign automatic targeting bonuses based on Rider class.
+
+The following classes must not modify base target weight by themselves:
+
+* DPS.
+* Tank.
+* Support.
+
+Example:
+
+Tank in Front:
+Weight 300
+DPS in Front:
+Weight 300
+Support in Front:
+Weight 300
+
+Likewise, any class placed in a rear position receives the standard rear weight of 100.
+
+Tank effectiveness must come from:
+
+* Formation placement.
+* Defensive statistics.
+* Taunt abilities.
+* Defensive skills.
+* Future equipment effects.
+
+Do not introduce hidden class-specific aggro values.
+
+⸻
+
+09. VALID TARGET FILTER
+
+Before selecting targets, construct a valid candidate pool.
+
+A candidate must satisfy:
+
+* Correct Combat Session.
+* Valid Battle Unit ID.
+* Correct target side.
+* Valid formation membership.
+* Required Life State.
+* Required skill target scope.
+* Any explicitly supported eligibility conditions.
+
+For ordinary offensive targeting, exclude:
+
+* Defeated units.
+* Empty formation slots.
+* Invalid unit references.
+* Allied units.
+* Disposed Combat Units.
+* Units belonging to another Combat Session.
+
+Do not delete defeated units from Combat State.
+
+Only exclude them from ordinary targeting eligibility.
+
+Future revive mechanics may define different eligibility rules, but do not implement revive targeting in this phase.
+
+⸻
+
+10. CENTRALIZED TARGET RESOLVER
+
+Create or extend a reusable Target Resolver.
+
+Suggested conceptual interface:
+
+interface TargetResolutionRequest {
+  combatSessionId: string;
+  actorBattleUnitId: string;
+  skillId: string;
+  targetingConfig: TargetingConfig;
+  combatState: ReadonlyCombatState;
+  actionId?: string;
+}
+
+Suggested result:
+
+interface TargetResolutionResult {
+  success: boolean;
+  primaryTargetId: string | null;
+  targetIds: string[];
+  appliedTargetRule: string;
+  overrideSource?: string;
+  fallbackUsed: boolean;
+  failureReason?: string;
+}
+
+Adapt these interfaces to existing project conventions.
+
+The resolver must not:
+
+* Apply damage.
+* Modify HP.
+* Execute skills.
+* Create status effects.
+* Modify equipment.
+* Modify permanent Rider data.
+
+Target selection and damage execution must remain separate responsibilities.
+
+⸻
+
+11. TARGETING METADATA FOUNDATION
+
+Extend existing skill targeting metadata without duplicating the Skill Database.
+
+Suggested conceptual structure:
+
+interface TargetingConfig {
+  targetSide:
+    | "enemy"
+    | "ally"
+    | "self";
+  targetCount:
+    | number
+    | "all";
+  targetScope:
+    | "any"
+    | "front"
+    | "rear";
+  scopeMode:
+    | "strict"
+    | "preferred";
+  targetRule:
+    | "weighted_random"
+    | "pure_random"
+    | "highest_atk"
+    | "highest_def"
+    | "highest_spd"
+    | "lowest_hp"
+    | "lowest_hp_ratio"
+    | "highest_max_hp"
+    | "marked_target"
+    | "front_priority"
+    | "rear_priority";
+  ignoreTaunt: boolean;
+  allowDuplicateTargets: boolean;
+  fallbackToDefault: boolean;
+}
+
+This is a conceptual data model.
+
+Reuse existing equivalent fields when available.
+
+Avoid unnecessary schema duplication.
+
+Do not overwrite existing skill definitions or change approved skill balance.
+
+Support separate targeting metadata for individual effects belonging to the same skill.
+
+⸻
+
+12. TARGET SIDE SUPPORT
+
+Prepare the resolver to support:
+
+ENEMY
+ALLY
+SELF
+
+ENEMY:
+
+Select valid opposing Combat Units.
+
+ALLY:
+
+Select valid friendly Combat Units according to the effect definition.
+
+SELF:
+
+Select the acting Combat Unit when eligible.
+
+Whether an ally-targeting effect includes its caster must be explicitly defined by existing or future skill metadata.
+
+Do not assume every ally-targeting effect excludes the caster.
+
+Taunt and hostile Focus Target overrides must not redirect Self or Ally effects toward enemies.
+
+Only enemy-targeting Basic Attacks become active production gameplay in this phase.
+
+⸻
+
+13. TARGET COUNT SUPPORT
+
+Support the following target counts:
+
+1 TARGET
+2 TARGETS
+3 TARGETS
+ALL TARGETS
+
+Target count represents the maximum number of unique eligible targets.
+
+Examples:
+
+Requested targets: 3
+Eligible targets: 2
+Resolved targets: 2
+Requested targets: 2
+Eligible targets: 1
+Resolved targets: 1
+Requested targets: 1
+Eligible targets: 0
+Resolution: No valid target
+
+Do not duplicate targets to fill the requested count.
+
+Do not attack defeated units to satisfy target count.
+
+Keep Triple Target and All Targets as distinct metadata values even though the current maximum team size is three.
+
+⸻
+
+14. WEIGHTED RANDOM SELECTION
+
+Implement weighted random selection using the existing seeded random architecture.
+
+Conceptual algorithm:
+
+function selectWeightedTarget(candidates, rng) {
+  const totalWeight = candidates.reduce(
+    (sum, candidate) =>
+      sum + candidate.effectiveWeight,
+    0
+  );
+  if (totalWeight <= 0) {
+    return null;
+  }
+  let roll = rng.next() * totalWeight;
+  for (const candidate of candidates) {
+    roll -= candidate.effectiveWeight;
+    if (roll < 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+This is a conceptual example.
+
+Implement robust handling of floating-point boundaries.
+
+Validate all weights.
+
+Reject or safely handle:
+
+* Negative weights.
+* NaN.
+* Infinity.
+* Invalid candidate identifiers.
+* Invalid RNG results.
+
+Use a stable candidate ordering for deterministic tests.
+
+Do not use unseeded Math.random directly inside production targeting logic.
+
+⸻
+
+15. SEEDED RANDOM GENERATOR INTEGRATION
+
+Reuse the existing combat RNG infrastructure.
+
+Target selection must support deterministic seeded execution.
+
+Prefer a dedicated targeting RNG stream derived from the Combat Session seed.
+
+Keep targeting randomness separate from damage-related randomness where compatible with the existing architecture.
+
+Suggested conceptual streams:
+
+TARGET_SELECTION_RNG
+DAMAGE_CRITICAL_RNG
+DAMAGE_BLOCK_RNG
+
+Do not unnecessarily replace the existing Damage Engine RNG.
+
+Do not allow developer probability previews to consume production RNG values.
+
+Do not consume random values merely because the UI rerenders.
+
+Do not reroll a target during a Hit event.
+
+Identical seeds, combat states, and targeting requests must produce reproducible results.
+
+⸻
+
+16. MULTI-TARGET WEIGHTED SELECTION
+
+Implement weighted random selection without replacement.
+
+Process:
+
+1. Construct the eligible candidate pool.
+2. Resolve any valid forced primary target.
+3. Add the selected target.
+4. Remove that target from the remaining candidate pool.
+5. Recalculate remaining total weight.
+6. Select the next target.
+7. Repeat until the requested count is reached or no candidates remain.
+
+Example:
+
+Initial candidates:
+E1 = 300
+E2 = 100
+E3 = 100
+
+If E1 is selected first:
+
+Remaining candidates:
+E2 = 100
+E3 = 100
+
+Second selection probability:
+
+E2 = 50%
+E3 = 50%
+
+Do not select the same Battle Unit ID twice within one ordinary multi-target resolution.
+
+Multi-target selection is not the same mechanic as Multi-Hit damage.
+
+⸻
+
+17. MULTI-HIT TARGETING DISTINCTION
+
+Preserve existing Multi-Hit Damage Engine rules.
+
+Example:
+
+Blade — Lightning Slash
+Target Count: 1
+Hit Count: 2
+
+The resolver selects one target.
+
+Both hits use the same locked target.
+
+Do not interpret two hits as two separate targets.
+
+Do not reroll targeting between hits.
+
+If the target is defeated by the first hit, remaining hits against that target must be skipped according to existing Damage Engine rules.
+
+Do not automatically redirect remaining hits.
+
+Actual Active Skill execution remains outside this phase.
+
+⸻
+
+18. AREA-OF-EFFECT TARGETING
+
+Prepare All Targets targeting.
+
+For an ordinary All Enemies effect:
+
+* Select every eligible enemy.
+* Do not perform weighted random selection.
+* Do not reduce the number of targets because of Taunt.
+* Do not exclude rear units because of formation weight.
+* Do not consume unnecessary RNG values.
+
+For All Allies effects:
+
+* Select every eligible ally according to the effect definition.
+
+Preserve strict scope restrictions where explicitly defined.
+
+Examples:
+
+All Enemies + Any Scope:
+Every eligible enemy.
+All Enemies + Rear Scope:
+Every eligible rear enemy.
+
+Do not implement actual AoE skill damage during this phase.
+
+⸻
+
+19. PRIMARY TARGET AND SPLASH FOUNDATION
+
+Prepare support for skills containing a primary target and secondary targets.
+
+Existing example:
+
+Ryuki — Dragon Rider Kick
+Primary Target:
+420% ATK
+Other Enemy Targets:
+150% ATK
+
+Preserve the actual existing Skill Database values.
+
+The primary target must be selected through the applicable targeting rules.
+
+Secondary targets must be resolved according to the existing effect metadata.
+
+Exclude the primary target from secondary-target selection when the skill defines damage to other enemies.
+
+Do not automatically apply primary and secondary damage to the same target.
+
+A valid Taunt may override the primary target without removing eligible splash targets.
+
+Do not implement actual Dragon Rider Kick execution yet.
+
+⸻
+
+20. SPECIAL TARGET RULES
+
+Prepare reusable support for:
+
+WEIGHTED_RANDOM
+PURE_RANDOM
+HIGHEST_ATK
+HIGHEST_DEF
+HIGHEST_SPD
+LOWEST_HP
+LOWEST_HP_RATIO
+HIGHEST_MAX_HP
+MARKED_TARGET
+FRONT_PRIORITY
+REAR_PRIORITY
+
+Use authoritative temporary Combat State.
+
+HIGHEST_ATK:
+
+Select the eligible target with the highest Effective ATK.
+
+HIGHEST_DEF:
+
+Select the eligible target with the highest Effective DEF.
+
+HIGHEST_SPD:
+
+Select the eligible target with the highest Effective SPD.
+
+LOWEST_HP:
+
+Select the eligible target with the lowest current HP.
+
+LOWEST_HP_RATIO:
+
+Select the eligible target with the lowest currentHP/maxHP ratio.
+
+HIGHEST_MAX_HP:
+
+Select the eligible target with the highest Max HP.
+
+Do not treat Lowest HP and Lowest HP Ratio as equivalent rules.
+
+For equally ranked candidates, use weighted selection among the tied candidates as a provisional deterministic-compatible tie-breaking standard.
+
+Do not invent production skill assignments for these rules.
+
+⸻
+
+21. STRICT SCOPE AND PREFERRED TARGETING
+
+Distinguish mandatory target restrictions from ordinary target preferences.
+
+STRICT SCOPE:
+
+Defines which units are legally eligible.
+
+Example:
+
+This effect can only target rear enemies.
+
+A front unit is not a valid target.
+
+PREFERRED TARGETING:
+
+Defines which eligible units should be prioritized.
+
+Example:
+
+Prefer rear enemies.
+
+Front units may remain legally eligible.
+
+A valid Taunt may override an ordinary rear preference.
+
+A valid Taunt must not override a strict rear-only restriction if the taunting unit is outside that restriction.
+
+Do not silently convert strict restrictions into preferences.
+
+Do not silently convert preferences into strict restrictions.
+
+⸻
+
+22. TAUNT OVERRIDE FOUNDATION
+
+Prepare Taunt targeting support.
+
+Taunt must be associated with the affected attacker and the source unit that applied the Taunt.
+
+Suggested conceptual data:
+
+interface TauntTargetingReference {
+  statusInstanceId: string;
+  affectedBattleUnitId: string;
+  sourceBattleUnitId: string;
+  appliedAtMs: number;
+  applicationSequence: number;
+}
+
+Adapt this structure to existing status effect metadata.
+
+When an attacker has a valid Taunt:
+
+* Resolve the Taunt source.
+* Verify that the source is alive.
+* Verify that the source is an eligible opposing target.
+* Verify that the status is currently valid.
+* Verify that the skill does not ignore Taunt.
+* Force the source as the primary target.
+
+Approved probability:
+
+Valid Taunt = 100% forced primary target
+
+Taunt is not merely a weight multiplier.
+
+Do not create or apply actual Taunt status effects during normal production combat in this phase.
+
+Use isolated developer fixtures to test Taunt behavior.
+
+⸻
+
+23. TAUNT BEHAVIOR BY TARGET TYPE
+
+Implement the following resolver behavior:
+
+Target Type	Taunt Behavior
+Basic Attack	Forced primary target
+Single Target	Forced primary target
+Double Target	Taunt source included
+Triple Target	Taunt source included
+All Enemies	No target exclusion
+Primary + Splash	Taunt source becomes primary
+Self	Ignored
+Ally	Ignored
+Ignore Taunt	Ignored
+
+For multi-target attacks, select the valid Taunt source first.
+
+Resolve remaining unique targets using the applicable targeting rules.
+
+Do not reduce a two-target attack to a single-target attack because of Taunt.
+
+Do not duplicate the Taunt source.
+
+⸻
+
+24. MULTIPLE TAUNT SOURCES
+
+Use the provisional Latest Valid Taunt Wins rule.
+
+If an attacker has multiple active Taunt references:
+
+1. Sort by most recent successful application.
+2. Use application sequence to resolve equal timestamps.
+3. Validate the newest Taunt source.
+4. If invalid, inspect the next most recent valid Taunt.
+5. If no valid Taunt remains, continue normal target resolution.
+
+Example:
+
+Taunt A applied at 3.0s.
+Taunt B applied at 5.0s.
+Both remain valid.
+Selected Taunt source: B.
+
+If B is defeated:
+
+Use A if A remains valid.
+
+Do not randomly choose between multiple valid Taunt sources.
+
+Do not implement actual status duration progression in this phase.
+
+⸻
+
+25. IGNORE TAUNT METADATA
+
+Support an explicit skill-level or effect-level flag:
+
+ignoreTaunt: true
+
+When enabled:
+
+* Skip Taunt overrides.
+* Continue to Focus Target and applicable special targeting rules.
+* Preserve normal target eligibility restrictions.
+
+Do not automatically assign Ignore Taunt to existing skills.
+
+Do not assume that Ultimate Skills ignore Taunt.
+
+Do not assume that a particular rarity or class ignores Taunt.
+
+Do not make Ignore Taunt a global combat setting.
+
+⸻
+
+26. FOCUS TARGET FOUNDATION
+
+Prepare Focus Target support.
+
+Focus Target represents a forced target associated with the acting unit.
+
+Suggested conceptual reference:
+
+interface FocusTargetReference {
+  affectedBattleUnitId: string;
+  focusedBattleUnitId: string;
+  sourceEffectId: string;
+}
+
+If a valid Taunt override exists, Taunt takes priority.
+
+If no valid Taunt applies:
+
+* Resolve the Focus Target.
+* Validate its eligibility.
+* Select it as the primary target when appropriate.
+
+If the Focus Target becomes invalid, continue normal target resolution.
+
+Focus Target must not override strict skill scope.
+
+Focus Target must not redirect Self or Ally effects.
+
+Do not implement actual Focus status application or duration progression yet.
+
+⸻
+
+27. TARGET MARK FOUNDATION
+
+Prepare Target Mark as a separate targeting modifier.
+
+Target Mark must not be treated as identical to Taunt or Focus Target.
+
+Conceptual behavior:
+
+TAUNT:
+Forced target.
+FOCUS TARGET:
+Forced target with lower priority than Taunt.
+TARGET MARK:
+Target preference or weight modifier.
+
+Support two future metadata uses:
+
+* A modifier that increases a marked target’s effective weight.
+* A skill rule that explicitly prioritizes marked targets.
+
+Do not apply both automatically unless the future effect definition explicitly requires both.
+
+Do not assign a permanent Target Mark multiplier during this phase.
+
+Do not create production Target Mark status effects.
+
+⸻
+
+28. AGGRO MODIFIER FOUNDATION
+
+Prepare support for future modifiers that change the probability of a unit being selected.
+
+Suggested formula:
+
+effectiveTargetWeight =
+  basePositionWeight *
+  resolvedAggroMultiplier;
+
+Examples for isolated developer tests:
+
+Front Base Weight: 300
+Aggro Bonus: +100%
+Effective Weight:
+300 × 2 = 600
+Rear Base Weight: 100
+Aggro Reduction: -50%
+Effective Weight:
+100 × 0.5 = 50
+
+Production default:
+
+Aggro Multiplier = 1.0
+
+Do not introduce automatic class-based modifiers.
+
+Do not modify existing Rider statistics.
+
+Do not activate equipment modifiers.
+
+Validate all resulting weights.
+
+A zero effective weight does not automatically make a unit untargetable by explicit targeting rules.
+
+If all valid candidates have zero effective weight, use a documented safe uniform fallback unless the effect explicitly prevents targeting.
+
+Do not invent a production Aggro stacking system.
+
+⸻
+
+29. FUTURE EQUIPMENT TARGETING SUPPORT
+
+Prepare compatibility for future equipment effects such as:
+
+Guardian Set:
+Increased incoming target weight.
+Stealth Set:
+Reduced incoming target weight.
+Target Set:
+Outgoing target selection override.
+Hunter Set:
+Preference for low-HP enemies.
+Assassin Set:
+Preference for rear enemies.
+
+These are conceptual examples only.
+
+Do not create these equipment sets in the production database.
+
+Do not create equipment items.
+
+Do not create equipment ownership.
+
+Do not add set bonuses to existing Riders.
+
+Distinguish:
+
+* Incoming Aggro modifiers.
+* Outgoing targeting rule modifiers.
+
+A future equipment modifier must not override strict skill eligibility or a valid Taunt unless explicitly authorized by its effect metadata.
+
+⸻
+
+30. TARGET RESOLUTION PRIORITY
+
+Implement the following approved priority:
+
+01. Valid Target Filter
+02. Skill Target Side and Strict Scope
+03. Skill Target Count
+04. Taunt Override
+05. Focus Target Override
+06. Explicit Special Target Rule
+07. Applicable Future Equipment Rule
+08. Effective Target Weight
+09. Weighted Random Selection
+10. Target Lock
+
+All-target effects bypass unnecessary single-target overrides.
+
+Explicit Ignore Taunt metadata bypasses step 04.
+
+Strict scope must always remain valid.
+
+Ordinary target preferences must not override valid Taunt.
+
+For future conflicts between an explicit skill rule and an ordinary equipment rule, prefer the explicit skill rule unless metadata explicitly defines another behavior.
+
+Do not allow multiple systems to independently replace an already resolved primary target.
+
+⸻
+
+31. TARGET FALLBACK BEHAVIOR
+
+Implement the approved fallback rule.
+
+If a preferred target condition cannot be satisfied:
+
+* Check whether fallback is permitted.
+* Return to the default targeting rule.
+* Select from remaining legally eligible candidates.
+
+Example:
+
+Preferred Rule:
+Rear Priority
+Rear enemies remaining:
+0
+Front enemy remaining:
+1
+Fallback Enabled:
+True
+Result:
+Front enemy selected.
+
+If fallback is disabled:
+
+Result:
+No valid target for the requested rule.
+
+Fallback must not violate:
+
+* Target side.
+* Strict target scope.
+* Life State.
+* Combat Session membership.
+* Explicit eligibility restrictions.
+
+Do not use fallback to attack allied units or defeated enemies.
+
+Do not silently replace an invalid strict-scope request with an unrestricted attack.
+
+⸻
+
+32. BASIC ATTACK PRODUCTION INTEGRATION
+
+Replace the existing Front-First Basic Attack targeting behavior.
+
+Default Basic Attack targeting:
+
+Target Side:
+Enemy
+Target Count:
+1
+Target Scope:
+Any
+Target Rule:
+Weighted Random
+Ignore Taunt:
+False
+Duplicate Targets:
+False
+Fallback:
+Enabled
+
+Use actual existing skill definitions.
+
+Migrate legacy default Front-First metadata where necessary.
+
+Do not overwrite intentional future skill-specific targeting rules.
+
+Integrate the new resolver into:
+
+* Player Basic Attack Executor.
+* Enemy Basic Attack Executor.
+* Existing Action Scheduler.
+* Existing active action context.
+
+Both sides must use the same resolver.
+
+Do not create a separate enemy targeting implementation.
+
+⸻
+
+33. TARGET LOCKING
+
+Resolve and lock the target when the action begins.
+
+Store the selected Battle Unit ID in the existing active action context.
+
+Suggested conceptual structure:
+
+interface LockedActionTargets {
+  primaryTargetId: string | null;
+  targetIds: string[];
+  appliedTargetRule: string;
+  overrideSource?: string;
+  resolvedAtMs: number;
+}
+
+For existing Basic Attacks, preserve compatibility with the existing single-target action field.
+
+Do not unnecessarily replace the complete action model.
+
+Once the action begins:
+
+* Do not reroll the target.
+* Do not change the target because HP changes.
+* Do not change the target because a new Taunt appears.
+* Do not change the target because Aggro changes.
+* Do not change the target because the UI rerenders.
+
+New targeting conditions apply to subsequent actions.
+
+⸻
+
+34. TARGET VALIDATION AT HIT TIME
+
+Before applying damage, validate the locked target.
+
+Check:
+
+* Combat Session identity.
+* Active Action identity.
+* Actor eligibility.
+* Target eligibility.
+* Target Life State.
+* Correct opposing side.
+
+If the locked target is invalid:
+
+* Skip the damage event.
+* Record the reason.
+* Safely complete or cancel the action.
+* Release the Action Lock.
+* Preserve existing timer reset behavior.
+
+Do not automatically select another target during the Hit phase.
+
+Do not consume another targeting RNG value.
+
+Do not modify the existing exactly-once damage protection.
+
+⸻
+
+35. DAMAGE ENGINE PROTECTION
+
+Preserve the complete Damage Engine from Phase 04.3.2.
+
+Do not modify:
+
+* Damage scaling.
+* Skill multipliers.
+* Defense formula.
+* Defense Penetration.
+* Elemental advantage.
+* Critical Hit.
+* Block.
+* Damage modifiers.
+* Damage rounding.
+* Shield absorption.
+* Overkill.
+* Actual HP loss.
+* Multi-Hit damage behavior.
+* Defeated resolution.
+
+Target Weight must not modify damage magnitude.
+
+Example:
+
+Front Target Weight:
+300
+Rear Target Weight:
+100
+
+This means the front target is more likely to be selected.
+
+It does not mean the front target receives three times more damage.
+
+Do not introduce position-based damage reduction.
+
+⸻
+
+36. ACTION TIMING PROTECTION
+
+Preserve all approved Phase 04.3.3 timing rules.
+
+Action Interval:
+300 / Effective SPD
+Basic Attack Duration:
+600ms
+Windup:
+200ms
+Hit Phase:
+100ms
+Recovery:
+300ms
+Timer Reset:
+After Action Completion
+Ready State:
+Hold
+Global Action Lock:
+One action at a time
+
+Do not modify the Action Scheduler priority.
+
+Do not use Target Weight to determine action order.
+
+Do not use Aggro to modify SPD.
+
+Do not change the opening sequence.
+
+Do not change x1/x2 speed behavior.
+
+Do not change Pause and Resume behavior.
+
+Target selection must occur only when an eligible action is beginning.
+
+⸻
+
+37. EXISTING SKILL DATABASE COMPATIBILITY
+
+Preserve the existing approved skill definitions.
+
+Relevant examples:
+
+KUUGA
+Mighty Punch:
+Single Target
+Mighty Kick:
+Single Target
+AGITO
+Ground Punch:
+Single Target
+Ground Guard:
+Self Shield Effect
+All Enemies Taunt Effect
+RYUKI
+Drag Saber:
+Single Target
+Dragreder Assault:
+All Enemies
+Dragon Rider Kick:
+Primary Target + Secondary Targets
+FAIZ
+Faiz Edge Slash:
+Single Target
+Crimson Smash:
+Single Target
+BLADE
+Blay Rouzer Slash:
+Single Target
+Lightning Slash:
+Single Target / Multiple Hits
+
+Read actual definitions from the project.
+
+Do not recreate these skills.
+
+Do not change their approved damage multipliers, cooldowns, status probabilities, durations, or passive conditions.
+
+Only extend or migrate targeting metadata where required.
+
+Do not activate Active Skills, Ultimate Skills, or Passive Skills during this phase.
+
+⸻
+
+38. STATUS EFFECT INTEGRATION BOUNDARY
+
+Prepare the resolver to read compatible future status information.
+
+Do not implement:
+
+* Taunt application.
+* Taunt duration countdown.
+* Taunt resistance rolls.
+* Focus status application.
+* Target Mark application.
+* Status cleansing.
+* Status immunity.
+* Buff stacking.
+* Debuff stacking.
+* Status effect animations.
+
+Existing status metadata may be reused.
+
+Isolated developer fixtures may simulate active status references.
+
+Developer fixtures must not grant actual production combat effects.
+
+Full status execution belongs to Phase 04.4.
+
+⸻
+
+39. TARGETING DEBUG EVENTS
+
+Extend the existing bounded Combat Log with lightweight targeting information.
+
+Suggested event:
+
+TARGET_RESOLVED
+
+Relevant data:
+
+* Combat Session ID.
+* Action ID.
+* Actor Battle Unit ID.
+* Skill ID.
+* Candidate Battle Unit IDs.
+* Selected target IDs.
+* Applied targeting rule.
+* Override source.
+* Fallback usage.
+* Simulation timestamp.
+
+Example:
+
+3.000s KUUGA TARGET_RESOLVED
+Rule:
+WEIGHTED_RANDOM
+Candidates:
+E1 / E2 / E3
+Weights:
+300 / 100 / 100
+Selected:
+E2
+
+Do not continuously generate targeting logs every simulation step.
+
+Only publish meaningful resolution events.
+
+Preserve the existing Combat Log retention limit.
+
+Do not save targeting debug logs into permanent player data.
+
+⸻
+
+40. DEVELOPER TARGETING LAB
+
+Create a lightweight developer-only Targeting Lab.
+
+Reuse existing developer tools and visual conventions.
+
+Suggested title:
+
+ADVANCED TARGETING LAB
+
+Visual direction:
+
+* Dark Premium Pixel RPG.
+* Background #0C0E12.
+* Panel #181C24.
+* Border #303642.
+* Metallic Gold #D4B477.
+* Primary Text #E8E9ED.
+* Compact angular pixel-inspired controls.
+
+Do not add the Targeting Lab to the normal player Home menu.
+
+Do not redesign the production Battle Screen.
+
+⸻
+
+41. TARGETING LAB — FORMATION INSPECTOR
+
+Display three configurable test target slots:
+
+FRONT
+REAR UPPER
+REAR LOWER
+
+For each slot, display:
+
+* Battle Unit ID.
+* Formation position.
+* Life State.
+* Base Target Weight.
+* Aggro Multiplier.
+* Effective Target Weight.
+* Current HP.
+* Max HP.
+* Effective ATK.
+* Effective DEF.
+* Effective SPD.
+* Eligibility.
+* First-selection probability.
+* Selected target state.
+
+Allow isolated developer fixtures to toggle:
+
+* Alive.
+* Defeated.
+* Empty.
+
+Do not modify actual production Combat Units through the Targeting Lab.
+
+⸻
+
+42. TARGETING LAB — CONTROL PANEL
+
+Provide developer controls for:
+
+Target Side
+Target Count
+Target Scope
+Strict / Preferred Scope
+Target Rule
+Taunt Source
+Focus Target
+Ignore Taunt
+Fallback Enabled
+Aggro Modifier
+Random Seed
+
+Provide actions:
+
+RESOLVE TARGET
+RUN 100 TRIALS
+RUN 1,000 TRIALS
+RUN 10,000 TRIALS
+RESET LAB
+
+Use the actual centralized Target Resolver.
+
+Do not implement a separate mock resolver for the developer interface.
+
+Use isolated fixture data and an isolated RNG stream.
+
+Keep large test runs bounded and efficient.
+
+⸻
+
+43. TARGETING LAB — STATISTICAL RESULTS
+
+Display:
+
+* Total trials.
+* First-selection count.
+* First-selection percentage.
+* Total inclusion count.
+* Total inclusion percentage.
+* Expected first-selection probability.
+* Observed first-selection probability.
+* Invalid target count.
+* Duplicate target count.
+* Fallback count.
+
+Distinguish first-selection probability from total inclusion probability.
+
+Example:
+
+For two targets selected from weights 300/100/100:
+
+First-selection probability:
+Front       = 60%
+Rear Upper  = 20%
+Rear Lower  = 20%
+
+The probability of being included anywhere in the final two-target result is different.
+
+Expected inclusion probability:
+
+Front       = 90%
+Rear Upper  = 55%
+Rear Lower  = 55%
+
+Do not incorrectly display 60/20/20 as the total inclusion probability for a two-target attack.
+
+For three eligible units and a three-target attack:
+
+Inclusion probability:
+100% for every eligible unit.
+
+Statistical results are approximate observations unless mathematically derived.
+
+⸻
+
+44. PRODUCTION BATTLE UI PROTECTION
+
+Preserve the approved Battlefield Standard V1.0.
+
+Do not redesign:
+
+* Burning Church background.
+* Ground plane.
+* Character sprites.
+* Character scale.
+* Formation anchors.
+* Contact shadows.
+* Pixel metallic HP bars.
+* Element icons.
+* Stage HUD.
+* Wave HUD.
+* Pause control.
+* Battle speed control.
+* Compact Battle Control.
+* Full Art portraits.
+* Active and Ultimate Skill icons.
+
+Do not add permanent targeting arrows.
+
+Do not add permanent targeting probability labels.
+
+Do not add player-facing Aggro meters.
+
+Do not introduce manual target selection.
+
+An optional developer-only selected-target highlight may be added if useful.
+
+It must be disabled during normal gameplay.
+
+⸻
+
+45. VALIDATION TEST A — FULL FORMATION
+
+Test fixture:
+
+E1:
+Alive / Front / Weight 300
+E2:
+Alive / Rear Upper / Weight 100
+E3:
+Alive / Rear Lower / Weight 100
+
+Expected theoretical probability:
+
+E1 = 60%
+E2 = 20%
+E3 = 20%
+
+Run seeded statistical trials.
+
+Verify observed results reasonably approximate expected probabilities.
+
+Use deterministic boundary tests in addition to statistical tests.
+
+Do not require random observations to equal theoretical percentages exactly.
+
+⸻
+
+46. VALIDATION TEST B — DEFEATED FRONT
+
+Test fixture:
+
+E1:
+Defeated
+E2:
+Alive / Weight 100
+E3:
+Alive / Weight 100
+
+Expected:
+
+E1 = 0%
+E2 = 50%
+E3 = 50%
+
+Verify E1 is never selected.
+
+Verify E2 and E3 retain their original positions.
+
+⸻
+
+47. VALIDATION TEST C — TWO REMAINING UNITS
+
+Test fixture:
+
+E1:
+Alive / Weight 300
+E2:
+Defeated
+E3:
+Alive / Weight 100
+
+Expected:
+
+E1 = 75%
+E3 = 25%
+
+Repeat with E3 defeated instead.
+
+Repeat with empty formation slots.
+
+⸻
+
+48. VALIDATION TEST D — ONE REMAINING UNIT
+
+Test each formation position individually.
+
+Expected:
+
+One valid target = 100%
+
+Verify that a rear unit can be selected even when the front slot is empty.
+
+Verify no invalid target is returned.
+
+⸻
+
+49. VALIDATION TEST E — CLASS INDEPENDENCE
+
+Test identical formation positions with different classes.
+
+Tank in Front:
+Weight 300
+DPS in Front:
+Weight 300
+Support in Front:
+Weight 300
+
+Expected:
+
+Identical base targeting probabilities when all other conditions are identical.
+
+Verify class does not introduce hidden Aggro modifiers.
+
+⸻
+
+50. VALIDATION TEST F — VALID TAUNT
+
+Test fixture:
+
+E1:
+Front
+E2:
+Rear Upper
+E3:
+Rear Lower
+Attacker:
+Affected by Taunt from E3
+
+Expected:
+
+Selected Primary Target:
+E3
+Selection Probability:
+100%
+
+Verify E3 is selected despite its lower base position weight.
+
+Verify the Taunt only affects attackers carrying the corresponding status reference.
+
+⸻
+
+51. VALIDATION TEST G — INVALID TAUNT
+
+Test:
+
+* Taunt source defeated.
+* Taunt source missing.
+* Taunt source belongs to another session.
+* Taunt source outside strict scope.
+* Taunt reference no longer valid.
+
+Expected:
+
+Invalid Taunt is ignored.
+
+The resolver checks other valid Taunt references before continuing normal targeting.
+
+Do not return invalid targets.
+
+⸻
+
+52. VALIDATION TEST H — IGNORE TAUNT
+
+Test fixture:
+
+Valid Taunt Source:
+E1
+Special Target Rule:
+Highest ATK
+Highest ATK Target:
+E3
+Ignore Taunt:
+True
+
+Expected:
+
+Selected Target:
+E3
+
+Repeat with Ignore Taunt disabled.
+
+Expected:
+
+Selected Target:
+E1
+
+⸻
+
+53. VALIDATION TEST I — MULTIPLE TAUNTS
+
+Test fixture:
+
+Taunt A:
+Applied at 3000ms
+Taunt B:
+Applied at 5000ms
+
+Expected:
+
+Taunt B takes priority.
+
+Invalidate Taunt B.
+
+Expected:
+
+Taunt A takes priority if still valid.
+
+Invalidate both.
+
+Expected:
+
+Default target resolution.
+
+⸻
+
+54. VALIDATION TEST J — MULTI-TARGET UNIQUENESS
+
+Request two targets from three eligible units.
+
+Expected:
+
+* Exactly two unique Battle Unit IDs.
+* No duplicate targets.
+* Correct weighted selection without replacement.
+
+Request three targets from two eligible units.
+
+Expected:
+
+* Exactly two unique Battle Unit IDs.
+* No fabricated third target.
+
+Run repeated seeded trials.
+
+Expected duplicate count:
+
+0
+
+⸻
+
+55. VALIDATION TEST K — MULTI-TARGET WITH TAUNT
+
+Test fixture:
+
+Target Count:
+2
+Valid Taunt Source:
+E3
+
+Expected:
+
+Primary Target:
+E3
+Secondary Target:
+E1 or E2
+
+Remaining secondary selection probability:
+
+E1 = 75%
+E2 = 25%
+
+Verify E3 cannot appear twice.
+
+Verify Taunt does not reduce the requested target count.
+
+⸻
+
+56. VALIDATION TEST L — ALL TARGETS
+
+Test fixture:
+
+Target Count:
+All
+Eligible Enemies:
+E1 / E2 / E3
+Valid Taunt:
+E1
+
+Expected:
+
+Resolved Targets:
+E1 / E2 / E3
+
+Verify no target is removed because of Taunt.
+
+Verify no unnecessary weighted random selection occurs.
+
+⸻
+
+57. VALIDATION TEST M — SPECIAL TARGET RULES
+
+Use isolated fixtures:
+
+E1:
+ATK 180
+HP 1800 / 2400
+E2:
+ATK 320
+HP 900 / 1800
+E3:
+ATK 380
+HP 1200 / 1500
+
+Expected:
+
+Highest ATK:
+E3
+Lowest HP:
+E2
+Lowest HP Ratio:
+E2
+Highest Max HP:
+E1
+
+Add a separate fixture where Lowest HP and Lowest HP Ratio produce different targets.
+
+Verify both rules remain independent.
+
+Test equal-stat tie-breaking.
+
+Do not use these fixture statistics as production Rider statistics.
+
+⸻
+
+58. VALIDATION TEST N — TARGET FALLBACK
+
+Test fixture:
+
+Preferred Rule:
+Rear Priority
+Eligible Rear Units:
+0
+Eligible Front Units:
+1
+Fallback Enabled:
+True
+
+Expected:
+
+Front unit selected.
+
+Repeat with fallback disabled.
+
+Expected:
+
+No valid target for the requested rule.
+
+Repeat using strict rear-only scope.
+
+Expected:
+
+Front unit remains ineligible.
+
+⸻
+
+59. VALIDATION TEST O — TARGET PRIORITY
+
+Test fixture:
+
+Taunt Source:
+E1
+Focus Target:
+E2
+Highest ATK Target:
+E3
+
+Expected:
+
+Taunt valid:
+E1
+Taunt invalid, Focus valid:
+E2
+Taunt invalid, Focus invalid:
+E3
+
+Verify that strict target restrictions remain enforced throughout the priority chain.
+
+⸻
+
+60. VALIDATION TEST P — AGGRO MODIFIER
+
+Test fixture:
+
+Front Base Weight:
+300
+Front Aggro Bonus:
++100%
+Rear Upper:
+100
+Rear Lower:
+100
+
+Expected:
+
+Effective Weights:
+600 / 100 / 100
+Probabilities:
+75% / 12.5% / 12.5%
+
+Verify Aggro changes targeting probability only.
+
+Verify damage and SPD remain unchanged.
+
+⸻
+
+61. VALIDATION TEST Q — TARGET LOCK
+
+Start a Basic Attack.
+
+Resolve and lock E2.
+
+Before the Hit event, modify a developer fixture’s targeting preferences.
+
+Expected:
+
+Locked Target:
+E2
+
+The existing action must not reroll.
+
+Invalidate E2 before the Hit event.
+
+Expected:
+
+* Damage skipped.
+* No automatic retarget.
+* Action safely completes or cancels.
+* Existing Action Lock is released.
+
+⸻
+
+62. VALIDATION TEST R — SEEDED REPRODUCIBILITY
+
+Run identical targeting fixtures with the same seed.
+
+Expected:
+
+* Identical target selection sequence.
+* Identical multi-target ordering.
+* Identical fallback behavior.
+
+Run identical seeded combat sessions at x1 and x2.
+
+Expected:
+
+* Equivalent target selection sequence.
+* Equivalent simulation event ordering.
+* Equivalent damage outcomes.
+* Equivalent final combat outcome.
+
+Verify that developer probability previews do not change production RNG state.
+
+⸻
+
+63. VALIDATION TEST S — PRODUCTION BASIC ATTACK
+
+Run a valid battle with the existing Combat Engine.
+
+Verify:
+
+* Player Basic Attacks use weighted targeting.
+* Enemy Basic Attacks use weighted targeting.
+* Rear units can receive damage while the front unit is alive.
+* Defeated units are never selected.
+* Target weights update after defeat.
+* Existing action duration remains 600ms.
+* Existing SPD-based timing remains unchanged.
+* Existing Damage Engine is used.
+* Damage is applied exactly once.
+* Pause works.
+* x1/x2 works.
+* Battle termination works.
+* No stale actions remain after session disposal.
+
+Do not force every individual battle to visibly demonstrate exactly 60/20/20 targeting.
+
+Validate the probability through appropriate repeated tests.
+
+⸻
+
+64. EDGE CASE VALIDATION
+
+Test:
+
+* No valid targets.
+* Invalid Combat Session ID.
+* Invalid actor ID.
+* Missing formation position.
+* Empty formation slots.
+* Invalid target count.
+* Negative target weight.
+* NaN target weight.
+* Infinite target weight.
+* All effective weights equal zero.
+* Invalid RNG value.
+* Equal special-target statistics.
+* Multiple Taunt sources.
+* Invalid Focus Target.
+* Taunt conflicting with strict scope.
+* Multi-target count exceeding eligible candidates.
+* Defeated locked target.
+* Repeated UI rendering.
+* Repeated action processing.
+* Repeated session creation and disposal.
+
+Return structured failures rather than crashing the Battle Screen.
+
+Do not fabricate replacement targets.
+
+⸻
+
+65. PERFORMANCE REQUIREMENTS
+
+Keep the implementation lightweight.
+
+Maximum current combat formation:
+
+3 player units
+3 enemy units
+
+Use small reusable resolver functions.
+
+Do not introduce:
+
+* Heavy targeting frameworks.
+* Additional simulation loops.
+* Independent per-unit targeting timers.
+* Continuous probability recalculation every render.
+* Unbounded targeting histories.
+* New unnecessary dependencies.
+
+Calculate production targeting only when required by action execution.
+
+Developer probability previews must remain isolated.
+
+Disable unnecessary debug updates when developer tools are closed.
+
+⸻
+
+66. LANDSCAPE RESPONSIVENESS
+
+Preserve the existing landscape-only game design.
+
+Verify the Battle Screen at:
+
+844 × 390
+1180 × 820
+1366 × 768
+1920 × 1080
+
+Ensure:
+
+* No Battlefield layout shifts.
+* Existing Battle Control remains accessible.
+* Existing HP bars remain correctly attached.
+* Existing character scale remains unchanged.
+* Developer Targeting Lab does not obstruct production gameplay.
+* No permanent targeting overlays appear.
+
+Do not create a portrait-mode interface.
+
+⸻
+
+67. PLAYER DATA PROTECTION
+
+Do not modify:
+
+* Rider ownership.
+* Rider rarity.
+* Rider level.
+* Rider EXP.
+* Rider base statistics.
+* Equipment ownership.
+* Crest.
+* Potential.
+* Form ownership.
+* Saved Team Presets.
+* Player currencies.
+* Existing progression.
+
+Targeting must use temporary Combat State.
+
+Developer fixtures must remain isolated.
+
+Any required metadata migration must preserve existing saves and stable identifiers.
+
+Do not create new production Rider records.
+
+⸻
+
+68. STRICT DEVELOPMENT BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Actual Active Skill execution.
+* Actual Ultimate Skill execution.
+* Passive Skill triggers.
+* Actual Taunt application.
+* Taunt duration progression.
+* Focus status application.
+* Target Mark application.
+* Buff and Debuff execution.
+* Equipment Set gameplay.
+* Equipment creation.
+* Manual target selection.
+* Enemy AI special-skill selection.
+* Skill cooldown progression.
+* Skill Reservation execution.
+* Energy systems.
+* Action Point systems.
+* Priority Queue gameplay.
+* Loop Queue gameplay.
+* HSR Action Order UI.
+* Floating Damage Numbers.
+* Attack animations.
+* Hit animations.
+* Cinematic camera movement.
+* New character sprites.
+* New villain models.
+* Battle rewards.
+* Complete Battle Result Screen.
+
+Do not begin Phase 04.3.4 automatically.
+
+⸻
+
+69. ACCEPTANCE CRITERIA
+
+Phase 04.3.3-A is complete when:
+
+1. Existing Front-First production targeting has been replaced.
+2. Both sides use the same centralized Target Resolver.
+3. Front weight is 300.
+4. Rear Upper weight is 100.
+5. Rear Lower weight is 100.
+6. Full formation probability is 60/20/20.
+7. Probabilities adjust dynamically.
+8. Rear units can be attacked while the front unit remains alive.
+9. Class does not modify base Aggro.
+10. Defeated units are excluded.
+11. Empty formation slots are excluded.
+12. Multi-target selection supports unique weighted targets.
+13. All-target selection is supported.
+14. Taunt override foundation works.
+15. Focus Target foundation works.
+16. Special targeting rules are supported.
+17. Target fallback respects strict eligibility.
+18. Ignore Taunt metadata is supported.
+19. Aggro modifier foundation is available.
+20. Targets remain locked throughout an action.
+21. Invalid locked targets are handled safely.
+22. Seeded targeting is reproducible.
+23. Developer Targeting Lab uses the actual resolver.
+24. Statistical testing distinguishes first selection from inclusion.
+25. Existing Damage Engine remains unchanged.
+26. Existing Action Timing remains unchanged.
+27. Existing Battlefield remains unchanged.
+28. Existing Battle Control remains unchanged.
+29. Existing player saves remain compatible.
+30. No future-phase gameplay is activated.
+31. The project remains stable and lightweight.
+
+⸻
+
+70. FINAL DEVELOPMENT REPORT
+
+After implementation, run available build, type-checking, and test commands.
+
+Provide a concise development report containing:
+
+1. Modified files.
+2. Reused existing modules.
+3. Removed or replaced Front-First targeting logic.
+4. Centralized targeting configuration.
+5. Position Weight implementation.
+6. Dynamic probability implementation.
+7. Basic Attack integration.
+8. Multi-target resolver.
+9. All-target resolver.
+10. Taunt foundation.
+11. Focus Target foundation.
+12. Special targeting rules.
+13. Target fallback behavior.
+14. Aggro modifier foundation.
+15. Seeded RNG integration.
+16. Target locking.
+17. Developer Targeting Lab.
+18. Statistical test results.
+19. Automated test results.
+20. Build results.
+21. Save compatibility.
+22. Missing dependencies.
+23. Provisional implementation decisions.
+24. Remaining limitations.
+
+Provide screenshots of the running Battle Screen and Developer Targeting Lab if supported.
+
+Clearly distinguish production gameplay from isolated resolver foundations.
+
+Do not claim successful compilation or testing unless actually verified.
+
+⸻
+
+FINAL DEVELOPMENT PRIORITIES
+
+1. Preserve existing project stability.
+2. Replace Front-First targeting.
+3. Implement approved 60/20/20 targeting probability.
+4. Preserve meaningful formation placement.
+5. Support dynamic target eligibility.
+6. Implement weighted random selection.
+7. Prevent duplicate multi-target selections.
+8. Establish Taunt and Focus targeting foundations.
+9. Establish special targeting rule foundations.
+10. Preserve deterministic seeded combat.
+11. Preserve existing Damage Engine.
+12. Preserve existing Action Timing.
+13. Preserve Battlefield Standard V1.0.
+14. Protect existing player saves.
+15. Keep future gameplay outside this phase.
+
+Continue the existing PIXEL RIDER HEROES project.
+
+Do not rebuild the game.
+
+Do not begin the next phase.
+
+END OF PHASE 04.3.3-A MASTER PROMPT.

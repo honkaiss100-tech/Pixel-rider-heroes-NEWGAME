@@ -5674,3 +5674,171 @@
   padding: 5px 8px;
 }
 
+/* =============================================================================
+   PHASE 04.3.4 — HSR-INSPIRED COMPACT HORIZONTAL ACTION ORDER UI
+   ============================================================================= */
+
+.action-order-panel {
+  position: absolute;
+  top: max(58px, calc(env(safe-area-inset-top) + 48px));
+  bottom: max(56px, calc(env(safe-area-inset-bottom) + 48px));
+  left: max(14px, env(safe-area-inset-left));
+  display: flex;
+  align-items: flex-start;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.action-order-list {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: visible;
+}
+
+.action-order-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid #303642;
+  background-color: #181c24;
+  box-shadow: 0 2px 6px rgba(12, 14, 18, 0.72);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.action-order-side-bar {
+  flex: 0 0 3px;
+  width: 3px;
+  background-color: #60b5e5;
+}
+
+.action-order-card.is-enemy .action-order-side-bar {
+  background-color: #ef4444;
+}
+
+.action-order-card.is-current-actor {
+  border-color: #d4b477;
+  background-color: #211e18;
+  box-shadow: 0 0 0 1px rgba(212, 180, 119, 0.35), 0 3px 8px rgba(12, 14, 18, 0.85);
+}
+
+.action-order-portrait-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  height: 100%;
+  overflow: hidden;
+  background-color: #0c0e12;
+}
+
+.action-order-portrait-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: center top;
+}
+
+.action-order-portrait-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 14, 18, 0.05) 0%,
+    rgba(12, 14, 18, 0.12) 55%,
+    rgba(12, 14, 18, 0.78) 100%
+  );
+  pointer-events: none;
+}
+
+.action-order-card.is-current-actor .action-order-portrait-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(212, 180, 119, 0.08) 0%,
+    rgba(24, 20, 14, 0.18) 55%,
+    rgba(12, 14, 18, 0.82) 100%
+  );
+}
+
+.action-order-av {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  z-index: 2;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #e8e9ed;
+  text-shadow:
+    -1px -1px 0 #0c0e12,
+    1px -1px 0 #0c0e12,
+    -1px 1px 0 #0c0e12,
+    1px 1px 0 #0c0e12;
+}
+
+.action-order-av.is-ready {
+  color: #b6bbc5;
+}
+
+.action-order-av.is-now {
+  font-size: 8px;
+  color: #d4b477;
+  letter-spacing: 0.04em;
+}
+
+/* Medium Landscape Tablets */
+@media (max-height: 620px) {
+  .action-order-panel {
+    top: max(48px, calc(env(safe-area-inset-top) + 42px));
+    bottom: max(46px, calc(env(safe-area-inset-bottom) + 40px));
+    left: max(12px, env(safe-area-inset-left));
+  }
+
+  .action-order-av {
+    font-size: 8px;
+    right: 3px;
+    bottom: 2px;
+  }
+
+  .action-order-av.is-now {
+    font-size: 7px;
+  }
+}
+
+/* Compact Short Landscape Phones (e.g. 844×390) */
+@media (max-height: 460px), (max-width: 900px) {
+  .action-order-panel {
+    top: max(44px, calc(env(safe-area-inset-top) + 38px));
+    bottom: max(40px, calc(env(safe-area-inset-bottom) + 34px));
+    left: max(10px, env(safe-area-inset-left));
+  }
+
+  .action-order-side-bar {
+    flex: 0 0 2px;
+    width: 2px;
+  }
+
+  .action-order-av {
+    font-size: 7px;
+    right: 3px;
+    bottom: 2px;
+  }
+
+  .action-order-av.is-now {
+    font-size: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-order-card {
+    transition: none !important;
+  }
+}
+
