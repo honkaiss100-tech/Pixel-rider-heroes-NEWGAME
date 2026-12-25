@@ -4,12 +4,17 @@
  */
 
 import { useEffect, useState } from 'react';
-import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS } from './skillDatabase';
+import {
+  BATCH_01_SKILL_IDS,
+  BATCH_02_SKILL_IDS,
+  BATCH_03_SKILL_IDS,
+} from './skillDatabase';
 import type { SkillType, StatusCategory } from './skillDatabase';
 
 const RELEASED_SKILL_IDS = new Set<string>([
   ...Object.values(BATCH_01_SKILL_IDS).flatMap((bundle) => Object.values(bundle)),
   ...Object.values(BATCH_02_SKILL_IDS).flatMap((bundle) => Object.values(bundle)),
+  ...Object.values(BATCH_03_SKILL_IDS).flatMap((bundle) => Object.values(bundle)),
 ]);
 
 const warnedSkillIconKeys = new Set<string>();

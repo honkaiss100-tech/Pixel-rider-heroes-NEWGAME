@@ -284,13 +284,26 @@ export function runAllBatch03Tests(): Batch03TestSuiteReport {
           assertEq(def.formId, spec.formId, `${skillId} formId`);
           assertEq(def.skillType, s.type, `${skillId} skillType`);
           assertEq(def.cooldownSeconds, s.cd, `${skillId} cooldownSeconds`);
-          assertEq(def.iconAsset, null, `${skillId} must use null icon placeholder until art phase`);
+          const expectedIconFilename =
+            BATCH_03_FUTURE_ASSET_REFERENCES.skillIcons[
+              skillId as keyof typeof BATCH_03_FUTURE_ASSET_REFERENCES.skillIcons
+            ];
+          assertEq(
+            def.iconAsset,
+            `/assets/skills/${expectedIconFilename}`,
+            `${skillId} integrated iconAsset path`
+          );
           assert(Boolean(SKILL_DESCRIPTION_TH[skillId]), `Missing Thai description for ${skillId}`);
         }
-        assertEq(rider.assets.battleSprite, null, `${spec.id} must use null battleSprite until art phase`);
+        assert(
+          typeof rider.assets.battleSprite === 'string' &&
+            rider.assets.battleSprite.startsWith('/assets/riders/') &&
+            rider.assets.battleSprite.endsWith('/battle/idle.png'),
+          `${spec.id} integrated battleSprite path invalid: ${String(rider.assets.battleSprite)}`
+        );
       }
       assertEq(seen.size, 20, 'Unique Batch 03 skill IDs');
-      return '20 unique Batch 03 skill IDs, cooldowns, Thai copy & null placeholders verified';
+      return '20 unique Batch 03 skill IDs, cooldowns, Thai copy & integrated Phase 03.4.4-C assets verified';
     }),
 
     runTest('B03-04', 'W — Cyclone Acceleration (SPD +25%, 8s), Joker Extreme (DEF Down -30%, 10s), Gaia Library (EHR +20 pp)', () => {

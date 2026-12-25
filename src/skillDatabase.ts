@@ -1008,9 +1008,7 @@ export const BATCH_03_SKILL_IDS = {
 } as const;
 
 /**
- * Approved ASCII-only suggested filenames for future Batch 03 asset phases
- * (Phase 03.4.4-A / B / C). Runtime iconAsset and battleSprite remain null
- * until approved artwork is supplied.
+ * Approved ASCII-only filenames for Batch 03 assets (integrated in Phase 03.4.4-C).
  */
 export const BATCH_03_FUTURE_ASSET_REFERENCES = {
   skillIcons: {
@@ -2481,7 +2479,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillName: 'Cyclone Punch',
     skillType: 'BASIC_ATTACK',
     description: 'Deal 100% ATK direct damage to a single enemy.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/w_cyclone_punch.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2511,7 +2509,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ACTIVE_SKILL',
     description:
       'Increase SPD of all living allies (including W) by 25% for 8s. Non-damaging support skill.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/w_cyclone_acceleration.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: 25,
     initialCooldownSeconds: null,
@@ -2547,7 +2545,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ULTIMATE_SKILL',
     description:
       'Deal 420% ATK direct damage to a single enemy, then attempt to apply DEF Down (-30%) for 10s (100% base chance before Effect Hit Rate / Effect Resistance).',
-    iconAsset: null,
+    iconAsset: '/assets/skills/w_joker_extreme.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: 65,
     initialCooldownSeconds: null,
@@ -2590,7 +2588,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'PASSIVE_SKILL',
     description:
       'Team Aura: While W is alive, increase Effect Hit Rate of all living allies (including W) by 20 percentage points.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/w_gaia_library.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2629,7 +2627,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'BASIC_ATTACK',
     description:
       'Deal 100% ATK direct damage to a single enemy. Grants 1 Core Medal (max 3) on successful execution.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/ooo_tora_claw.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2672,7 +2670,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ACTIVE_SKILL',
     description:
       'Strike a single enemy 3 times for 90% ATK direct damage per hit (270% ATK total). Each hit evaluates Critical and Block independently; stops remaining hits if the locked target is defeated. Grants 1 Core Medal (max 3) per execution.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/ooo_medajalibur_assault.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: 22,
     initialCooldownSeconds: null,
@@ -2718,7 +2716,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ULTIMATE_SKILL',
     description:
       'Deal 450% ATK direct damage to a single enemy. Each Core Medal grants +15 percentage points CRIT DMG for this attack (max +45 pp at 3 Medals: 160/175/190/205% total CRIT DMG). Applies on Critical Hits only. Consumes all Core Medals after successful execution; usable at 0 Medals.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/ooo_tatoba_scanning_charge.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: 65,
     initialCooldownSeconds: null,
@@ -2767,7 +2765,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'PASSIVE_SKILL',
     description:
       'Gain 1 Core Medal (max 3) per successful Tora Claw (Basic) or Medajalibur Assault (Active) execution. Ultimate, DoT, and canceled attacks do not grant Medals. Each Medal adds +15 percentage points CRIT DMG to TaToBa Scanning Charge (max +45 pp). Temporary battle-only resource.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/ooo_core_medal_resonance.png',
     targetType: 'SELF',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2807,7 +2805,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillName: 'Rocket Punch',
     skillType: 'BASIC_ATTACK',
     description: 'Deal 100% ATK direct damage to a single enemy.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/fourze_rocket_punch.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2837,7 +2835,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ACTIVE_SKILL',
     description:
       'Grant every living ally (including Fourze) an individual Shield equal to 15% of Fourze’s Max HP for 8s (raw 262.5 at base HP 1750).',
-    iconAsset: null,
+    iconAsset: '/assets/skills/fourze_shield_module.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: 25,
     initialCooldownSeconds: null,
@@ -2874,7 +2872,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ULTIMATE_SKILL',
     description:
       'Deal 350% DEF direct damage to a single enemy, then attempt to apply Taunt to all living enemies for 5s (100% base chance before EHR/ERES; source: Fourze).',
-    iconAsset: null,
+    iconAsset: '/assets/skills/fourze_rocket_drill_limit_break.png',
     targetType: 'SINGLE_ENEMY',
     secondaryTargetType: 'ALL_ENEMIES',
     cooldownSeconds: 70,
@@ -2918,7 +2916,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'PASSIVE_SKILL',
     description:
       'Team Aura: While Fourze is alive, increase DEF of all living allies (including Fourze) by 15%.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/fourze_power_of_friendship.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2956,7 +2954,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillName: 'Flame Slash',
     skillType: 'BASIC_ATTACK',
     description: 'Deal 100% ATK direct damage to a single enemy.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/wizard_flame_slash.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -2986,7 +2984,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ACTIVE_SKILL',
     description:
       'Heal all living allies (including Wizard) for 12% of Wizard’s Max HP (raw 156 at base HP 1300) and independently cleanse 1 removable Debuff (provisional: oldest first). Does not revive; full-HP allies still receive Cleanse.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/wizard_magic_restoration.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: 25,
     initialCooldownSeconds: null,
@@ -3034,7 +3032,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ULTIMATE_SKILL',
     description:
       'Deal 400% ATK direct damage to a single enemy, then grant all living allies (including Wizard) +30 percentage points Effect Resistance for 10s.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/wizard_strike_wizard.png',
     targetType: 'SINGLE_ENEMY',
     secondaryTargetType: 'ALL_ALLIES',
     cooldownSeconds: 70,
@@ -3080,7 +3078,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'PASSIVE_SKILL',
     description:
       'Death Prevention (1 shared team activation per battle): While Wizard is alive, the first time any living ally (including Wizard) would be defeated after Shield absorption, set their HP to 1 and heal them for 15% of the protected recipient’s Max HP. Consumes the shared activation; grants no invincibility, immunity, or revive.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/wizard_the_last_hope.png',
     targetType: 'ALL_ALLIES',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -3141,7 +3139,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillName: 'Daidaimaru Slash',
     skillType: 'BASIC_ATTACK',
     description: 'Deal 100% ATK direct damage to a single enemy.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/gaim_daidaimaru_slash.png',
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
@@ -3171,7 +3169,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ACTIVE_SKILL',
     description:
       'Grant Gaim +35% DEF and +25 percentage points Block Rate for 10s each. Does not create a Shield or apply Taunt.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/gaim_orange_armor_guard.png',
     targetType: 'SELF',
     cooldownSeconds: 25,
     initialCooldownSeconds: null,
@@ -3214,7 +3212,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'ULTIMATE_SKILL',
     description:
       'Deal 250% DEF direct damage to all living enemies. Each Armor Stack adds +25% DEF scaling (max 5 stacks: 250/275/300/325/350/375% DEF). Snapshots Armor Stacks and effective DEF before consuming all stacks after successful execution; usable at 0 stacks.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/gaim_orange_charge.png',
     targetType: 'ALL_ENEMIES',
     cooldownSeconds: 70,
     initialCooldownSeconds: null,
@@ -3267,7 +3265,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     skillType: 'PASSIVE_SKILL',
     description:
       'Gain 1 Armor Stack (max 5) per successful incoming direct attack ability execution (multi-hit grants max 1; DoT, canceled hits, and post-defeat hits do not grant stacks; non-retroactive). Each stack grants +5% DEF (max +25%). Temporary battle-only resource.',
-    iconAsset: null,
+    iconAsset: '/assets/skills/gaim_unbreakable_samurai.png',
     targetType: 'SELF',
     cooldownSeconds: null,
     initialCooldownSeconds: null,

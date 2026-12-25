@@ -898,6 +898,125 @@ export const HEISEI_BATCH_02_BATTLE_SPRITES: Readonly<
   },
 };
 
+export const BATCH_03_BATTLE_RIDER_IDS = [
+  'heisei_11_w',
+  'heisei_12_ooo',
+  'heisei_13_fourze',
+  'heisei_14_wizard',
+  'heisei_15_gaim',
+] as const;
+
+/**
+ * Verified Phase 03.4.4-C Battle Chibi idle sprite metadata.
+ * Processed from individual transparent RGBA PNGs (1024x1024 for W, OOO, Fourze,
+ * Wizard at scale 0.432; 512x512 for Gaim at scale 0.900) to match Batch 01/02
+ * proportions, pixel clarity, and exact foot anchor (0.5, 0.90625, baselineY 464).
+ */
+export const HEISEI_BATCH_03_BATTLE_SPRITES: Readonly<
+  Record<(typeof BATCH_03_BATTLE_RIDER_IDS)[number], BattleSpriteAnimationMap>
+> = {
+  heisei_11_w: {
+    idle: {
+      assetPath: '/assets/riders/w/cyclonejoker/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 58, y: 70, width: 350, height: 395 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric CycloneJoker split armor & wind scarf; processed from 1024x1024 RGBA PNG (scale 0.432, footY 464).',
+    },
+  },
+  heisei_12_ooo: {
+    idle: {
+      assetPath: '/assets/riders/ooo/tatoba/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 80, y: 60, width: 336, height: 405 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric Tora Claws & OOO Driver Core Medals; processed from 1024x1024 RGBA PNG (scale 0.432, footY 464).',
+    },
+  },
+  heisei_13_fourze: {
+    idle: {
+      assetPath: '/assets/riders/fourze/base/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 141, y: 67, width: 227, height: 398 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Verified unarmed Base States (no Rocket/Drill/Shield/Astro Modules) & Fourze Driver switches; scale 0.432, footY 464.',
+    },
+  },
+  heisei_14_wizard: {
+    idle: {
+      assetPath: '/assets/riders/wizard/flame/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 7, y: 56, width: 376, height: 409 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric WizardSwordGun & ring hand; processed from 1024x1024 RGBA PNG (scale 0.432, footY 464).',
+    },
+  },
+  heisei_15_gaim: {
+    idle: {
+      assetPath: '/assets/riders/gaim/orange/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 108, y: 48, width: 268, height: 417 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric Daidaimaru, helmet horn & Sengoku Driver; processed from 512x512 RGBA PNG (scale 0.900, footY 464).',
+    },
+  },
+};
+
 // =============================================================================
 // AUTHORITATIVE 20 HEISEI KAMEN RIDERS DATABASE
 // =============================================================================
@@ -1290,6 +1409,10 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     description:
       'A two-in-one detective Rider who accelerates allies and weakens enemy defenses with tactical precision.',
     skills: BATCH_03_SKILL_IDS.w,
+    assets: {
+      battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_11_w.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_11_w,
+    },
     locationId: 'fuuto-city',
     locationName: 'Fuuto City',
   }),
@@ -1320,6 +1443,10 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     description:
       'An agile striker who collects Core Medals through Basic and Active attacks to empower Critical Finishing Hits.',
     skills: BATCH_03_SKILL_IDS.ooo,
+    assets: {
+      battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_12_ooo.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_12_ooo,
+    },
     locationId: 'cous-coussier',
     locationName: 'Cous Coussier',
   }),
@@ -1350,6 +1477,10 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     description:
       'A steadfast space-themed guardian who protects the whole team with Shields, Taunt, and a DEF aura.',
     skills: BATCH_03_SKILL_IDS.fourze,
+    assets: {
+      battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_13_fourze.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_13_fourze,
+    },
     locationId: 'rabbit-hatch',
     locationName: 'Rabbit Hatch',
   }),
@@ -1380,6 +1511,10 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     description:
       'A ring-bearing mage who restores allies, cleanses debuffs, boosts resistance, and guards the team with The Last Hope.',
     skills: BATCH_03_SKILL_IDS.wizard,
+    assets: {
+      battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_14_wizard.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_14_wizard,
+    },
     locationId: 'omokagedo',
     locationName: 'Omokagedo',
   }),
@@ -1410,6 +1545,10 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     description:
       'A resolute Armored Rider who builds Armor Stacks under fire and unleashes DEF-scaling area strikes.',
     skills: BATCH_03_SKILL_IDS.gaim,
+    assets: {
+      battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_15_gaim.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_15_gaim,
+    },
     locationId: 'helheim-forest',
     locationName: 'Helheim Forest',
   }),
