@@ -1,0 +1,1760 @@
+PIXEL RIDER HEROES
+
+MASTER DEVELOPMENT PROMPT
+
+PHASE 03.4.4 — HEISEI RIDER BATCH 03
+
+CHARACTER IDENTITY, RARITY, BASE STATS & SKILL DATABASE V2.0
+
+⸻
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Implement the approved character data and skill definitions for Heisei Rider Batch 03:
+
+11. Kamen Rider W
+12. Kamen Rider OOO
+13. Kamen Rider Fourze
+14. Kamen Rider Wizard
+15. Kamen Rider Gaim
+
+This phase focuses on centralized character data, skill definitions, combat identity, and declarative effect metadata.
+
+Do not rebuild the project.
+
+Do not implement new runtime skill execution systems during this phase.
+
+Do not generate new artwork.
+
+Preserve all previously implemented systems.
+
+⸻
+
+02. APPROVED DESIGN DECISIONS
+
+Rarity Distribution: A
+
+* W: SSR
+* OOO: SSR
+* Fourze: SR
+* Wizard: SSR
+* Gaim: SSR
+
+W Mechanic: A
+
+* Team SPD enhancement
+* Enemy DEF reduction
+* Effect Hit Rate support
+
+OOO Mechanic: A
+
+* Core Medal accumulation
+* Ultimate Critical Damage enhancement
+
+Fourze Mechanic: A
+
+* Team Shield
+* Taunt
+* Defensive team support
+
+Wizard Mechanic: B
+
+* Death prevention
+* One shared activation per team per battle
+
+Gaim Mechanic: A
+
+* Armor Stack accumulation
+* DEF enhancement
+* DEF-scaling Ultimate
+
+These design selections must be preserved.
+
+⸻
+
+03. EXISTING PROJECT INSPECTION
+
+Before making changes, inspect the current implementation of:
+
+* Centralized Rider Database
+* Centralized Skill Database
+* Rider Attribute Registry
+* Character Stat definitions
+* Hybrid Form System
+* Skill effect schemas
+* Status effect definitions
+* Targeting configurations
+* Character Details interface
+* Existing player save data
+* Batch 01 and Batch 02 character records
+
+Reuse existing architecture, identifiers, and conventions.
+
+Do not create duplicate databases.
+
+Do not create duplicate Rider records.
+
+Do not create duplicate skill definitions.
+
+If the five Riders already exist in the centralized roster, update their existing records rather than adding new records.
+
+Preserve stable Rider IDs, Form IDs, Skill IDs, and Rider Identity IDs.
+
+⸻
+
+04. GLOBAL COMBAT RULES
+
+Preserve the approved combat architecture:
+
+* Maximum three Riders per team
+* Basic Attack
+* Active Skill
+* Ultimate Skill
+* Passive Skill
+* Automatic Basic Attacks
+* Cooldown-based Active Skills
+* Cooldown-based Ultimate Skills
+* Conditional automatic Passive Skills
+* Individual Action Timers
+* Weighted Random Targeting
+* Existing Skill Reservation system
+
+Do not introduce:
+
+* Energy
+* Action Points
+* Mana
+* Priority Queue
+* Loop Queue
+* Mandatory Ultimate resource requirements
+
+Core Medals and Armor Stacks are character-specific combat modifiers.
+
+They are not Energy or Action Points.
+
+⸻
+
+05. RIDER ATTRIBUTE SYSTEM
+
+Preserve Rider Attribute System V1.0.
+
+FORCE — #EF4444
+
+TECH — #3B82F6
+
+NATURE — #22C55E
+
+COSMIC — #EAB308
+
+MYSTIC — #A855F7
+
+Attribute relationships:
+
+* FORCE has advantage over NATURE.
+* NATURE has advantage over TECH.
+* TECH has advantage over FORCE.
+* COSMIC and MYSTIC have mutual advantage.
+
+Preserve the existing attribute damage matrix.
+
+Do not modify attribute multipliers.
+
+Use the selected form’s resolved attribute according to the existing Hybrid Form System.
+
+⸻
+
+06. BATCH 03 BASE STAT TABLE
+
+Use the following proposed Level 1 base statistics.
+
+Rider	HP	ATK	DEF	SPD	CRIT Rate	CRIT DMG
+W	1350	230	145	115	10%	150%
+OOO	1400	320	120	110	15%	160%
+Fourze	1750	180	200	90	5%	150%
+Wizard	1300	250	135	105	10%	150%
+Gaim	1850	210	220	95	5%	150%
+
+These are Level 1 base statistics.
+
+They are provisional balance values.
+
+Preserve the existing percentage storage convention.
+
+For example, if the current engine uses normalized decimal values:
+
+10% CRIT Rate = 0.10
+
+150% CRIT DMG = 1.50
+
+Do not confuse percentage bonuses with percentage-point bonuses.
+
+Use existing defaults for advanced statistics not explicitly specified.
+
+Do not invent new progression curves.
+
+⸻
+
+07. RIDER 11 — KAMEN RIDER W
+
+Character Identity
+
+Display Name: Kamen Rider W
+
+Base Form: CycloneJoker
+
+Generation: Heisei
+
+Roster Order: 11
+
+Rarity: SSR
+
+Attribute: NATURE
+
+Class: Support
+
+Combat Identity: Tactical Support
+
+Specialization:
+
+* Team SPD enhancement
+* Enemy DEF reduction
+* Effect Hit Rate enhancement
+* Tactical debuff support
+
+Base Stats
+
+HP: 1350
+
+ATK: 230
+
+DEF: 145
+
+SPD: 115
+
+CRIT Rate: 10%
+
+CRIT DMG: 150%
+
+⸻
+
+08. W — BASIC ATTACK
+
+Skill Name: Cyclone Punch
+
+Skill Type: Basic Attack
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 100%
+
+Damage Type: Direct Damage
+
+Targeting: Existing default Weighted Random Targeting
+
+Description:
+
+Attack one enemy, dealing damage equal to 100% of ATK.
+
+No additional effects.
+
+No separate skill cooldown.
+
+⸻
+
+09. W — ACTIVE SKILL
+
+Skill Name: Cyclone Acceleration
+
+Skill Type: Active Skill
+
+Target: All Living Allies
+
+Cooldown: 25 seconds
+
+Effect:
+
+Increase SPD by 25%.
+
+Duration: 8 seconds.
+
+Include the caster among eligible allies.
+
+This is a support ability.
+
+Do not add direct damage.
+
+Use the existing SPD modifier category.
+
+Future SPD changes should preserve fractional Action Timer progress rather than resetting the timer.
+
+Do not implement runtime SPD modification in this phase.
+
+Description:
+
+Harness the Cyclone Memory to increase the SPD of all allies by 25% for 8 seconds.
+
+⸻
+
+10. W — ULTIMATE SKILL
+
+Skill Name: Joker Extreme
+
+Skill Type: Ultimate Skill
+
+Target: Single Enemy
+
+Cooldown: 65 seconds
+
+Scaling: ATK
+
+Damage Multiplier: 420%
+
+Damage Type: Direct Damage
+
+Additional Effect:
+
+DEF Down: 30%
+
+Duration: 10 seconds
+
+Base Application Chance: 100%
+
+Effect Order:
+
+1. Resolve and lock the target.
+2. Calculate and apply direct damage.
+3. If the target remains eligible, attempt to apply DEF Down.
+
+The DEF reduction must not increase the damage of the initial Joker Extreme hit.
+
+The 100% base application chance remains subject to the future Effect Hit Rate and Effect Resistance system.
+
+Description:
+
+Unleash Joker Extreme, dealing 420% ATK damage to one enemy and reducing its DEF by 30% for 10 seconds.
+
+⸻
+
+11. W — PASSIVE SKILL
+
+Skill Name: Gaia Library
+
+Skill Type: Passive Skill
+
+Effect Type: Persistent Team Aura
+
+Target: All Living Allies
+
+Effect:
+
+Effect Hit Rate +20 percentage points.
+
+Activation Condition:
+
+W is alive.
+
+Include W among eligible allies.
+
+The aura remains active while W is alive.
+
+Remove the aura when W is defeated.
+
+Do not repeatedly stack the aura during updates.
+
+Do not interpret this bonus as a 20% multiplicative increase.
+
+Description:
+
+Access the Gaia Library to increase the Effect Hit Rate of all allies by 20 percentage points while W remains alive.
+
+⸻
+
+12. RIDER 12 — KAMEN RIDER OOO
+
+Character Identity
+
+Display Name: Kamen Rider OOO
+
+Base Form: TaToBa Combo
+
+Generation: Heisei
+
+Roster Order: 12
+
+Rarity: SSR
+
+Attribute: NATURE
+
+Class: DPS
+
+Combat Identity: Medal Striker
+
+Specialization:
+
+* Multi-hit attacks
+* Core Medal accumulation
+* Critical Damage enhancement
+* Single-target burst damage
+
+Base Stats
+
+HP: 1400
+
+ATK: 320
+
+DEF: 120
+
+SPD: 110
+
+CRIT Rate: 15%
+
+CRIT DMG: 160%
+
+⸻
+
+13. OOO — BASIC ATTACK
+
+Skill Name: Tora Claw
+
+Skill Type: Basic Attack
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 100%
+
+Damage Type: Direct Damage
+
+Targeting: Existing default Weighted Random Targeting
+
+Description:
+
+Strike one enemy with the Tora Claws, dealing 100% ATK damage.
+
+⸻
+
+14. OOO — ACTIVE SKILL
+
+Skill Name: Medajalibur Assault
+
+Skill Type: Active Skill
+
+Target: Single Enemy
+
+Cooldown: 22 seconds
+
+Scaling: ATK
+
+Hit Count: 3
+
+Damage Multiplier Per Hit: 90%
+
+Total Potential Multiplier: 270% ATK
+
+Damage Type: Direct Multi-Hit Damage
+
+Preserve existing Multi-Hit rules:
+
+* All hits use the same locked target.
+* Each hit calculates Critical and Block independently.
+* Apply damage sequentially.
+* Stop remaining hits if the target becomes defeated.
+* Do not automatically retarget remaining hits.
+* Treat all hits as one ability execution for Passive Stack accumulation.
+
+Description:
+
+Strike one enemy three times with the Medajalibur, dealing 90% ATK damage per hit.
+
+⸻
+
+15. OOO — ULTIMATE SKILL
+
+Skill Name: TaToBa Scanning Charge
+
+Skill Type: Ultimate Skill
+
+Target: Single Enemy
+
+Cooldown: 65 seconds
+
+Scaling: ATK
+
+Damage Multiplier: 450%
+
+Damage Type: Direct Damage
+
+Special Effect:
+
+Increase Critical Damage for this attack by 15 percentage points per accumulated Core Medal Stack.
+
+Maximum Core Medal Stacks: 3
+
+Maximum additional Critical Damage: 45 percentage points.
+
+Base Critical Damage: 160%
+
+Example:
+
+0 Medal = 160% CRIT DMG
+
+1 Medal = 175% CRIT DMG
+
+2 Medals = 190% CRIT DMG
+
+3 Medals = 205% CRIT DMG
+
+These values assume no additional equipment or external modifiers.
+
+The Critical Damage bonus applies only if the attack critically hits.
+
+Do not increase Critical Rate.
+
+Do not increase the base 450% ATK multiplier.
+
+Consume all Core Medal Stacks after a successful Ultimate attack.
+
+Allow Ultimate execution with zero Core Medals.
+
+Description:
+
+Perform TaToBa Scanning Charge, dealing 450% ATK damage and gaining 15 percentage points of Critical Damage per accumulated Core Medal. Consume all Medals after a successful attack.
+
+⸻
+
+16. OOO — PASSIVE SKILL
+
+Skill Name: Core Medal Resonance
+
+Skill Type: Passive Skill
+
+Effect Type: Character-Specific Stack Mechanic
+
+Trigger:
+
+Successful Basic Attack or Active Skill execution.
+
+Stack Name: Core Medal
+
+Initial Stacks: 0
+
+Maximum Stacks: 3
+
+Stack Gain: 1 per successful ability execution.
+
+Rules:
+
+* Basic Attack can generate one Medal.
+* Active Skill can generate one Medal.
+* Ultimate does not generate Medals.
+* Multi-Hit Active Skill generates only one Medal per execution.
+* DoT damage does not generate Medals.
+* Canceled or invalid attacks do not generate Medals.
+* Excess Stacks above the maximum are discarded.
+* Stacks persist until consumed or the battle ends.
+* Stacks do not carry into another battle.
+
+Do not create a mandatory resource requirement.
+
+Description:
+
+Gain one Core Medal whenever a Basic Attack or Active Skill successfully hits an enemy, up to three Medals. Each Medal enhances the Critical Damage of TaToBa Scanning Charge.
+
+⸻
+
+17. RIDER 13 — KAMEN RIDER FOURZE
+
+Character Identity
+
+Display Name: Kamen Rider Fourze
+
+Base Form: Base States
+
+Generation: Heisei
+
+Roster Order: 13
+
+Rarity: SR
+
+Attribute: TECH
+
+Class: Tank
+
+Combat Identity: Friendship Guardian
+
+Specialization:
+
+* Team Shields
+* Taunt
+* DEF enhancement
+* DEF-scaling attacks
+
+Base Stats
+
+HP: 1750
+
+ATK: 180
+
+DEF: 200
+
+SPD: 90
+
+CRIT Rate: 5%
+
+CRIT DMG: 150%
+
+⸻
+
+18. FOURZE — BASIC ATTACK
+
+Skill Name: Rocket Punch
+
+Skill Type: Basic Attack
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 100%
+
+Damage Type: Direct Damage
+
+Description:
+
+Strike one enemy using the Rocket Module, dealing 100% ATK damage.
+
+⸻
+
+19. FOURZE — ACTIVE SKILL
+
+Skill Name: Shield Module
+
+Skill Type: Active Skill
+
+Target: All Living Allies
+
+Cooldown: 25 seconds
+
+Effect Type: Shield
+
+Shield Scaling Source: Fourze’s Max HP
+
+Shield Multiplier: 15%
+
+Duration: 8 seconds
+
+Include Fourze among eligible allies.
+
+Each eligible ally receives an individual Shield.
+
+The Shield amount is based on Fourze’s Max HP, not the recipient’s Max HP.
+
+Example:
+
+Fourze Max HP = 1750
+
+Raw Shield per ally = 262.5
+
+Use the existing centralized rounding convention.
+
+Do not divide the Shield amount among team members.
+
+Do not restore HP.
+
+Do not create a shared team Shield pool.
+
+Use declarative Shield metadata.
+
+Description:
+
+Activate the Shield Module to grant all allies a Shield equal to 15% of Fourze’s Max HP for 8 seconds.
+
+⸻
+
+20. FOURZE — ULTIMATE SKILL
+
+Skill Name: Rocket Drill Limit Break
+
+Skill Type: Ultimate Skill
+
+Cooldown: 70 seconds
+
+Primary Effect:
+
+Target: Single Enemy
+
+Scaling: DEF
+
+Damage Multiplier: 350%
+
+Damage Type: Direct Damage
+
+Secondary Effect:
+
+Target: All Living Enemies
+
+Status: Taunt
+
+Duration: 5 seconds
+
+Base Application Chance: 100% per eligible enemy.
+
+Taunt Source: Fourze
+
+Resolve damage and Taunt as separate effects.
+
+The direct damage targets only one enemy.
+
+The Taunt effect targets all living enemies.
+
+Apply the existing Taunt targeting rules.
+
+Taunt must not override strict targeting restrictions or affect unrestricted all-target attacks.
+
+Description:
+
+Perform Rocket Drill Limit Break, dealing 350% DEF damage to one enemy and Taunting all enemies for 5 seconds.
+
+⸻
+
+21. FOURZE — PASSIVE SKILL
+
+Skill Name: Power of Friendship
+
+Skill Type: Passive Skill
+
+Effect Type: Persistent Team Aura
+
+Target: All Living Allies
+
+Effect:
+
+DEF +15%
+
+Activation Condition:
+
+Fourze is alive.
+
+Include Fourze among eligible allies.
+
+Remove the aura when Fourze is defeated.
+
+Do not repeatedly stack the aura during updates.
+
+Example:
+
+Fourze Base DEF = 200
+
+Effective DEF with only this aura = 230
+
+Use the existing stat modifier stacking rules.
+
+Description:
+
+Strengthen the bonds of friendship, increasing the DEF of all allies by 15% while Fourze remains alive.
+
+⸻
+
+22. RIDER 14 — KAMEN RIDER WIZARD
+
+Character Identity
+
+Display Name: Kamen Rider Wizard
+
+Base Form: Flame Style
+
+Generation: Heisei
+
+Roster Order: 14
+
+Rarity: SSR
+
+Attribute: FORCE
+
+Class: Support
+
+Combat Identity: Hope Magician
+
+Specialization:
+
+* Team healing
+* Debuff cleansing
+* Effect Resistance enhancement
+* Death prevention
+
+Base Stats
+
+HP: 1300
+
+ATK: 250
+
+DEF: 135
+
+SPD: 105
+
+CRIT Rate: 10%
+
+CRIT DMG: 150%
+
+⸻
+
+23. WIZARD — BASIC ATTACK
+
+Skill Name: Flame Slash
+
+Skill Type: Basic Attack
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 100%
+
+Damage Type: Direct Damage
+
+Description:
+
+Attack one enemy with the WizarSwordGun in Sword Mode, dealing 100% ATK damage.
+
+⸻
+
+24. WIZARD — ACTIVE SKILL
+
+Skill Name: Magic Restoration
+
+Skill Type: Active Skill
+
+Target: All Living Allies
+
+Cooldown: 25 seconds
+
+Primary Effect:
+
+Healing
+
+Scaling Source: Wizard’s Max HP
+
+Healing Multiplier: 12%
+
+Secondary Effect:
+
+Cleanse one removable Debuff from each eligible ally.
+
+Include Wizard among eligible allies.
+
+Example:
+
+Wizard Max HP = 1300
+
+Raw Healing per ally = 156 HP
+
+Apply existing Healing Bonus and Healing Received modifiers when the healing system is implemented.
+
+Do not exceed the recipient’s Max HP.
+
+Do not revive defeated allies.
+
+Do not remove positive Buffs.
+
+Do not remove non-dispellable statuses.
+
+The healing and cleansing effects are independent.
+
+An ally at full HP may still receive the cleansing effect.
+
+Use the existing cleanse priority if available.
+
+Otherwise, record oldest removable Debuff first as a provisional deterministic rule.
+
+Description:
+
+Restore HP to all allies equal to 12% of Wizard’s Max HP and remove one removable Debuff from each ally.
+
+⸻
+
+25. WIZARD — ULTIMATE SKILL
+
+Skill Name: Strike Wizard
+
+Skill Type: Ultimate Skill
+
+Cooldown: 70 seconds
+
+Primary Effect:
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 400%
+
+Damage Type: Direct Damage
+
+Secondary Effect:
+
+Target: All Living Allies
+
+Effect: Effect Resistance +30 percentage points.
+
+Duration: 10 seconds.
+
+Include Wizard among eligible allies.
+
+Apply the resistance enhancement after the damage effect.
+
+Do not confuse percentage points with multiplicative percentages.
+
+Description:
+
+Unleash Strike Wizard, dealing 400% ATK damage to one enemy and increasing the Effect Resistance of all allies by 30 percentage points for 10 seconds.
+
+⸻
+
+26. WIZARD — PASSIVE SKILL
+
+Skill Name: The Last Hope
+
+Skill Type: Passive Skill
+
+Effect Type: Death Prevention
+
+Activation Limit: One shared activation per team per battle.
+
+Initial Availability: Available
+
+Trigger:
+
+An eligible living ally would receive lethal HP damage while Wizard is alive.
+
+Include Wizard himself among eligible allies.
+
+This is a shared team activation.
+
+It is not one activation per ally.
+
+Effect:
+
+1. Prevent the triggering lethal damage from reducing the recipient below 1 HP.
+2. Set the recipient’s HP to 1.
+3. Immediately restore HP equal to 15% of the recipient’s own Max HP.
+4. Consume the team’s shared The Last Hope activation.
+
+The healing amount uses the protected recipient’s Max HP, not Wizard’s Max HP.
+
+Example:
+
+Recipient Max HP = 1000
+
+Current HP = 300
+
+Incoming HP Damage = 500
+
+The Last Hope available = true
+
+Wizard alive = true
+
+Result:
+
+Death prevented.
+
+HP becomes 1.
+
+Healing = 150 HP before modifiers.
+
+Final HP = 151 before additional healing modifiers.
+
+Shared activation becomes unavailable.
+
+Description:
+
+When an ally would receive lethal damage, prevent their defeat and restore 15% of their Max HP after leaving them at 1 HP. This effect can activate only once per team per battle while Wizard is alive.
+
+⸻
+
+27. THE LAST HOPE — SPECIAL RULES
+
+Record the following declarative behavior for future runtime implementation:
+
+* Evaluate after Shield absorption.
+* Evaluate before committing the Defeated state.
+* Do not activate on nonlethal damage.
+* Do not activate for an already defeated unit.
+* Do not revive a defeated unit.
+* Do not activate if Wizard was already defeated.
+* Allow activation to protect Wizard himself.
+* Do not grant Invincibility.
+* Do not grant damage immunity.
+* Do not prevent subsequent lethal hits after the shared activation is consumed.
+* Do not reset availability during the same battle.
+* Reset availability when a new battle begins.
+
+For Multi-Hit attacks:
+
+Evaluate each hit sequentially.
+
+The first eligible lethal hit may consume The Last Hope.
+
+Subsequent hits can defeat the protected unit normally.
+
+For AoE attacks:
+
+Use deterministic target resolution order.
+
+Only the first eligible lethal damage event may consume the shared activation.
+
+Use existing stable target ordering if available.
+
+Do not implement this runtime hook during the current phase.
+
+⸻
+
+28. RIDER 15 — KAMEN RIDER GAIM
+
+Character Identity
+
+Display Name: Kamen Rider Gaim
+
+Base Form: Orange Arms
+
+Generation: Heisei
+
+Roster Order: 15
+
+Rarity: SSR
+
+Attribute: NATURE
+
+Class: Tank
+
+Combat Identity: Armored Samurai
+
+Specialization:
+
+* DEF enhancement
+* Block enhancement
+* Armor Stack accumulation
+* DEF-scaling AoE damage
+
+Base Stats
+
+HP: 1850
+
+ATK: 210
+
+DEF: 220
+
+SPD: 95
+
+CRIT Rate: 5%
+
+CRIT DMG: 150%
+
+⸻
+
+29. GAIM — BASIC ATTACK
+
+Skill Name: Daidaimaru Slash
+
+Skill Type: Basic Attack
+
+Target: Single Enemy
+
+Scaling: ATK
+
+Damage Multiplier: 100%
+
+Damage Type: Direct Damage
+
+Description:
+
+Slash one enemy with the Daidaimaru, dealing 100% ATK damage.
+
+⸻
+
+30. GAIM — ACTIVE SKILL
+
+Skill Name: Orange Armor Guard
+
+Skill Type: Active Skill
+
+Target: Self
+
+Cooldown: 25 seconds
+
+Primary Effect:
+
+DEF +35%
+
+Secondary Effect:
+
+Block Rate +25 percentage points.
+
+Duration: 10 seconds for both effects.
+
+Use existing stat modifier categories.
+
+Preserve the existing Block damage reduction rule.
+
+Do not introduce a separate Block damage reduction multiplier.
+
+Do not create a Shield.
+
+Do not apply Taunt.
+
+Description:
+
+Strengthen the Orange Arms armor, increasing DEF by 35% and Block Rate by 25 percentage points for 10 seconds.
+
+⸻
+
+31. GAIM — ULTIMATE SKILL
+
+Skill Name: Orange Charge
+
+Skill Type: Ultimate Skill
+
+Target: All Living Enemies
+
+Cooldown: 70 seconds
+
+Scaling: DEF
+
+Base Damage Multiplier: 250%
+
+Additional Damage Multiplier:
+
++25 percentage points of DEF scaling per Armor Stack.
+
+Maximum Armor Stacks: 5
+
+Damage Type: Direct AoE Damage
+
+Multiplier examples:
+
+0 Stack = 250% DEF
+
+1 Stack = 275% DEF
+
+2 Stacks = 300% DEF
+
+3 Stacks = 325% DEF
+
+4 Stacks = 350% DEF
+
+5 Stacks = 375% DEF
+
+Use Gaim’s effective DEF, including valid DEF modifiers and Armor Stack bonuses.
+
+Do not consume Armor Stacks before calculating damage.
+
+Snapshot the relevant Armor Stack count and effective DEF for the entire Ultimate execution.
+
+Use the same snapshotted values for all eligible targets.
+
+Resolve each target using its own DEF, Attribute, Critical, Block, and Shield calculations.
+
+Consume all Armor Stacks once after a successful Ultimate execution.
+
+Allow Ultimate execution with zero Armor Stacks.
+
+Description:
+
+Unleash Orange Charge against all enemies, dealing 250% DEF damage plus an additional 25% DEF damage per Armor Stack. Consume all Armor Stacks after a successful attack.
+
+⸻
+
+32. GAIM — PASSIVE SKILL
+
+Skill Name: Unbreakable Samurai
+
+Skill Type: Passive Skill
+
+Effect Type: Character-Specific Stack Mechanic
+
+Stack Name: Armor Stack
+
+Initial Stacks: 0
+
+Maximum Stacks: 5
+
+Stack Gain:
+
+One Stack per successful incoming direct attack ability execution.
+
+Effect Per Stack:
+
+DEF +5%
+
+Maximum DEF Bonus:
+
+25%
+
+Rules:
+
+* Gain Stacks when successfully hit by an enemy’s direct attack.
+* Basic Attacks may generate a Stack.
+* Active Skills may generate a Stack.
+* Ultimate Skills may generate a Stack.
+* Multi-Hit attacks generate a maximum of one Stack per enemy ability execution.
+* DoT damage does not generate Stacks.
+* Canceled or invalid attacks do not generate Stacks.
+* Do not exceed five Stacks.
+* Stacks persist until consumed or the battle ends.
+* Stacks do not carry into another battle.
+* Do not generate new Stacks after Gaim becomes defeated.
+
+The newly gained Stack must not retroactively reduce the damage of the hit that triggered it.
+
+Description:
+
+Gain one Armor Stack whenever successfully struck by an enemy’s direct attack ability. Each Stack increases DEF by 5%, up to five Stacks, and enhances Orange Charge.
+
+⸻
+
+33. GAIM — DAMAGE VALIDATION EXAMPLES
+
+Assume:
+
+Base DEF = 220
+
+No external team modifiers.
+
+Example A:
+
+Armor Stacks = 0
+
+Orange Armor Guard inactive.
+
+Effective DEF = 220
+
+Ultimate Multiplier = 250%
+
+Raw Damage per Enemy = 550
+
+Example B:
+
+Armor Stacks = 5
+
+Orange Armor Guard inactive.
+
+Effective DEF = 220 × 1.25 = 275
+
+Ultimate Multiplier = 375%
+
+Raw Damage per Enemy = 1031.25
+
+Example C:
+
+Armor Stacks = 5
+
+Orange Armor Guard active.
+
+Effective DEF = 220 × (1 + 0.25 + 0.35)
+
+Effective DEF = 352
+
+Ultimate Multiplier = 375%
+
+Raw Damage per Enemy = 1320
+
+These examples represent raw damage before target DEF, Attribute, Critical, Block, damage modifiers, Shield absorption, and final rounding.
+
+Do not hardcode these examples into the combat engine.
+
+⸻
+
+34. STATUS EFFECT METADATA
+
+Reuse existing status definitions wherever available.
+
+Required Batch 03 effect references:
+
+* SPD Up
+* DEF Down
+* DEF Up
+* Effect Hit Rate Up
+* Effect Resistance Up
+* Block Rate Up
+* Shield
+* Healing
+* Cleanse
+* Taunt
+* Persistent Team Aura
+* Core Medal Stack
+* Armor Stack
+* Death Prevention
+
+Do not create duplicate status definitions.
+
+Do not create new runtime status systems during this phase.
+
+If an effect is not yet supported, register compatible declarative metadata or mark it as pending runtime implementation.
+
+Do not silently omit unsupported effects.
+
+⸻
+
+35. STAT MODIFIER RULES
+
+Preserve the existing centralized modifier architecture.
+
+Same-category percentage stat modifiers should follow existing additive stacking rules.
+
+Different modifier categories should follow existing calculation rules.
+
+Examples:
+
+Gaim Armor Stack DEF Bonus:
+
++25%
+
+Orange Armor Guard DEF Bonus:
+
++35%
+
+Combined DEF Bonus:
+
++60%, assuming no other modifiers.
+
+Percentage-point bonuses include:
+
+* CRIT DMG bonuses
+* Effect Hit Rate bonuses
+* Effect Resistance bonuses
+* Block Rate bonuses
+
+Do not apply these as multiplicative percentage increases.
+
+Do not introduce undocumented stat caps.
+
+Preserve existing valid probability bounds.
+
+⸻
+
+36. STACK AND EFFECT EXECUTION METADATA
+
+Use the existing ability execution identifier where available.
+
+Core Medal gain and Armor Stack gain must be limited by ability execution, not individual damage events.
+
+Recommended metadata fields:
+
+* Stack ID
+* Stack Owner
+* Initial Stack Count
+* Maximum Stack Count
+* Gain Trigger
+* Gain Amount
+* Per-Execution Limit
+* Stat Modifier Per Stack
+* Ability Modifier Per Stack
+* Consumption Trigger
+* Persistence Scope
+
+Treat successful direct hits absorbed entirely by Shields as successful hit events for applicable Stack mechanics, unless the existing engine defines otherwise.
+
+Do not generate or consume Stacks for canceled actions.
+
+Do not consume Stacks merely because an Ultimate was reserved.
+
+Do not store temporary combat Stacks in persistent player progression.
+
+These definitions prepare future skill execution without implementing it now.
+
+⸻
+
+37. TARGETING CONFIGURATION
+
+Reuse the approved Advanced Targeting System.
+
+Supported target scopes required for Batch 03:
+
+* Single Enemy
+* All Living Enemies
+* All Living Allies
+* Self
+
+Single-target hostile abilities use existing default Weighted Random Targeting unless explicitly specified otherwise.
+
+Preserve:
+
+* Front position weight: 300
+* Rear Upper position weight: 100
+* Rear Lower position weight: 100
+* Taunt priority
+* Focus Target priority
+* Existing strict targeting rules
+* Existing fallback behavior
+* Target locking
+* No automatic Multi-Hit retargeting
+
+Use separate targeting metadata for each effect of mixed-target abilities.
+
+Examples:
+
+Fourze Ultimate:
+
+Damage: Single Enemy
+
+Taunt: All Living Enemies
+
+Wizard Ultimate:
+
+Damage: Single Enemy
+
+Resistance Buff: All Living Allies
+
+Do not incorrectly apply single-target damage to all enemies.
+
+Do not incorrectly restrict team-wide support effects to the primary damage target.
+
+⸻
+
+38. COOLDOWN DEFINITIONS
+
+Rider	Active Skill	Ultimate Skill
+W	25s	65s
+OOO	22s	65s
+Fourze	25s	70s
+Wizard	25s	70s
+Gaim	25s	70s
+
+Basic Attacks do not use separate skill cooldowns.
+
+Passive Skills do not use manual activation cooldowns.
+
+The Last Hope uses a once-per-battle activation limit.
+
+Do not implement cooldown scheduling during this phase.
+
+Preserve existing cooldown metadata conventions.
+
+⸻
+
+39. SKILL ICON ASSET REFERENCES
+
+Prepare compatible asset references for future Skill Icon integration.
+
+Do not generate images.
+
+Suggested filenames:
+
+W
+
+w_cyclone_punch.png
+
+w_cyclone_acceleration.png
+
+w_joker_extreme.png
+
+w_gaia_library.png
+
+OOO
+
+ooo_tora_claw.png
+
+ooo_medajalibur_assault.png
+
+ooo_tatoba_scanning_charge.png
+
+ooo_core_medal_resonance.png
+
+FOURZE
+
+fourze_rocket_punch.png
+
+fourze_shield_module.png
+
+fourze_rocket_drill_limit_break.png
+
+fourze_power_of_friendship.png
+
+WIZARD
+
+wizard_flame_slash.png
+
+wizard_magic_restoration.png
+
+wizard_strike_wizard.png
+
+wizard_the_last_hope.png
+
+GAIM
+
+gaim_daidai­maru_slash.png
+
+gaim_orange_armor_guard.png
+
+gaim_orange_charge.png
+
+gaim_unbreakable_samurai.png
+
+Use ASCII-only filenames in the actual project. The Daidaimaru filename must be normalized to:
+
+gaim_daidai­maru_slash.png with any invisible formatting characters removed.
+
+Prefer the existing asset naming convention.
+
+Use existing placeholders until approved artwork is supplied.
+
+Do not overwrite Batch 01 or Batch 02 Skill Icons.
+
+⸻
+
+40. BATTLE SPRITE ASSET REFERENCES
+
+Prepare compatible Battle Sprite metadata for future integration.
+
+Expected forms:
+
+W — CycloneJoker
+
+OOO — TaToBa Combo
+
+Fourze — Base States
+
+Wizard — Flame Style
+
+Gaim — Orange Arms
+
+Suggested future filenames:
+
+w_cyclonejoker_battle_idle.png
+
+ooo_tatoba_battle_idle.png
+
+fourze_base_battle_idle.png
+
+wizard_flame_battle_idle.png
+
+gaim_orange_battle_idle.png
+
+Do not generate these sprites during this phase.
+
+Do not create fake production assets.
+
+Reuse existing fallback silhouettes if required.
+
+Preserve existing Full Art and portrait references.
+
+⸻
+
+41. CHARACTER DETAILS INTEGRATION
+
+Update the existing Character Details interface to read the new character and skill definitions.
+
+Display:
+
+* Rider Name
+* Form Name
+* Rarity
+* Attribute
+* Class
+* Base Stats
+* Basic Attack
+* Active Skill
+* Ultimate Skill
+* Passive Skill
+* Skill Descriptions
+* Skill Cooldowns
+* Relevant Stack Limits
+* Relevant effect durations
+
+Do not redesign the interface.
+
+Do not introduce new tabs.
+
+Do not introduce new animations.
+
+Do not create duplicate character-specific UI components.
+
+Preserve the existing read-only preview behavior for unowned characters.
+
+Do not display unimplemented runtime mechanics as already functional.
+
+⸻
+
+42. SAVE DATA PROTECTION
+
+Preserve all existing player progression.
+
+Do not modify:
+
+* Character ownership
+* Character level
+* Experience
+* Equipment
+* Crest
+* Potential
+* Form unlocks
+* Saved team presets
+* Player inventory
+* Existing currency balances
+
+Do not automatically grant ownership of Batch 03 Riders.
+
+Do not unlock new forms.
+
+Do not reset save data.
+
+Do not store temporary combat Stacks or The Last Hope availability in persistent progression.
+
+Use compatible data migration only if required.
+
+Any migration must be deterministic and idempotent.
+
+⸻
+
+43. VALIDATION REQUIREMENTS
+
+Validate the actual centralized database records.
+
+Required checks:
+
+1. Five existing Batch 03 Rider records are correctly configured.
+2. Rider roster order is preserved.
+3. All approved Attributes are correct.
+4. All approved Classes are correct.
+5. All approved Rarities are correct.
+6. Level 1 base statistics match the approved table.
+7. Each Rider has exactly four skill slots.
+8. All 20 Batch 03 skills have unique stable identifiers.
+9. Active and Ultimate cooldowns are correct.
+10. OOO’s Active Skill contains exactly three hits.
+11. OOO’s maximum Core Medal count is three.
+12. OOO’s maximum additional Ultimate CRIT DMG is 45 percentage points.
+13. Fourze’s Shield scales from Fourze’s Max HP.
+14. Fourze’s Ultimate has separate damage and Taunt targets.
+15. Wizard’s healing scales from Wizard’s Max HP.
+16. Wizard’s Passive uses the protected recipient’s Max HP.
+17. The Last Hope has one shared activation per team per battle.
+18. Gaim’s maximum Armor Stack count is five.
+19. Gaim’s maximum Armor Stack DEF bonus is 25%.
+20. Gaim’s maximum Ultimate multiplier is 375% DEF.
+21. Existing Batch 01 and Batch 02 records remain unchanged.
+22. No duplicate databases or Rider records exist.
+23. Existing player save data remains compatible.
+24. No new artwork has been generated.
+25. No new runtime combat systems have been introduced.
+
+Use existing test infrastructure.
+
+Do not create a new Developer Lab or unnecessary inspection screen.
+
+⸻
+
+44. DEVELOPMENT SCOPE RESTRICTIONS
+
+Do not implement:
+
+* Runtime healing execution
+* Runtime Shield creation
+* Runtime cleansing
+* Runtime Death Prevention
+* Runtime Core Medal accumulation
+* Runtime Armor Stack accumulation
+* Runtime aura processing
+* New SPD modification logic
+* New status duration processing
+* New cooldown scheduling
+* New skill execution animations
+
+Do not begin:
+
+* Phase 03.4.4-A — Skill Icon Design
+* Phase 03.4.4-B — Battle Chibi Design
+* Phase 03.4.4-C — Asset Integration
+* Phase 03.4.5 — Heisei Batch 04
+* Phase 03.5 — Character Progression
+* Phase 04.3.5 — Combat Feedback
+* Phase 04.4 — Skill Execution
+
+Preserve the existing Combat Core, Damage Engine, Action Timer, Advanced Targeting System, Battlefield Standard V1.0, and HSR Action Order UI.
+
+⸻
+
+45. BUILD AND FINAL IMPLEMENTATION REPORT
+
+Run available project validation commands.
+
+Check:
+
+* Type checking
+* Build validation
+* Database reference validation
+* Existing automated tests
+* Relevant regression tests
+
+Do not invent test results.
+
+Report:
+
+A. Rider Database
+
+* Number of Rider records updated
+* Actual Rider IDs
+* Actual Form IDs
+* Rarity and Attribute validation
+
+B. Skill Database
+
+* Number of skill definitions updated
+* Actual Skill IDs
+* Cooldown validation
+* Targeting validation
+* Effect metadata validation
+
+C. Unique Mechanics
+
+* Core Medal metadata
+* Armor Stack metadata
+* The Last Hope metadata
+* Pending runtime implementation requirements
+
+D. Project Changes
+
+* Files created
+* Files modified
+* Existing systems reused
+* Save compatibility
+
+E. Validation Results
+
+* Build status
+* Test status
+* Remaining issues
+* Unsupported metadata
+* Tests not executed
+
+Do not claim that runtime abilities are functional if only their data definitions have been implemented.
+
+⸻
+
+FINAL DEVELOPMENT DIRECTIVE
+
+Implement the approved Heisei Rider Batch 03 character records and all 20 skill definitions.
+
+Preserve the centralized database architecture.
+
+Use declarative effect metadata.
+
+Maintain the approved Rarity, Attribute, Class, Base Stats, Cooldowns, and Combat Identity.
+
+Preserve OOO’s Core Medal mechanic, Gaim’s Armor Stack mechanic, and Wizard’s shared once-per-battle Death Prevention mechanic.
+
+Do not generate artwork.
+
+Do not implement new runtime combat systems.
+
+Do not modify existing Batch 01 or Batch 02 gameplay.
+
+Validate the actual implementation and report verified results.
+
+Complete Phase 03.4.4 only, then stop.
+
+END OF MASTER PROMPT.

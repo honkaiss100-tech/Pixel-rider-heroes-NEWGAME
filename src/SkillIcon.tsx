@@ -4,8 +4,34 @@
  */
 
 import { useEffect, useState } from 'react';
-import { BATCH_01_SKILL_IDS } from './skillDatabase';
+import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS } from './skillDatabase';
 import type { SkillType, StatusCategory } from './skillDatabase';
+
+const RELEASED_SKILL_IDS = new Set<string>([
+  ...Object.values(BATCH_01_SKILL_IDS).flatMap((bundle) => Object.values(bundle)),
+  ...Object.values(BATCH_02_SKILL_IDS).flatMap((bundle) => Object.values(bundle)),
+]);
+
+const warnedSkillIconKeys = new Set<string>();
+
+function warnSkillIconAsset(
+  skillId: string | null | undefined,
+  skillType: SkillType,
+  iconAsset: string | null | undefined,
+  status: 'Missing' | 'Failed to Load'
+): void {
+  if (!import.meta.env.DEV) {
+    return;
+  }
+  const key = `${skillId ?? 'unknown'}|${skillType}|${iconAsset ?? 'none'}|${status}`;
+  if (warnedSkillIconKeys.has(key)) {
+    return;
+  }
+  warnedSkillIconKeys.add(key);
+  console.warn(
+    `[Asset Warning]\nSkill ID: ${skillId ?? 'unknown'}\nAsset Type: Skill Icon (${skillType})\nExpected Asset: ${iconAsset ?? 'Unassigned'}\nStatus: ${status}\nFallback: Generic Skill Icon Placeholder`
+  );
+}
 
 export interface SkillIconProps {
   skillId?: string | null;
@@ -296,7 +322,10 @@ export function SkillIcon({
 
   useEffect(() => {
     setFailed(false);
-  }, [iconAsset]);
+    if (!iconAsset && skillId && RELEASED_SKILL_IDS.has(skillId)) {
+      warnSkillIconAsset(skillId, skillType, null, 'Missing');
+    }
+  }, [iconAsset, skillId, skillType]);
 
   if (iconAsset && !failed) {
     return (
@@ -306,7 +335,10 @@ export function SkillIcon({
         draggable={false}
         decoding="async"
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        onError={() => {
+          warnSkillIconAsset(skillId, skillType, iconAsset, 'Failed to Load');
+          setFailed(true);
+        }}
         className={`block object-cover ${className}`}
       />
     );

@@ -691,7 +691,7 @@ export function runAllSimulationTests(): SimulationTestSuiteReport {
       // Permanent DB integrity preserved
       assertTrue(validateRiderDatabase().valid, 'RIDER_DATABASE intact');
       assertEqual(RIDER_DATABASE.length, 20, '20 Heisei Riders intact');
-      assertEqual(SKILL_DATABASE.length, 40, '40 skills (Batch 01 + Batch 02) intact');
+      assertTrue(SKILL_DATABASE.length >= 40, 'At least 40 skills (Batch 01 + Batch 02) intact');
 
       return 'Target invalidation safe, all 9 team sizes OK, log bounded <=100, DB intact';
     })

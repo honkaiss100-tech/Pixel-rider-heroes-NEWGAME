@@ -26,6 +26,28 @@ export interface BattleSpriteAssetReport {
   metadata: BattleSpriteMetadata | null;
 }
 
+const warnedBattleSpriteKeys = new Set<string>();
+
+function warnBattleSpriteAsset(
+  riderId: string,
+  formId: string | null,
+  animationState: BattleAnimationState,
+  assetPath: string | null,
+  status: 'Missing' | 'Failed to Load'
+): void {
+  if (!import.meta.env.DEV) {
+    return;
+  }
+  const key = `${riderId}|${formId ?? 'base'}|${animationState}|${assetPath ?? 'none'}|${status}`;
+  if (warnedBattleSpriteKeys.has(key)) {
+    return;
+  }
+  warnedBattleSpriteKeys.add(key);
+  console.warn(
+    `[Asset Warning]\nRider ID: ${riderId}\nForm ID: ${formId ?? 'base'}\nAsset Type: Battle ${animationState} Sprite\nExpected Asset: ${assetPath ?? 'Unassigned'}\nStatus: ${status}\nFallback: Default Battle Silhouette`
+  );
+}
+
 export interface BattleSpriteProps {
   /** Stable Rider ID from RIDER_DATABASE (e.g. 'heisei_01_kuuga') */
   riderId: string;
@@ -147,11 +169,7 @@ function BattleSpriteBase({
         naturalHeight: null,
       };
       setLoadState(next);
-      if (import.meta.env.DEV) {
-        console.warn(
-          `[BattleSprite] Missing sprite asset for rider="${riderId}" form="${formId ?? 'base'}" state="${animationState}".`
-        );
-      }
+      warnBattleSpriteAsset(riderId, formId, animationState, null, 'Missing');
       onAssetReport?.({
         status: 'missing',
         assetPath: null,
@@ -172,7 +190,7 @@ function BattleSpriteBase({
             naturalHeight: null,
           }
     );
-  }, [assetPath, metadata, onAssetReport]);
+  }, [assetPath, metadata, onAssetReport, riderId, formId, animationState]);
 
   const effectiveStatus: BattleSpriteLoadStatus =
     !assetPath
@@ -249,11 +267,7 @@ function BattleSpriteBase({
                 naturalHeight: null,
               };
               setLoadState(next);
-              if (import.meta.env.DEV) {
-                console.warn(
-                  `[BattleSprite] Failed to load sprite asset "${assetPath}" for rider="${riderId}" form="${formId ?? 'base'}".`
-                );
-              }
+              warnBattleSpriteAsset(riderId, formId, animationState, assetPath, 'Failed to Load');
               onAssetReport?.({
                 status: 'error',
                 assetPath,

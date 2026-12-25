@@ -1,0 +1,1304 @@
+PIXEL RIDER HEROES
+
+MASTER DEVELOPMENT PROMPT
+
+PHASE 03.4.3-C — HEISEI BATCH 02
+
+ASSET INTEGRATION & VALIDATION V2.0
+
+⸻
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Integrate the approved Heisei Batch 02 visual assets into the existing centralized Rider Database, Skill Database, character interfaces, and battle rendering systems.
+
+Required Riders:
+
+6. Kamen Rider Hibiki
+7. Kamen Rider Kabuto
+8. Kamen Rider Den-O
+9. Kamen Rider Kiva
+10. Kamen Rider Decade
+
+Required production assets:
+
+* 20 Skill Icons
+* 5 Battle Idle Sprites
+* 25 new production assets in total
+
+This phase focuses exclusively on asset processing, optimization, integration, and validation.
+
+Do not rebuild the project.
+
+Do not introduce unnecessary systems.
+
+Do not change existing gameplay mechanics.
+
+⸻
+
+02. APPROVED DEVELOPMENT DECISIONS
+
+Background Processing:
+
+A — Carefully remove unwanted backgrounds while preserving original character details.
+
+Sprite Scaling:
+
+A — Normalize sprite scale and foot anchors according to Batch 01.
+
+Developer Asset Lab:
+
+C — Do not create or expand any Developer Asset Lab interface.
+
+Missing Asset Handling:
+
+A — Display safe placeholders and provide developer warnings.
+
+These decisions are final for this phase.
+
+⸻
+
+03. EXISTING PROJECT INSPECTION
+
+Before modifying any files, inspect the current project structure.
+
+Identify:
+
+* Centralized Rider Database
+* Centralized Skill Database
+* Existing asset directories
+* Existing asset-loading utilities
+* Rider ID conventions
+* Skill ID conventions
+* Form ID conventions
+* Existing BattleSprite component
+* Existing SkillIcon component
+* Character Details interface
+* Team Formation interface
+* Battle Scene renderer
+* Battle Control interface
+* Skill Reservation interface
+* Existing fallback asset handling
+
+Reuse the existing architecture wherever possible.
+
+Do not create duplicate databases.
+
+Do not create duplicate rendering components.
+
+Do not create a parallel asset management system.
+
+Preserve all existing stable identifiers.
+
+⸻
+
+04. SOURCE ASSET PRIORITY
+
+Use the supplied approved assets as the primary artwork source.
+
+Expected source assets:
+
+1. Heisei Batch 02 Skill Icon Master Sheet
+2. Hibiki individual Battle Chibi
+3. Kabuto individual Battle Chibi — latest revised pose
+4. Den-O individual Battle Chibi
+5. Kiva individual Battle Chibi
+6. Decade individual Battle Chibi
+7. Optional combined comparison sheet
+
+Use the individual Battle Chibi files as the production source.
+
+Use the comparison sheet only for visual alignment and consistency checks.
+
+Do not regenerate the artwork.
+
+Do not substitute different Rider artwork.
+
+Do not claim that missing source assets have been successfully imported.
+
+If any required source file is unavailable, continue safely with available assets and report the missing file.
+
+⸻
+
+05. SKILL ICON MASTER SHEET PROCESSING
+
+Process the supplied Heisei Batch 02 Skill Icon Master Sheet.
+
+Expected layout:
+
+4 columns × 5 rows.
+
+Expected total:
+
+20 Skill Icons.
+
+Preferred source dimensions:
+
+2048 × 2560 pixels.
+
+Inspect the actual image dimensions before calculating crop coordinates.
+
+Do not assume that the generated image matches the preferred resolution.
+
+Verify:
+
+* Correct row count
+* Correct column count
+* Equal cell dimensions
+* Square icon geometry
+* Frame boundaries
+* External margins
+* Internal spacing
+* Correct Rider order
+* Correct Skill order
+
+If the sheet contains irregular spacing or margins, determine the actual cell boundaries.
+
+Do not blindly crop using an incorrect fixed grid.
+
+Do not cut off frame corners or internal artwork.
+
+Do not stretch icons into distorted square shapes.
+
+Preserve the original visual quality.
+
+⸻
+
+06. UNIFIED SKILL ICON STANDARD
+
+All Batch 02 Skill Icons must follow the original Batch 01 metallic frame standard.
+
+Preserve:
+
+* Dark gunmetal frame
+* Original angular pixel geometry
+* Original corner design
+* Consistent frame thickness
+* Original metallic highlights
+* Original artwork safe area
+
+Do not introduce Rider-exclusive frames.
+
+Do not recolor frames according to Attribute or Rarity.
+
+Do not add additional borders around already framed artwork.
+
+Do not create double-frame rendering.
+
+If the supplied frame differs significantly from Batch 01, report the inconsistency rather than silently redesigning the artwork.
+
+⸻
+
+07. SKILL ICON EXTRACTION MAP
+
+Extract the icons according to the following exact order.
+
+ROW 01 — HIBIKI
+
+Column 1 — Basic Attack:
+
+Ongekibou Strike
+
+hibiki_ongekibou_strike.png
+
+Column 2 — Active Skill:
+
+Purifying Resonance
+
+hibiki_purifying_resonance.png
+
+Column 3 — Ultimate Skill:
+
+Ongeki Da: Bakuretsu Kyoda
+
+hibiki_bakuretsu_kyoda.png
+
+Column 4 — Passive Skill:
+
+Pure Sound
+
+hibiki_pure_sound.png
+
+ROW 02 — KABUTO
+
+Column 1 — Basic Attack:
+
+Rider Punch
+
+kabuto_rider_punch.png
+
+Column 2 — Active Skill:
+
+Clock Up
+
+kabuto_clock_up.png
+
+Column 3 — Ultimate Skill:
+
+Rider Kick
+
+kabuto_rider_kick.png
+
+Column 4 — Passive Skill:
+
+Walking the Path of Heaven
+
+kabuto_walking_path_of_heaven.png
+
+ROW 03 — DEN-O
+
+Column 1 — Basic Attack:
+
+DenGasher Slash
+
+deno_dengasher_slash.png
+
+Column 2 — Active Skill:
+
+Ore, Sanjou!
+
+deno_ore_sanjou.png
+
+Column 3 — Ultimate Skill:
+
+Extreme Slash
+
+deno_extreme_slash.png
+
+Column 4 — Passive Skill:
+
+Climax Spirit
+
+deno_climax_spirit.png
+
+ROW 04 — KIVA
+
+Column 1 — Basic Attack:
+
+Fangire Strike
+
+kiva_fangire_strike.png
+
+Column 2 — Active Skill:
+
+Vampire Assault
+
+kiva_vampire_assault.png
+
+Column 3 — Ultimate Skill:
+
+Darkness Moon Break
+
+kiva_darkness_moon_break.png
+
+Column 4 — Passive Skill:
+
+Fangire Blood
+
+kiva_fangire_blood.png
+
+ROW 05 — DECADE
+
+Column 1 — Basic Attack:
+
+Ride Booker Slash
+
+decade_ride_booker_slash.png
+
+Column 2 — Active Skill:
+
+Attack Ride: Dimension Slash
+
+decade_dimension_slash.png
+
+Column 3 — Ultimate Skill:
+
+Final Attack Ride: Decade
+
+decade_final_attack_ride.png
+
+Column 4 — Passive Skill:
+
+Master of Rider Cards
+
+decade_master_of_rider_cards.png
+
+These filenames are suggested asset names.
+
+Adapt them to the existing project naming convention if necessary.
+
+Do not change the existing Skill IDs.
+
+⸻
+
+08. SKILL ICON EXPORT
+
+Export each extracted Skill Icon as an individual PNG asset.
+
+Preferred dimensions:
+
+512 × 512 pixels.
+
+Preserve:
+
+* Square aspect ratio
+* Original pixel structure
+* Frame boundaries
+* Artwork composition
+* Original colors
+* Original lighting
+* Original effects
+
+Use nearest-neighbor scaling when appropriate for genuine pixel-art assets.
+
+Do not apply unnecessary smoothing.
+
+Do not apply destructive sharpening.
+
+Do not force a lower resolution if it causes unacceptable detail loss.
+
+Keep the original master sheet available as a source reference, but do not load it into the production battle interface.
+
+Only load the individual icons required by the current interface.
+
+⸻
+
+09. BATTLE SPRITE SOURCE MAP
+
+Use the following individual Battle Sprite assets.
+
+HIBIKI:
+
+hibiki_base_battle_idle.png
+
+KABUTO:
+
+kabuto_rider_battle_idle.png
+
+DEN-O:
+
+deno_sword_battle_idle.png
+
+KIVA:
+
+kiva_base_battle_idle.png
+
+DECADE:
+
+decade_base_battle_idle.png
+
+Use the latest approved version of each asset.
+
+Do not use outdated versions when a revised asset is supplied.
+
+⸻
+
+10. KABUTO UPDATED POSE REQUIREMENT
+
+Kabuto must use the latest revised Battle Chibi pose.
+
+Approved pose:
+
+Walking the Path of Heaven.
+
+Required visual characteristics:
+
+* Right arm raised upward
+* Right index finger pointing toward the sky
+* Left hand resting on the hip
+* Confident upright posture
+* Feet positioned close together
+* Original Kabuto Rider Form
+* Original red metallic armor
+* Original blue compound eyes
+* Original Kabuto Zecter
+* Battle Chibi proportions
+* Three-quarter right-facing orientation
+
+Do not use the previous two-fist combat stance if the revised sprite is available.
+
+Do not generate a new Kabuto pose during this integration phase.
+
+If the revised asset is unavailable, report it as missing or retain the existing sprite temporarily with an explicit developer warning.
+
+The updated idle pose is a visual change only.
+
+Do not modify Rider Punch, Clock Up, Rider Kick, Walking the Path of Heaven, or any associated combat mechanics.
+
+⸻
+
+11. BACKGROUND REMOVAL
+
+Inspect every Battle Sprite for genuine alpha transparency.
+
+If an asset already contains a clean transparent background, preserve it.
+
+If the asset contains a white or solid-color background, remove only the unwanted background.
+
+Use careful edge-aware processing.
+
+Preserve:
+
+* White armor
+* Silver armor
+* Metallic highlights
+* Bright compound eyes
+* Transformation belts
+* Weapon highlights
+* Internal suit details
+* Original pixel edges
+
+Do not globally remove every white pixel.
+
+Do not remove silver or white character components.
+
+Do not remove legitimate internal highlights.
+
+Do not damage thin weapon details.
+
+Do not erase helmet horns or antennae.
+
+Do not introduce transparent holes inside the character.
+
+Inspect enclosed background regions, including gaps between arms, legs, and weapons.
+
+Remove them only when they are confirmed to be background.
+
+Do not leave visible white halos around the sprite.
+
+Preserve the original artwork whenever possible.
+
+⸻
+
+12. ALPHA TRANSPARENCY VALIDATION
+
+Every production Battle Sprite must use genuine PNG alpha transparency.
+
+Verify:
+
+* Transparent exterior background
+* Complete character silhouette
+* Intact internal armor details
+* Clean outer edges
+* No visible background rectangle
+* No baked checkerboard pattern
+* No unwanted white outline
+* No embedded floor or platform
+* No embedded ground shadow
+
+Inspect the sprite against both dark and light backgrounds during development.
+
+Do not add a permanent background to the production sprite.
+
+If automated removal cannot preserve the original artwork safely, retain the source file and report that manual cleanup is required.
+
+Do not silently publish a damaged sprite.
+
+⸻
+
+13. SPRITE NORMALIZATION
+
+Normalize Batch 02 sprites against the existing Batch 01 Battle Sprite Standard.
+
+Use Kuuga Mighty Form as the primary scale reference.
+
+Preferred native canvas:
+
+128 × 128 pixels.
+
+Preferred export canvas:
+
+512 × 512 pixels.
+
+Target body proportion:
+
+Approximately 3–3.5 heads.
+
+Target body height:
+
+Approximately 100–108 native pixels, excluding protruding horns and weapons.
+
+Preserve the supplied character pose.
+
+Use uniform scaling only.
+
+Do not independently stretch the horizontal and vertical axes.
+
+Do not enlarge Decade because of UR rarity.
+
+Do not enlarge Kabuto merely because his raised arm extends above his helmet.
+
+Do not shrink Kabuto’s entire body solely to match the total bounding-box height of other Riders.
+
+Measure comparable body scale using the helmet, torso, legs, and grounded stance.
+
+Exclude raised hands, weapons, and protruding decorations when determining comparable body height.
+
+If a raised hand or weapon requires additional transparent space, use compatible canvas padding or asset metadata rather than distorting the character.
+
+Do not crop authentic character details.
+
+⸻
+
+14. FOOT ANCHOR ALIGNMENT
+
+Maintain the existing Battle Sprite foot anchor standard.
+
+Preferred native anchor:
+
+X = 64
+Y = 116
+
+Preferred export anchor:
+
+X = 256
+Y = 464
+
+Normalized anchor:
+
+X = 0.5
+Y = 0.90625
+
+Use the center of the grounded stance as the reference point.
+
+Preserve the existing runtime anchoring implementation.
+
+Do not hardcode a new battlefield position for individual Riders.
+
+Do not change formation positions.
+
+Do not reposition HP bars to compensate for incorrectly prepared sprites.
+
+If the current project already supports per-asset anchor metadata, reuse it.
+
+Ensure that Kabuto’s close-foot stance remains correctly grounded.
+
+⸻
+
+15. CHARACTER-SPECIFIC VALIDATION
+
+HIBIKI:
+
+* Correct Base Form
+* Authentic Oni helmet
+* Two Ongekibou Rekka weapons
+* Both weapons preserved
+* No external sound or flame effects
+
+KABUTO:
+
+* Correct Rider Form
+* Latest upward-pointing pose
+* Right index finger preserved
+* Left hand on hip
+* Authentic Kabuto Zecter
+* No external Clock Up effects
+
+DEN-O:
+
+* Correct Sword Form
+* Authentic DenGasher Sword Mode
+* Complete weapon silhouette
+* No detached Extreme Slash blade
+
+KIVA:
+
+* Correct Kiva Form
+* Original asymmetrical armor
+* Sealed right-leg Hell’s Gate armor
+* Authentic Kivat-bat III
+* No external blood or bat effects
+
+DECADE:
+
+* Original Base Form
+* White Decadriver
+* Authentic Ride Booker Sword Mode
+* Correct magenta armor
+* No floating Rider Cards
+* Comparable body scale to other Riders
+
+Do not permanently mirror asymmetric character artwork.
+
+⸻
+
+16. ASSET OPTIMIZATION
+
+Optimize production PNG assets without unnecessary quality loss.
+
+Requirements:
+
+* Preserve alpha transparency
+* Preserve original pixel edges
+* Preserve character details
+* Preserve original colors
+* Avoid destructive compression
+* Avoid unnecessary oversized files
+* Avoid duplicate production assets
+* Avoid embedding large Base64 images in source code
+
+Prefer local static asset files.
+
+Use lossless PNG optimization where supported.
+
+Do not introduce a large third-party image-processing dependency solely for this phase.
+
+Perform image processing during development or asset preparation.
+
+Do not perform expensive background removal, image extraction, or pixel conversion during gameplay.
+
+Do not load every Rider asset simultaneously when only a small subset is required.
+
+Preserve the existing caching and loading architecture.
+
+⸻
+
+17. ASSET DIRECTORY STRUCTURE
+
+Reuse the current project directory structure.
+
+If no established convention exists, the following structure may be used:
+
+assets/riders/hibiki/base/battle/idle.png
+
+assets/riders/kabuto/rider/battle/idle.png
+
+assets/riders/deno/sword/battle/idle.png
+
+assets/riders/kiva/base/battle/idle.png
+
+assets/riders/decade/base/battle/idle.png
+
+Store Skill Icons using the existing Skill Asset convention.
+
+Suggested structure:
+
+assets/riders/[rider]/[form]/skills/[skill-name].png
+
+Keep Battle Sprites separate from:
+
+* Full Art
+* Collection Portraits
+* Battle Control Portraits
+* Action Order Portraits
+* Skill Icons
+* Rarity Frames
+* Attribute Icons
+
+Do not create duplicate asset folders if equivalent directories already exist.
+
+Do not move existing Batch 01 assets unnecessarily.
+
+⸻
+
+18. RIDER DATABASE INTEGRATION
+
+Connect the new Battle Sprites to the existing Rider records.
+
+Preserve:
+
+* Rider ID
+* Rider Identity ID
+* Form ID
+* Rarity
+* Attribute
+* Class
+* Character statistics
+* Ownership
+* Character level
+* Experience
+* Equipment
+* Crest
+* Potential
+* Form progression
+
+Approved Rider identities:
+
+Hibiki — MYSTIC — SR — Support
+
+Kabuto — NATURE — SSR — DPS
+
+Den-O — FORCE — SSR — Support
+
+Kiva — MYSTIC — SR — DPS
+
+Decade — COSMIC — UR — DPS
+
+Only update the required asset references and compatible asset metadata.
+
+Do not create duplicate Rider records.
+
+Do not grant character ownership.
+
+Do not unlock new characters automatically.
+
+Do not reset player progression.
+
+⸻
+
+19. SKILL DATABASE INTEGRATION
+
+Connect all 20 extracted Skill Icons to the existing Skill Database.
+
+Use the existing stable Skill IDs.
+
+Do not identify skills solely by their display names.
+
+Do not create duplicate skill definitions.
+
+Preserve:
+
+* Skill Type
+* Skill Name
+* Description
+* Damage Multiplier
+* Cooldown
+* Targeting Rule
+* Buff Effects
+* Debuff Effects
+* Passive Conditions
+* Effect Duration
+* Stack Limits
+* Attribute Behavior
+
+Do not modify any skill mechanics.
+
+Do not implement additional combat effects.
+
+Do not change Kiva’s Bleeding mechanics.
+
+Do not introduce Lifesteal.
+
+Do not change Kabuto’s SPD or Action Advance design.
+
+Do not introduce Decade Skill Copy.
+
+Do not convert Rider Card stacks into Energy or Action Points.
+
+This phase updates visual asset references only.
+
+⸻
+
+20. HYBRID FORM SYSTEM COMPATIBILITY
+
+Preserve the existing Hybrid Form System.
+
+Battle Sprites and Skill Icons must resolve using the currently selected Rider Form.
+
+If a form-specific asset exists, use it.
+
+If a form-specific asset is missing, follow the existing inheritance and fallback rules.
+
+Do not create new forms.
+
+Do not unlock additional forms.
+
+Do not duplicate character progression.
+
+Do not incorrectly replace Base Form assets with unrelated form artwork.
+
+⸻
+
+21. CHARACTER DETAILS INTEGRATION
+
+Update the existing Character Details Skills Tab to display the correct Skill Icons.
+
+Required skill slots:
+
+1. Basic Attack
+2. Active Skill
+3. Ultimate Skill
+4. Passive Skill
+
+Each icon must correspond to the selected Rider and Form.
+
+Preserve:
+
+* Existing Character Details layout
+* Existing Full Art presentation
+* Existing rarity display
+* Existing Skill descriptions
+* Existing tab navigation
+* Existing read-only behavior for unowned characters
+
+Do not replace Non-Chibi Full Art with Battle Chibi artwork.
+
+Do not introduce new animations.
+
+Do not redesign the Character Details screen.
+
+⸻
+
+22. TEAM FORMATION INTEGRATION
+
+Connect the new Battle Sprites to the existing Team Formation Preview.
+
+Preserve:
+
+* Five team presets
+* Minimum one Rider
+* Maximum three Riders
+* Existing formation positions
+* Auto Save
+* Rider ownership restrictions
+* Rider identity duplicate restrictions
+* Existing team selection behavior
+
+Use the existing BattleSprite renderer.
+
+Preserve the approved Battlefield Standard V1.0.
+
+Do not alter formation anchors.
+
+Do not add position bonuses.
+
+Do not automatically insert new Riders into saved teams.
+
+⸻
+
+23. BATTLE SCENE INTEGRATION
+
+Use the new Battle Sprites within the existing battle rendering system.
+
+Preserve:
+
+* Three allied Riders maximum
+* Existing enemy rendering
+* Existing battlefield camera
+* Existing formation perspective
+* Existing character scale multipliers
+* Existing z-index ordering
+* Existing ground shadows
+* Existing pixel HP bars
+* Existing defeated-state rendering
+* Existing battle lifecycle
+
+Do not bake battlefield scaling into the source sprites.
+
+Do not create new battlefield coordinates.
+
+Do not modify the approved battlefield layout.
+
+Do not implement new attack animations.
+
+Do not modify Basic Attack execution.
+
+Do not alter action timing to accommodate new artwork.
+
+⸻
+
+24. BATTLE CONTROL INTEGRATION
+
+Connect the new Active Skill and Ultimate Skill Icons to the existing Battle Control interface.
+
+Preserve:
+
+* Non-Chibi Full Art portrait
+* Active Skill icon position
+* Ultimate Skill icon position
+* Existing cooldown display
+* Existing reservation badges
+* Existing disabled-state rendering
+* Existing defeated-state grayscale behavior
+* Existing Auto control
+* Existing battle speed control
+
+Do not replace the Full Art portrait with a Battle Chibi sprite.
+
+Do not redesign the compact Battle Control layout.
+
+Do not add new controls.
+
+⸻
+
+25. SKILL RESERVATION INTEGRATION
+
+Use the correct Active and Ultimate Skill Icons in the existing Skill Reservation interface.
+
+Preserve:
+
+* Existing reservation order
+* Existing numbered badges
+* Maximum reservation configuration
+* Existing cancel behavior
+* Existing reset behavior
+* Existing skill information behavior
+
+Basic Attack and Passive Skill must not become reservable.
+
+Do not implement Priority Queue.
+
+Do not implement Loop Queue.
+
+Do not introduce Energy or Action Points.
+
+Do not implement future skill execution mechanics as part of this phase.
+
+⸻
+
+26. ACTION ORDER UI PROTECTION
+
+Preserve the existing HSR-inspired Action Order UI.
+
+Continue using the existing Non-Chibi Full Art portrait crops.
+
+Do not replace them with Battle Chibi sprites.
+
+Do not modify:
+
+* Action Value calculations
+* Action Timer
+* SPD calculations
+* READY state
+* NOW state
+* Action ordering
+* Reordering animation
+* Pause behavior
+* Battle speed behavior
+
+The new assets must not affect combat scheduling.
+
+⸻
+
+27. MISSING ASSET HANDLING
+
+Implement or reuse safe fallback behavior.
+
+If a Skill Icon cannot be loaded:
+
+* Display the existing generic Skill Icon placeholder.
+* Preserve the original icon dimensions.
+* Preserve the skill’s identity and information.
+* Preserve the surrounding interface layout.
+
+If a Battle Sprite cannot be loaded:
+
+* Display the existing neutral Battle Sprite silhouette.
+* Preserve the correct formation position.
+* Preserve the foot anchor.
+* Preserve the HP bar.
+* Preserve the combat unit’s state.
+
+Missing artwork must not cause:
+
+* Application crashes
+* White screens
+* Broken layouts
+* Invalid combat states
+* Missing characters from combat logic
+* Incorrect character ownership
+* Automatic skill removal
+
+Do not substitute another Rider’s artwork.
+
+⸻
+
+28. DEVELOPER WARNING POLICY
+
+Provide concise developer warnings for missing or invalid assets.
+
+Example:
+
+[Asset Warning]
+
+Rider ID: kabuto
+
+Asset Type: Battle Idle Sprite
+
+Expected Asset: kabuto_rider_battle_idle.png
+
+Status: Missing or Failed to Load
+
+Fallback: Default Battle Silhouette
+
+Use actual project identifiers and paths in real warnings.
+
+Deduplicate warnings by asset and failure type.
+
+Do not repeat the same warning every frame.
+
+Do not expose technical warnings to normal players.
+
+Do not create intrusive error popups.
+
+Reuse the existing logging mechanism where available.
+
+⸻
+
+29. NO NEW DEVELOPER ASSET LAB
+
+The approved Developer Asset Lab option is C.
+
+Do not create a new Asset Lab.
+
+Do not expand the existing Asset Lab.
+
+Do not create a new Developer page.
+
+Do not add a new Debug menu.
+
+Do not add a new Debug Overlay.
+
+Do not create a dedicated asset inspection interface.
+
+Preserve existing Developer Tools without unnecessary changes.
+
+Perform validation through:
+
+* Existing game screens
+* Existing developer utilities
+* Development console
+* Existing test infrastructure
+* Temporary development checks that are not shipped as new player-facing features
+
+Keep the project lightweight.
+
+⸻
+
+30. PERFORMANCE REQUIREMENTS
+
+Preserve the existing game performance.
+
+Do not introduce:
+
+* New animation loops
+* Additional combat timers
+* Per-frame image processing
+* Unnecessary image regeneration
+* Repeated asset decoding
+* Large Base64 asset strings
+* Unnecessary global state
+* Duplicate rendering components
+* Unnecessary dependencies
+
+Load only the assets required by the current screen.
+
+Reuse cached assets where supported.
+
+Ensure that missing assets do not cause infinite loading or retry loops.
+
+Do not allow visual asset loading to alter combat simulation timing.
+
+⸻
+
+31. REGRESSION PROTECTION
+
+Do not modify the approved systems below:
+
+* Rider Attribute System V1.0
+* Rider Database structure
+* Skill Database mechanics
+* Hybrid Form System
+* Heroes Collection
+* Character Details architecture
+* Team Formation
+* Battlefield Standard V1.0
+* Combat State
+* Damage Calculation Engine
+* Basic Attack and Action Timing
+* Advanced Targeting System
+* HSR Action Order UI
+* Skill Reservation
+* Existing player save data
+* Batch 01 artwork
+
+Preserve existing functionality.
+
+Do not reset the project.
+
+Do not rewrite unrelated components.
+
+⸻
+
+32. LANDSCAPE RESPONSIVE VALIDATION
+
+Validate existing interfaces at representative landscape resolutions:
+
+844 × 390
+
+1180 × 820
+
+1366 × 768
+
+1920 × 1080
+
+Check:
+
+* Skill Icon visibility
+* Correct icon proportions
+* Battle Sprite scale
+* Ground alignment
+* Formation preview
+* Battle Control layout
+* HP bar alignment
+* Action Order UI
+* Missing asset fallback
+* No unexpected overflow
+* No broken image indicators
+
+Do not redesign the responsive layout unless a minimal asset-related correction is necessary.
+
+Report any required correction.
+
+⸻
+
+33. FINAL ASSET VALIDATION
+
+Verify the following:
+
+1. All available Batch 02 Skill Icons are correctly extracted.
+2. All Skill Icons use the approved shared frame.
+3. Each Skill Icon maps to the correct existing Skill ID.
+4. All available Battle Sprites are correctly imported.
+5. Sprite backgrounds are genuinely transparent.
+6. Original armor details are preserved.
+7. Weapon silhouettes remain complete.
+8. Sprite scales are consistent with Batch 01.
+9. Foot anchors are correctly aligned.
+10. Kabuto uses the latest approved pose when available.
+11. Character Details displays the correct icons.
+12. Team Formation displays the correct sprites.
+13. Battle Scene displays the correct sprites.
+14. Battle Control displays the correct Active and Ultimate icons.
+15. Skill Reservation displays the correct icons.
+16. Missing assets use safe placeholders.
+17. Developer warnings are deduplicated.
+18. No new Developer Asset Lab is created.
+19. Batch 01 assets remain unchanged.
+20. Existing player progression remains unchanged.
+21. Existing combat mechanics remain unchanged.
+22. No duplicate databases or Rider records are introduced.
+23. No unnecessary dependencies are introduced.
+24. Existing landscape interfaces remain functional.
+
+Only mark a check as passed if it has actually been verified.
+
+⸻
+
+34. BUILD AND TEST REQUIREMENTS
+
+Use the project’s existing development and build commands.
+
+Run available:
+
+* Type checking
+* Build validation
+* Existing automated tests
+* Asset reference validation
+* Relevant regression tests
+
+Do not invent test results.
+
+If the environment cannot execute a test, report it as not run.
+
+If a build fails, identify whether the failure is related to this phase.
+
+Do not hide unrelated pre-existing errors.
+
+Do not make unnecessary architectural changes to resolve unrelated problems.
+
+⸻
+
+35. FINAL IMPLEMENTATION REPORT
+
+After completing the integration, provide a concise report containing:
+
+A. Source Assets
+
+* Available source files
+* Missing source files
+* Actual source dimensions
+
+B. Skill Icons
+
+* Number successfully extracted
+* Number successfully linked
+* Invalid or missing icons
+
+C. Battle Sprites
+
+* Number successfully processed
+* Actual exported dimensions
+* Transparency status
+* Foot anchor status
+* Kabuto revised pose status
+
+D. Project Integration
+
+* Files created
+* Files modified
+* Existing components reused
+* Rider and Skill references updated
+
+E. Validation
+
+* Build result
+* Test result
+* Landscape validation result
+* Missing asset warnings
+* Remaining issues
+
+F. Scope Confirmation
+
+* No new Developer Asset Lab
+* No gameplay mechanic changes
+* No Batch 01 modifications
+* No player progression changes
+* No new Rider Batch 03 content
+
+Use actual verified results.
+
+Do not report 25 successfully integrated assets unless all 25 production assets are genuinely available and correctly linked.
+
+⸻
+
+36. DEVELOPMENT SCOPE RESTRICTIONS
+
+Do not begin:
+
+* Phase 03.4.4 — Heisei Rider Batch 03
+* Phase 03.4.5 — Heisei Rider Batch 04
+* Phase 03.5 — Character Progression
+* Phase 03.6 — Character System Testing
+* Phase 04.3.5 — Combat Feedback
+* Phase 04.4 — Skill Execution
+
+Do not create additional characters.
+
+Do not generate new artwork.
+
+Do not implement new battle animations.
+
+Do not implement new skills.
+
+Do not redesign the existing game.
+
+Complete only Phase 03.4.3-C.
+
+⸻
+
+FINAL DEVELOPMENT DIRECTIVE
+
+Integrate the approved Heisei Batch 02 Skill Icons and Battle Chibi sprites into the existing PIXEL RIDER HEROES project.
+
+Preserve the original artwork.
+
+Carefully remove unwanted backgrounds.
+
+Normalize sprite scale and foot anchors.
+
+Use Kabuto’s latest approved upward-pointing pose.
+
+Reuse the existing centralized databases and rendering components.
+
+Maintain safe missing asset handling.
+
+Do not create or expand a Developer Asset Lab.
+
+Preserve all existing gameplay mechanics, player progression, and Batch 01 assets.
+
+Validate the actual implementation, report the verified results, and stop.
+
+END OF MASTER PROMPT.

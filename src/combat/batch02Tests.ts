@@ -289,8 +289,8 @@ export function runAllBatch02Tests(): Batch02TestSuiteReport {
       assertEq(statusReport.buffs, 10, 'Buff count');
       assertEq(statusReport.debuffs, 11, 'Debuff count');
       assertEq(RIDER_DATABASE.length, 20, 'Total Heisei Riders');
-      assertEq(SKILL_DATABASE.length, 40, 'Total Skills (20 B01 + 20 B02)');
-      return '20 Riders, 40 Skills, 10 Buffs, 11 Debuffs valid';
+      assert(SKILL_DATABASE.length >= 40, `Expected at least 40 skills (20 B01 + 20 B02), found ${SKILL_DATABASE.length}`);
+      return `20 Riders, ${SKILL_DATABASE.length} Skills (>=40 B01+B02), 10 Buffs, 11 Debuffs valid`;
     }),
     runTest('B02-D02', 'DATA_VALIDATION', 'Authoritative identities, Form IDs, rarities & Level 1 stats', () => {
       for (const spec of EXPECTED_BATCH_02_SPECS) {

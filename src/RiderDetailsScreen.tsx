@@ -1221,6 +1221,52 @@ export default function RiderDetailsScreen({
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
                                   typeof eff.damageDealtBonusPoints !== 'number' &&
+                                  typeof eff.effectHitRateBonusPoints === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#22C55E] tabular-nums">
+                                      +{eff.effectHitRateBonusPoints}% EHR
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints !== 'number' &&
+                                  typeof eff.effectHitRateBonusPoints !== 'number' &&
+                                  typeof eff.effectResistanceBonusPoints === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
+                                      +{eff.effectResistanceBonusPoints}% ERES
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints !== 'number' &&
+                                  typeof eff.effectHitRateBonusPoints !== 'number' &&
+                                  typeof eff.effectResistanceBonusPoints !== 'number' &&
+                                  typeof eff.blockRateBonusPoints === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                                      +{eff.blockRateBonusPoints}% Block Rate
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints !== 'number' &&
+                                  typeof eff.effectHitRateBonusPoints !== 'number' &&
+                                  typeof eff.effectResistanceBonusPoints !== 'number' &&
+                                  typeof eff.blockRateBonusPoints !== 'number' &&
+                                  typeof eff.cleanseCount === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
+                                      Cleanse {eff.cleanseCount}
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints !== 'number' &&
+                                  typeof eff.effectHitRateBonusPoints !== 'number' &&
+                                  typeof eff.effectResistanceBonusPoints !== 'number' &&
+                                  typeof eff.blockRateBonusPoints !== 'number' &&
+                                  typeof eff.cleanseCount !== 'number' &&
                                   typeof eff.flatValue === 'number' && (
                                     <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
                                       +{eff.flatValue}%
@@ -1238,6 +1284,9 @@ export default function RiderDetailsScreen({
                               typeof eff.defIgnorePercent === 'number' ||
                               typeof eff.perStackScalingMultiplier === 'number' ||
                               typeof eff.perStackBonusFactor === 'number' ||
+                              typeof eff.bonusCritDamagePointsPerStack === 'number' ||
+                              typeof eff.perStackDefBonusPoints === 'number' ||
+                              Boolean(eff.deathPreventionRules) ||
                               eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' ||
                               Boolean(eff.resourceId) ||
                               eff.consumesStacks ||
@@ -1278,11 +1327,35 @@ export default function RiderDetailsScreen({
                                     <span className="text-[#E8E9ED]">
                                       +{Math.round(eff.perStackBonusFactor * 100)}%/
                                       {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
-                                        ? 'Card'
+                                        ? COMBAT_RESOURCES[eff.resourceId].displayName
                                         : 'Stack'}
                                       {typeof eff.maxConditionalStacks === 'number'
                                         ? ` (max ${eff.maxConditionalStacks})`
                                         : ''}
+                                    </span>
+                                  )}
+                                  {typeof eff.bonusCritDamagePointsPerStack === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      +{eff.bonusCritDamagePointsPerStack}% CRIT DMG/
+                                      {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
+                                        ? COMBAT_RESOURCES[eff.resourceId].displayName
+                                        : 'Stack'}
+                                      {typeof eff.maxConditionalStacks === 'number'
+                                        ? ` (max +${eff.bonusCritDamagePointsPerStack * eff.maxConditionalStacks}%)`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {typeof eff.perStackDefBonusPoints === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      +{eff.perStackDefBonusPoints}% DEF/Stack
+                                      {typeof eff.stackLimit === 'number'
+                                        ? ` (max +${eff.perStackDefBonusPoints * eff.stackLimit}%)`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {eff.deathPreventionRules && (
+                                    <span className="text-[#D4B477]">
+                                      {eff.deathPreventionRules.maxActivationsPerBattle}× Team/Battle · HP→{eff.deathPreventionRules.minimumHpOnSave} + {Math.round(eff.deathPreventionRules.postSaveHealMaxHpFraction * 100)}% Recipient Max HP
                                     </span>
                                   )}
                                   {eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' && (

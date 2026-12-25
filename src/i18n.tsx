@@ -227,6 +227,56 @@ export const SKILL_DESCRIPTION_TH: Readonly<Record<string, string>> = {
     'สร้างความเสียหาย 550% ATK แก่ศัตรู 1 ตัว ไม่สนใจ DEF 30% โดยใช้ธาตุ COSMIC แต่ละ Rider Card เพิ่มความเสียหาย 10% (สูงสุด +30% / 715% ATK ที่ 3 ใบ) และใช้ Card ทั้งหมดเมื่อจบการโจมตี',
   skill_heisei_10_decade_base_passive:
     'สะสม Rider Card 1 ใบ (สูงสุด 3 ใบ) เมื่อใช้ Attack Ride: Dimension Slash สำเร็จ เพิ่มพลังให้ Final Attack Ride: Decade ใบละ 10% และใช้ทั้งหมดเมื่อท่าไม้ตายทำงาน',
+
+  // 11. W — CycloneJoker
+  skill_heisei_11_w_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 100% ATK',
+  skill_heisei_11_w_base_active:
+    'เพิ่ม SPD ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม W) 25% เป็นเวลา 8 วินาที (ไม่สร้างความเสียหาย)',
+  skill_heisei_11_w_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 420% ATK จากนั้นพยายามทำให้ติดสถานะ DEF Down (-30%) เป็นเวลา 10 วินาที (โอกาสพื้นฐาน 100%)',
+  skill_heisei_11_w_base_passive:
+    'ออร่าทีม: ตราบใดที่ W ยังมีชีวิต เพิ่ม Effect Hit Rate ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม W) 20 จุดเปอร์เซ็นต์',
+
+  // 12. OOO — TaToBa Combo
+  skill_heisei_12_ooo_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 100% ATK และได้รับ Core Medal 1 เหรียญ (สูงสุด 3) เมื่อโจมตีสำเร็จ',
+  skill_heisei_12_ooo_base_active:
+    'โจมตีศัตรู 1 ตัว จำนวน 3 Hit Hit ละ 90% ATK (รวม 270% ATK) แยกคำนวณคริติคอลและบล็อกแต่ละ Hit หยุดเมื่อเป้าหมายพ่ายแพ้ และได้รับ Core Medal สูงสุด 1 เหรียญต่อการใช้สกิล',
+  skill_heisei_12_ooo_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 450% ATK แต่ละ Core Medal เพิ่ม CRIT DMG +15 จุดเปอร์เซ็นต์เฉพาะการโจมตีนี้ (สูงสุด +45 จุด / 160–205% เฉพาะคริติคอล) และใช้ Core Medal ทั้งหมดหลังโจมตีสำเร็จ',
+  skill_heisei_12_ooo_base_passive:
+    'ได้รับ Core Medal 1 เหรียญ (สูงสุด 3) จากการใช้โจมตีปกติหรือสกิลใช้งานสำเร็จ (ไม่รวมท่าไม้ตายและ DoT) เพื่อเสริม CRIT DMG ให้ท่าไม้ตาย (ทรัพยากรชั่วคราวเฉพาะในการต่อสู้)',
+
+  // 13. Fourze — Base States
+  skill_heisei_13_fourze_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 100% ATK',
+  skill_heisei_13_fourze_base_active:
+    'สร้างโล่ป้องกันแยกให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Fourze) เท่ากับ 15% ของ Max HP ของ Fourze เป็นเวลา 8 วินาที',
+  skill_heisei_13_fourze_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 350% DEF จากนั้นพยายามทำให้ศัตรูที่ยังมีชีวิตทั้งหมดติดสถานะ Taunt เป็นเวลา 5 วินาที (โอกาสพื้นฐาน 100%)',
+  skill_heisei_13_fourze_base_passive:
+    'ออร่าทีม: ตราบใดที่ Fourze ยังมีชีวิต เพิ่ม DEF ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Fourze) 15%',
+
+  // 14. Wizard — Flame Style
+  skill_heisei_14_wizard_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 100% ATK',
+  skill_heisei_14_wizard_base_active:
+    'ฟื้นฟู HP ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Wizard) เท่ากับ 12% ของ Max HP ของ Wizard และล้างดีบัฟที่ลบได้ 1 สถานะแยกจากกัน (ไม่ชุบชีวิต; แม้ HP เต็มก็ยังล้างดีบัฟ)',
+  skill_heisei_14_wizard_base_ultimate:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 400% ATK จากนั้นเพิ่ม Effect Resistance ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Wizard) 30 จุดเปอร์เซ็นต์ เป็นเวลา 10 วินาที',
+  skill_heisei_14_wizard_base_passive:
+    'ป้องกันความตาย (ใช้ร่วมกันทั้งทีม 1 ครั้งต่อการต่อสู้): ตราบใดที่ Wizard ยังมีชีวิต เมื่อพันธมิตรคนใด (รวม Wizard) กำลังจะพ่ายแพ้หลังดูดซับโล่ ให้ตั้ง HP เป็น 1 แล้วฟื้นฟู 15% ของ Max HP ผู้ได้รับผล',
+
+  // 15. Gaim — Orange Arms
+  skill_heisei_15_gaim_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหายโดยตรง 100% ATK',
+  skill_heisei_15_gaim_base_active:
+    'เพิ่ม DEF 35% และ Block Rate +25 จุดเปอร์เซ็นต์ให้ตนเองเป็นเวลา 10 วินาที (ไม่สร้างโล่หรือ Taunt)',
+  skill_heisei_15_gaim_base_ultimate:
+    'โจมตีศัตรูที่ยังมีชีวิตทั้งหมด สร้างความเสียหายโดยตรง 250% DEF บวกอีก 25% DEF ต่อ Armor Stack (สูงสุด 5 Stack = 375% DEF) จับภาพค่า Stack และ DEF ก่อนใช้แล้วใช้ Stack ทั้งหมดหลังโจมตีสำเร็จ',
+  skill_heisei_15_gaim_base_passive:
+    'ได้รับ Armor Stack 1 หน่วย (สูงสุด 5) ต่อการใช้ความสามารถโจมตีโดยตรงของศัตรูที่โดน Gaim สำเร็จ (หลาย Hit นับสูงสุด 1; ไม่รวม DoT) เพิ่ม DEF 5% ต่อ Stack สูงสุด 25% (ทรัพยากรชั่วคราว)',
 };
 
 export const STATUS_DESC_TH: Readonly<Partial<Record<StatusId, string>>> = {
@@ -299,6 +349,7 @@ export const SKILL_EFFECT_LABELS_TH: Readonly<Record<SkillEffectType, string>> =
   TEAM_AURA: 'ออร่าทีม',
   RESOURCE_GAIN: 'ได้รับทรัพยากร',
   RESOURCE_CONSUME: 'ใช้ทรัพยากร',
+  DEATH_PREVENTION: 'ป้องกันความตาย',
 };
 
 export const ATTRIBUTE_LABELS_TH: Readonly<Record<RiderAttribute, string>> = {

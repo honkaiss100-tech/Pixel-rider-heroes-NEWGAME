@@ -4,7 +4,7 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Centralized Skill, Status Effect & Reservation Database (Phase 03.4.1–03.4.3)
+ * PIXEL RIDER HEROES — Centralized Skill, Status Effect & Reservation Database (Phase 03.4.1–03.4.4)
  *
  * Authoritative single source of truth for:
  *  - Four-category Skill schema (BASIC_ATTACK, ACTIVE_SKILL, ULTIMATE_SKILL, PASSIVE_SKILL)
@@ -12,6 +12,7 @@
  *  - Centralized Status Effect Database (10 Buffs + 11 Debuffs, including enriched BLEED/BLEEDING)
  *  - Heisei Rider Batch 01 complete skill sets (Kuuga, Agito, Ryuki, Faiz, Blade — 20 skills)
  *  - Heisei Rider Batch 02 complete skill sets (Hibiki, Kabuto, Den-O, Kiva, Decade — 20 skills)
+ *  - Heisei Rider Batch 03 complete skill sets (W, OOO, Fourze, Wizard, Gaim — 20 skills)
  *  - Three-Rider Team & Skill Reservation foundation (max 3 reservations, no Priority/Loop Queue)
  *
  * Removed combat concepts (NOT present in this schema):
@@ -64,11 +65,15 @@ export type SkillEffectType =
   | 'ACTION_ADVANCE'
   | 'TEAM_AURA'
   | 'RESOURCE_GAIN'
-  | 'RESOURCE_CONSUME';
+  | 'RESOURCE_CONSUME'
+  | 'DEATH_PREVENTION';
 
 export type SkillScalingStat = 'HP' | 'ATK' | 'DEF' | 'SPD';
 
-export type CombatResourceId = 'DECADE_RIDER_CARD';
+export type CombatResourceId =
+  | 'DECADE_RIDER_CARD'
+  | 'OOO_CORE_MEDAL'
+  | 'GAIM_ARMOR_STACK';
 
 export type PassiveTriggerType =
   | 'BATTLE_START'
@@ -150,10 +155,33 @@ export interface CombatResourceDefinition {
   readonly persistentBetweenBattles: boolean;
   readonly persistentInPlayerSave: boolean;
   readonly generatedBySkillId: string;
+  readonly additionalGeneratedBySkillIds?: readonly string[];
   readonly consumedBySkillId: string;
   readonly maxGainPerExecution: number;
   readonly countsShieldAbsorbedHit: boolean;
+  readonly excludesDamageOverTime?: boolean;
+  readonly resetOnNewBattle?: boolean;
+  readonly perStackDefBonusPoints?: number;
   readonly description: string;
+}
+
+export interface DeathPreventionRules {
+  readonly sharedTeamScope: boolean;
+  readonly maxActivationsPerBattle: number;
+  readonly initialAvailable: boolean;
+  readonly resetsOnNewBattle: boolean;
+  readonly persistentInPlayerSave: boolean;
+  readonly requiresSourceAlive: boolean;
+  readonly protectsCaster: boolean;
+  readonly evaluationStage: 'AFTER_SHIELD_BEFORE_DEFEAT';
+  readonly minimumHpOnSave: number;
+  readonly postSaveHealMaxHpFraction: number;
+  readonly healScalingSource: 'RECIPIENT_MAX_HP';
+  readonly grantsInvincibility: boolean;
+  readonly grantsStatusImmunity: boolean;
+  readonly isRevive: boolean;
+  readonly multiHitEvaluation: 'SEQUENTIAL_PER_HIT';
+  readonly aoeEvaluation: 'DETERMINISTIC_ORDER';
 }
 
 export interface AttributeResolutionPolicy {
@@ -213,6 +241,26 @@ export interface SkillEffectDefinition {
   readonly healingBonusPoints?: number | null;
   /** Outgoing Damage Dealt bonus in percentage points (e.g. Den-O Aura = 10, Kabuto Passive = 20). */
   readonly damageDealtBonusPoints?: number | null;
+  /** Effect Hit Rate bonus in percentage points (e.g. W Gaia Library = 20). */
+  readonly effectHitRateBonusPoints?: number | null;
+  /** Effect Resistance bonus in percentage points (e.g. Wizard Strike Wizard = 30). */
+  readonly effectResistanceBonusPoints?: number | null;
+  /** Block Rate bonus in percentage points (e.g. Gaim Orange Armor Guard = 25). */
+  readonly blockRateBonusPoints?: number | null;
+  /** Bonus CRIT DMG in percentage points per conditional stack (e.g. OOO TaToBa Scanning Charge = 15). */
+  readonly bonusCritDamagePointsPerStack?: number | null;
+  /** Passive DEF bonus in percentage points per stack (e.g. Gaim Armor Stack = 5). */
+  readonly perStackDefBonusPoints?: number | null;
+  /** Number of removable debuffs cleansed (e.g. Wizard Magic Restoration = 1). */
+  readonly cleanseCount?: number | null;
+  /** Selection order for Cleanse when multiple removable debuffs exist. */
+  readonly cleansePriority?: 'OLDEST_FIRST' | 'NEWEST_FIRST' | null;
+  /** Explicit stat-scaling owner for Shield/Heal/Death Prevention metadata. */
+  readonly scalingSource?: 'CASTER_MAX_HP' | 'RECIPIENT_MAX_HP' | 'CASTER_DEF' | 'CASTER_ATK' | null;
+  /** Whether execution snapshots stacks and effective stats at start of resolution (e.g. Gaim Orange Charge). */
+  readonly snapshotExecution?: boolean;
+  /** Declarative Death Prevention configuration (e.g. Wizard The Last Hope). */
+  readonly deathPreventionRules?: DeathPreventionRules;
   /** Fraction of full Action Interval to advance readiness (e.g. Kabuto Ultimate = 0.30). */
   readonly actionAdvanceFraction?: number | null;
   /** Per-stack bonus scaling multiplier (e.g. Blade Lightning Blast = 0.4 per Rouse Stack) */
@@ -234,13 +282,25 @@ export interface SkillEffectDefinition {
   readonly excludesDamageOverTime?: boolean;
   readonly noExtraAction?: boolean;
   readonly auraSourceBound?: boolean;
-  readonly modifierCategory?: 'ATK_UP' | 'DEF_UP' | 'SPD_UP' | 'CRIT_RATE_UP' | 'HEALING_BONUS' | 'DAMAGE_DEALT' | null;
+  readonly modifierCategory?:
+    | 'ATK_UP'
+    | 'DEF_UP'
+    | 'SPD_UP'
+    | 'CRIT_RATE_UP'
+    | 'HEALING_BONUS'
+    | 'DAMAGE_DEALT'
+    | 'EFFECT_HIT_RATE'
+    | 'EFFECT_RESISTANCE'
+    | 'BLOCK_RATE'
+    | null;
   /** Optional attack-specific Attribute override strategy (e.g. Decade Dimension Slash). */
   readonly attributeResolution?: AttributeResolutionPolicy;
-  /** Optional temporary combat resource reference (e.g. DECADE_RIDER_CARD). */
+  /** Optional temporary combat resource reference (e.g. DECADE_RIDER_CARD, OOO_CORE_MEDAL, GAIM_ARMOR_STACK). */
   readonly resourceId?: CombatResourceId | null;
   readonly resourceAmount?: number | null;
   readonly applicationRule?: string | null;
+  /** Marks declarative metadata whose runtime combat handler is not implemented yet. */
+  readonly pendingRuntimeImplementation?: boolean;
   /** Optional Phase 04.3.3-A per-effect targeting metadata foundation. */
   readonly targeting?: Partial<TargetingConfig>;
   readonly note?: string;
@@ -389,6 +449,7 @@ export const SKILL_EFFECT_LABELS: Readonly<Record<SkillEffectType, string>> = {
   TEAM_AURA: 'Team Aura',
   RESOURCE_GAIN: 'Resource Gain',
   RESOURCE_CONSUME: 'Resource Consume',
+  DEATH_PREVENTION: 'Death Prevention',
 };
 
 // =============================================================================
@@ -780,7 +841,7 @@ export function getStatusEffectById(
 }
 
 // =============================================================================
-// TEMPORARY COMBAT RESOURCE DEFINITIONS (PHASE 03.4.3)
+// TEMPORARY COMBAT RESOURCE DEFINITIONS (PHASE 03.4.3–03.4.4)
 // =============================================================================
 
 export const COMBAT_RESOURCES: Readonly<Record<CombatResourceId, CombatResourceDefinition>> = {
@@ -797,8 +858,47 @@ export const COMBAT_RESOURCES: Readonly<Record<CombatResourceId, CombatResourceD
     consumedBySkillId: 'skill_heisei_10_decade_base_ultimate',
     maxGainPerExecution: 1,
     countsShieldAbsorbedHit: true,
+    resetOnNewBattle: true,
     description:
       'Temporary battle-only resource accumulated by executing Attack Ride: Dimension Slash (max 3). Increases Final Attack Ride: Decade damage by 10% per Card and consumes all Cards upon successful resolution.',
+  },
+  OOO_CORE_MEDAL: {
+    resourceId: 'OOO_CORE_MEDAL',
+    displayName: 'Core Medal',
+    ownerRiderId: 'heisei_12_ooo',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 3,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_12_ooo_base_active',
+    additionalGeneratedBySkillIds: ['skill_heisei_12_ooo_base_basic'],
+    consumedBySkillId: 'skill_heisei_12_ooo_base_ultimate',
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: true,
+    excludesDamageOverTime: true,
+    resetOnNewBattle: true,
+    description:
+      'Temporary battle-only resource accumulated by executing Tora Claw or Medajalibur Assault (max 3, 1 per execution). Grants +15 percentage points CRIT DMG per Core Medal on TaToBa Scanning Charge (max +45 pp) and consumes all Medals upon successful resolution. Pending runtime implementation.',
+  },
+  GAIM_ARMOR_STACK: {
+    resourceId: 'GAIM_ARMOR_STACK',
+    displayName: 'Armor Stack',
+    ownerRiderId: 'heisei_15_gaim',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 5,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_15_gaim_base_passive',
+    consumedBySkillId: 'skill_heisei_15_gaim_base_ultimate',
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: true,
+    excludesDamageOverTime: true,
+    resetOnNewBattle: true,
+    perStackDefBonusPoints: 5,
+    description:
+      'Temporary battle-only stack accumulated when Gaim receives a successful direct attack ability execution (max 5, 1 per ability execution). Grants +5% DEF per stack (max +25%). Orange Charge snapshots stacks and effective DEF, adds +25% DEF scaling per stack (up to 375% DEF), and consumes all stacks upon successful resolution. Pending runtime implementation.',
   },
 };
 
@@ -874,8 +974,78 @@ export const BATCH_02_SKILL_IDS = {
   },
 } as const;
 
+export const BATCH_03_SKILL_IDS = {
+  w: {
+    basicAttack: 'skill_heisei_11_w_base_basic',
+    activeSkill: 'skill_heisei_11_w_base_active',
+    ultimateSkill: 'skill_heisei_11_w_base_ultimate',
+    passiveSkill: 'skill_heisei_11_w_base_passive',
+  },
+  ooo: {
+    basicAttack: 'skill_heisei_12_ooo_base_basic',
+    activeSkill: 'skill_heisei_12_ooo_base_active',
+    ultimateSkill: 'skill_heisei_12_ooo_base_ultimate',
+    passiveSkill: 'skill_heisei_12_ooo_base_passive',
+  },
+  fourze: {
+    basicAttack: 'skill_heisei_13_fourze_base_basic',
+    activeSkill: 'skill_heisei_13_fourze_base_active',
+    ultimateSkill: 'skill_heisei_13_fourze_base_ultimate',
+    passiveSkill: 'skill_heisei_13_fourze_base_passive',
+  },
+  wizard: {
+    basicAttack: 'skill_heisei_14_wizard_base_basic',
+    activeSkill: 'skill_heisei_14_wizard_base_active',
+    ultimateSkill: 'skill_heisei_14_wizard_base_ultimate',
+    passiveSkill: 'skill_heisei_14_wizard_base_passive',
+  },
+  gaim: {
+    basicAttack: 'skill_heisei_15_gaim_base_basic',
+    activeSkill: 'skill_heisei_15_gaim_base_active',
+    ultimateSkill: 'skill_heisei_15_gaim_base_ultimate',
+    passiveSkill: 'skill_heisei_15_gaim_base_passive',
+  },
+} as const;
+
+/**
+ * Approved ASCII-only suggested filenames for future Batch 03 asset phases
+ * (Phase 03.4.4-A / B / C). Runtime iconAsset and battleSprite remain null
+ * until approved artwork is supplied.
+ */
+export const BATCH_03_FUTURE_ASSET_REFERENCES = {
+  skillIcons: {
+    [BATCH_03_SKILL_IDS.w.basicAttack]: 'w_cyclone_punch.png',
+    [BATCH_03_SKILL_IDS.w.activeSkill]: 'w_cyclone_acceleration.png',
+    [BATCH_03_SKILL_IDS.w.ultimateSkill]: 'w_joker_extreme.png',
+    [BATCH_03_SKILL_IDS.w.passiveSkill]: 'w_gaia_library.png',
+    [BATCH_03_SKILL_IDS.ooo.basicAttack]: 'ooo_tora_claw.png',
+    [BATCH_03_SKILL_IDS.ooo.activeSkill]: 'ooo_medajalibur_assault.png',
+    [BATCH_03_SKILL_IDS.ooo.ultimateSkill]: 'ooo_tatoba_scanning_charge.png',
+    [BATCH_03_SKILL_IDS.ooo.passiveSkill]: 'ooo_core_medal_resonance.png',
+    [BATCH_03_SKILL_IDS.fourze.basicAttack]: 'fourze_rocket_punch.png',
+    [BATCH_03_SKILL_IDS.fourze.activeSkill]: 'fourze_shield_module.png',
+    [BATCH_03_SKILL_IDS.fourze.ultimateSkill]: 'fourze_rocket_drill_limit_break.png',
+    [BATCH_03_SKILL_IDS.fourze.passiveSkill]: 'fourze_power_of_friendship.png',
+    [BATCH_03_SKILL_IDS.wizard.basicAttack]: 'wizard_flame_slash.png',
+    [BATCH_03_SKILL_IDS.wizard.activeSkill]: 'wizard_magic_restoration.png',
+    [BATCH_03_SKILL_IDS.wizard.ultimateSkill]: 'wizard_strike_wizard.png',
+    [BATCH_03_SKILL_IDS.wizard.passiveSkill]: 'wizard_the_last_hope.png',
+    [BATCH_03_SKILL_IDS.gaim.basicAttack]: 'gaim_daidaimaru_slash.png',
+    [BATCH_03_SKILL_IDS.gaim.activeSkill]: 'gaim_orange_armor_guard.png',
+    [BATCH_03_SKILL_IDS.gaim.ultimateSkill]: 'gaim_orange_charge.png',
+    [BATCH_03_SKILL_IDS.gaim.passiveSkill]: 'gaim_unbreakable_samurai.png',
+  },
+  battleSprites: {
+    heisei_11_w: 'w_cyclonejoker_battle_idle.png',
+    heisei_12_ooo: 'ooo_tatoba_battle_idle.png',
+    heisei_13_fourze: 'fourze_base_battle_idle.png',
+    heisei_14_wizard: 'wizard_flame_battle_idle.png',
+    heisei_15_gaim: 'gaim_orange_battle_idle.png',
+  },
+} as const;
+
 // =============================================================================
-// CENTRALIZED SKILL DATABASE (BATCH 01 + BATCH 02: 40 SKILLS)
+// CENTRALIZED SKILL DATABASE (BATCH 01 + BATCH 02 + BATCH 03: 60 SKILLS)
 // =============================================================================
 
 export const SKILL_DATABASE: readonly SkillDefinition[] = [
@@ -2291,6 +2461,840 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
       'Initial: 0, Max: 3 Rider Cards',
       'Shield-absorbed valid hit counts as successful execution',
       'No Skill Copy mechanic',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ===========================================================================
+  // HEISEI RIDER BATCH 03 (W, OOO, FOURZE, WIZARD, GAIM — 20 SKILLS)
+  // Declarative metadata only; runtime mechanics pending future combat phases.
+  // ===========================================================================
+
+  // ---- 11. W (CYCLONEJOKER — SSR NATURE SUPPORT) ----
+  {
+    skillId: BATCH_03_SKILL_IDS.w.basicAttack,
+    riderId: 'heisei_11_w',
+    formId: 'form_heisei_11_w_base',
+    skillName: 'Cyclone Punch',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.w.activeSkill,
+    riderId: 'heisei_11_w',
+    formId: 'form_heisei_11_w_base',
+    skillName: 'Cyclone Acceleration',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Increase SPD of all living allies (including W) by 25% for 8s. Non-damaging support skill.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'SPD_UP',
+        flatValue: 25,
+        durationSeconds: 8,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        modifierCategory: 'SPD_UP',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Applies SPD Up (+25%) to all living allies including W for 8s. Non-damaging; refreshes duration on reapply.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.w.ultimateSkill,
+    riderId: 'heisei_11_w',
+    formId: 'form_heisei_11_w_base',
+    skillName: 'Joker Extreme',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 420% ATK direct damage to a single enemy, then attempt to apply DEF Down (-30%) for 10s (100% base chance before Effect Hit Rate / Effect Resistance).',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 65,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.2,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'SINGLE_ENEMY',
+        statusEffectId: 'DEF_DOWN',
+        flatValue: 30,
+        durationSeconds: 10,
+        activationProbability: 100,
+        appliesAfterDamage: true,
+        livingTargetsOnly: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Attempts DEF Down (-30%) for 10s after damage resolves (100% base chance; subject to EHR/ERES and target survival).',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.w.passiveSkill,
+    riderId: 'heisei_11_w',
+    formId: 'form_heisei_11_w_base',
+    skillName: 'Gaia Library',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Team Aura: While W is alive, increase Effect Hit Rate of all living allies (including W) by 20 percentage points.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'TEAM_AURA',
+        target: 'ALL_ALLIES',
+        effectHitRateBonusPoints: 20,
+        durationLabel: 'While W is alive',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        auraSourceBound: true,
+        modifierCategory: 'EFFECT_HIT_RATE',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Non-stacking Team Aura granting +20 percentage points Effect Hit Rate while W remains alive.',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: [
+      'W must remain alive',
+      'Applies to all living allies including W',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 12. OOO (TATOBA COMBO — SSR NATURE DPS) ----
+  {
+    skillId: BATCH_03_SKILL_IDS.ooo.basicAttack,
+    riderId: 'heisei_12_ooo',
+    formId: 'form_heisei_12_ooo_base',
+    skillName: 'Tora Claw',
+    skillType: 'BASIC_ATTACK',
+    description:
+      'Deal 100% ATK direct damage to a single enemy. Grants 1 Core Medal (max 3) on successful execution.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'OOO_CORE_MEDAL',
+        resourceAmount: 1,
+        stackMechanicName: 'Core Medal',
+        stackLimit: 3,
+        appliesAfterDamage: true,
+        excludesDamageOverTime: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Grants 1 Core Medal (max 3) per successful Basic Attack execution. Canceled attacks do not grant a Medal.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.ooo.activeSkill,
+    riderId: 'heisei_12_ooo',
+    formId: 'form_heisei_12_ooo_base',
+    skillName: 'Medajalibur Assault',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Strike a single enemy 3 times for 90% ATK direct damage per hit (270% ATK total). Each hit evaluates Critical and Block independently; stops remaining hits if the locked target is defeated. Grants 1 Core Medal (max 3) per execution.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 22,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 0.9,
+        hitCount: 3,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        applicationRule:
+          '3 hits × 90% ATK (270% total) against the same locked target. Independent Critical/Block per hit; stops if target is defeated.',
+      },
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'OOO_CORE_MEDAL',
+        resourceAmount: 1,
+        stackMechanicName: 'Core Medal',
+        stackLimit: 3,
+        appliesAfterDamage: true,
+        excludesDamageOverTime: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Grants at most 1 Core Medal per Active Skill execution regardless of hit count (max 3 total).',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.ooo.ultimateSkill,
+    riderId: 'heisei_12_ooo',
+    formId: 'form_heisei_12_ooo_base',
+    skillName: 'TaToBa Scanning Charge',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 450% ATK direct damage to a single enemy. Each Core Medal grants +15 percentage points CRIT DMG for this attack (max +45 pp at 3 Medals: 160/175/190/205% total CRIT DMG). Applies on Critical Hits only. Consumes all Core Medals after successful execution; usable at 0 Medals.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 65,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.5,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        resourceId: 'OOO_CORE_MEDAL',
+        stackMechanicName: 'Core Medal',
+        bonusCritDamagePointsPerStack: 15,
+        maxConditionalStacks: 3,
+        consumesStacks: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          '+15 percentage points CRIT DMG per Core Medal (max +45 pp). Crit-only bonus; does not alter base CRIT Rate. Usable at 0 Medals.',
+      },
+      {
+        effectType: 'RESOURCE_CONSUME',
+        target: 'SELF',
+        resourceId: 'OOO_CORE_MEDAL',
+        stackMechanicName: 'Core Medal',
+        consumesStacks: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Consumes all accumulated Core Medals after successful Ultimate execution. Ultimate never grants Core Medals.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.ooo.passiveSkill,
+    riderId: 'heisei_12_ooo',
+    formId: 'form_heisei_12_ooo_base',
+    skillName: 'Core Medal Resonance',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Gain 1 Core Medal (max 3) per successful Tora Claw (Basic) or Medajalibur Assault (Active) execution. Ultimate, DoT, and canceled attacks do not grant Medals. Each Medal adds +15 percentage points CRIT DMG to TaToBa Scanning Charge (max +45 pp). Temporary battle-only resource.',
+    iconAsset: null,
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'CONDITIONAL_EFFECT',
+        target: 'SELF',
+        resourceId: 'OOO_CORE_MEDAL',
+        stackMechanicName: 'Core Medal',
+        stackLimit: 3,
+        bonusCritDamagePointsPerStack: 15,
+        maxConditionalStacks: 3,
+        excludesDamageOverTime: true,
+        durationLabel: 'Temporary battle-only resource (0–3)',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Initial: 0, Max: 3. +1 per successful Basic or Active execution (multi-hit Active grants max 1). Ultimate/DoT/canceled attacks do not grant Medals. Not Energy, AP, or persistent progression.',
+      },
+    ],
+    passiveTrigger: 'ON_DAMAGE_DEALT',
+    activationConditions: [
+      'Successful Basic Attack (Tora Claw) or Active Skill (Medajalibur Assault) execution',
+      'Initial: 0, Max: 3 Core Medals',
+      'Ultimate, DoT, and canceled executions do not grant Medals',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 13. FOURZE (BASE STATES — SR TECH TANK) ----
+  {
+    skillId: BATCH_03_SKILL_IDS.fourze.basicAttack,
+    riderId: 'heisei_13_fourze',
+    formId: 'form_heisei_13_fourze_base',
+    skillName: 'Rocket Punch',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.fourze.activeSkill,
+    riderId: 'heisei_13_fourze',
+    formId: 'form_heisei_13_fourze_base',
+    skillName: 'Shield Module',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Grant every living ally (including Fourze) an individual Shield equal to 15% of Fourze’s Max HP for 8s (raw 262.5 at base HP 1750).',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'SHIELD',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'SHIELD',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.15,
+        scalingSource: 'CASTER_MAX_HP',
+        durationSeconds: 8,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Individual Shield per living ally (including Fourze) = 15% of Fourze’s Max HP (raw 262.5 at base HP 1750) for 8s.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.fourze.ultimateSkill,
+    riderId: 'heisei_13_fourze',
+    formId: 'form_heisei_13_fourze_base',
+    skillName: 'Rocket Drill Limit Break',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 350% DEF direct damage to a single enemy, then attempt to apply Taunt to all living enemies for 5s (100% base chance before EHR/ERES; source: Fourze).',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'ALL_ENEMIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'DEF',
+        scalingMultiplier: 3.5,
+        scalingSource: 'CASTER_DEF',
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'ALL_ENEMIES',
+        statusEffectId: 'TAUNT',
+        durationSeconds: 5,
+        activationProbability: 100,
+        appliesAfterDamage: true,
+        livingTargetsOnly: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Separate target group: attempts Taunt (5s, 100% base chance, source Fourze) against all living enemies after damage resolves.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.fourze.passiveSkill,
+    riderId: 'heisei_13_fourze',
+    formId: 'form_heisei_13_fourze_base',
+    skillName: 'Power of Friendship',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Team Aura: While Fourze is alive, increase DEF of all living allies (including Fourze) by 15%.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'TEAM_AURA',
+        target: 'ALL_ALLIES',
+        flatValue: 15,
+        durationLabel: 'While Fourze is alive',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        auraSourceBound: true,
+        modifierCategory: 'DEF_UP',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Non-stacking Team Aura granting +15% DEF while Fourze remains alive (Fourze base DEF 200 → 230).',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: [
+      'Fourze must remain alive',
+      'Applies to all living allies including Fourze',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 14. WIZARD (FLAME STYLE — SSR FORCE SUPPORT) ----
+  {
+    skillId: BATCH_03_SKILL_IDS.wizard.basicAttack,
+    riderId: 'heisei_14_wizard',
+    formId: 'form_heisei_14_wizard_base',
+    skillName: 'Flame Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.wizard.activeSkill,
+    riderId: 'heisei_14_wizard',
+    formId: 'form_heisei_14_wizard_base',
+    skillName: 'Magic Restoration',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Heal all living allies (including Wizard) for 12% of Wizard’s Max HP (raw 156 at base HP 1300) and independently cleanse 1 removable Debuff (provisional: oldest first). Does not revive; full-HP allies still receive Cleanse.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'HEAL',
+        target: 'ALL_ALLIES',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.12,
+        scalingSource: 'CASTER_MAX_HP',
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Heals each living ally (including Wizard) for 12% of Wizard’s Max HP (raw 156 at base HP 1300). No revive.',
+      },
+      {
+        effectType: 'CLEANSE',
+        target: 'ALL_ALLIES',
+        cleanseCount: 1,
+        cleansePriority: 'OLDEST_FIRST',
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Independently removes 1 removable Debuff (provisional oldest-first order). Applies even when ally is already at full HP.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.wizard.ultimateSkill,
+    riderId: 'heisei_14_wizard',
+    formId: 'form_heisei_14_wizard_base',
+    skillName: 'Strike Wizard',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 400% ATK direct damage to a single enemy, then grant all living allies (including Wizard) +30 percentage points Effect Resistance for 10s.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+      {
+        effectType: 'MODIFY_STAT',
+        target: 'ALL_ALLIES',
+        effectResistanceBonusPoints: 30,
+        durationSeconds: 10,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        appliesAfterDamage: true,
+        modifierCategory: 'EFFECT_RESISTANCE',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Separate target group: grants +30 percentage points Effect Resistance to all living allies (including Wizard) for 10s after damage resolves. Pending Status DB / runtime handler.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.wizard.passiveSkill,
+    riderId: 'heisei_14_wizard',
+    formId: 'form_heisei_14_wizard_base',
+    skillName: 'The Last Hope',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Death Prevention (1 shared team activation per battle): While Wizard is alive, the first time any living ally (including Wizard) would be defeated after Shield absorption, set their HP to 1 and heal them for 15% of the protected recipient’s Max HP. Consumes the shared activation; grants no invincibility, immunity, or revive.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DEATH_PREVENTION',
+        target: 'ALL_ALLIES',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.15,
+        scalingSource: 'RECIPIENT_MAX_HP',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        auraSourceBound: true,
+        durationLabel: '1 shared team activation per battle',
+        pendingRuntimeImplementation: true,
+        deathPreventionRules: {
+          sharedTeamScope: true,
+          maxActivationsPerBattle: 1,
+          initialAvailable: true,
+          resetsOnNewBattle: true,
+          persistentInPlayerSave: false,
+          requiresSourceAlive: true,
+          protectsCaster: true,
+          evaluationStage: 'AFTER_SHIELD_BEFORE_DEFEAT',
+          minimumHpOnSave: 1,
+          postSaveHealMaxHpFraction: 0.15,
+          healScalingSource: 'RECIPIENT_MAX_HP',
+          grantsInvincibility: false,
+          grantsStatusImmunity: false,
+          isRevive: false,
+          multiHitEvaluation: 'SEQUENTIAL_PER_HIT',
+          aoeEvaluation: 'DETERMINISTIC_ORDER',
+        },
+        applicationRule:
+          'Shared once-per-battle Death Prevention evaluated after Shield absorption and before Defeated state. Sets HP to 1, then heals 15% of recipient’s Max HP (e.g. 1000 max, 300 HP, 500 dmg → 1 + 150 = 151). Resets on new battle; not saved.',
+      },
+    ],
+    passiveTrigger: 'ON_ALLY_DAMAGE_RECEIVED',
+    activationConditions: [
+      'Wizard must remain alive',
+      'Shared team limit: 1 activation per battle (resets each battle)',
+      'Evaluated after Shield absorption and before Defeated state',
+      'Heals 15% of protected recipient’s Max HP (not Wizard’s)',
+      'Sequential per-hit evaluation; deterministic AoE order',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: 1,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 15. GAIM (ORANGE ARMS — SSR NATURE TANK) ----
+  {
+    skillId: BATCH_03_SKILL_IDS.gaim.basicAttack,
+    riderId: 'heisei_15_gaim',
+    formId: 'form_heisei_15_gaim_base',
+    skillName: 'Daidaimaru Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.gaim.activeSkill,
+    riderId: 'heisei_15_gaim',
+    formId: 'form_heisei_15_gaim_base',
+    skillName: 'Orange Armor Guard',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Grant Gaim +35% DEF and +25 percentage points Block Rate for 10s each. Does not create a Shield or apply Taunt.',
+    iconAsset: null,
+    targetType: 'SELF',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'SELF',
+        statusEffectId: 'DEF_UP',
+        flatValue: 35,
+        durationSeconds: 10,
+        activationProbability: 100,
+        modifierCategory: 'DEF_UP',
+        pendingRuntimeImplementation: true,
+        applicationRule: 'Self DEF Up (+35%) for 10s. No Shield or Taunt.',
+      },
+      {
+        effectType: 'MODIFY_STAT',
+        target: 'SELF',
+        blockRateBonusPoints: 25,
+        durationSeconds: 10,
+        activationProbability: 100,
+        modifierCategory: 'BLOCK_RATE',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Self Block Rate +25 percentage points for 10s. Pending Status DB / runtime handler.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.gaim.ultimateSkill,
+    riderId: 'heisei_15_gaim',
+    formId: 'form_heisei_15_gaim_base',
+    skillName: 'Orange Charge',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 250% DEF direct damage to all living enemies. Each Armor Stack adds +25% DEF scaling (max 5 stacks: 250/275/300/325/350/375% DEF). Snapshots Armor Stacks and effective DEF before consuming all stacks after successful execution; usable at 0 stacks.',
+    iconAsset: null,
+    targetType: 'ALL_ENEMIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'ALL_ENEMIES',
+        scalingStat: 'DEF',
+        scalingMultiplier: 2.5,
+        scalingSource: 'CASTER_DEF',
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        resourceId: 'GAIM_ARMOR_STACK',
+        stackMechanicName: 'Armor Stack',
+        perStackScalingMultiplier: 0.25,
+        maxConditionalStacks: 5,
+        maxAdditionalScalingMultiplier: 1.25,
+        conditionalMultiplierMode: 'ADDITIVE_TO_BASE_COEFFICIENT',
+        snapshotExecution: true,
+        consumesStacks: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          '250% DEF + 25% DEF per Armor Stack (max 5 → 375% DEF). Snapshots stacks & effective DEF; usable at 0 stacks. Raw base DEF 220: 0 stacks=550, 5 stacks=1031.25, 5 stacks + Guard=1320.',
+      },
+      {
+        effectType: 'RESOURCE_CONSUME',
+        target: 'SELF',
+        resourceId: 'GAIM_ARMOR_STACK',
+        stackMechanicName: 'Armor Stack',
+        consumesStacks: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Consumes all accumulated Armor Stacks after successful Ultimate execution.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_03_SKILL_IDS.gaim.passiveSkill,
+    riderId: 'heisei_15_gaim',
+    formId: 'form_heisei_15_gaim_base',
+    skillName: 'Unbreakable Samurai',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Gain 1 Armor Stack (max 5) per successful incoming direct attack ability execution (multi-hit grants max 1; DoT, canceled hits, and post-defeat hits do not grant stacks; non-retroactive). Each stack grants +5% DEF (max +25%). Temporary battle-only resource.',
+    iconAsset: null,
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'GAIM_ARMOR_STACK',
+        resourceAmount: 1,
+        stackMechanicName: 'Armor Stack',
+        stackLimit: 5,
+        perStackDefBonusPoints: 5,
+        maxConditionalStacks: 5,
+        excludesDamageOverTime: true,
+        durationLabel: 'Temporary battle-only resource (0–5)',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Initial: 0, Max: 5. +1 per incoming direct attack ability execution (multi-hit max 1). Each stack grants +5% DEF (max +25%). Non-retroactive; not granted after defeat.',
+      },
+    ],
+    passiveTrigger: 'ON_DAMAGE_RECEIVED',
+    activationConditions: [
+      'Successful incoming direct attack ability execution',
+      'Multi-hit enemy abilities grant at most 1 stack per execution',
+      'DoT, canceled hits, and hits after defeat do not grant stacks',
+      'Non-retroactive: gained stack applies after resolving hit',
+      'Initial: 0, Max: 5 Armor Stacks (+5% DEF each, max +25%)',
     ],
     internalCooldownSeconds: null,
     maximumActivations: null,
