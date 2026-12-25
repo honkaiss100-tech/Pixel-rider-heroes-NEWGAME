@@ -11,6 +11,7 @@ import {
 } from './combatState';
 import type { CombatSession, CombatUnit } from './combatState';
 import { BATTLE_LAYER_Z_INDEX } from './battleData';
+import DamageLabModal from './DamageLabModal';
 
 export interface CombatStateInspectorProps {
   session: CombatSession;
@@ -65,7 +66,7 @@ function SkillAvailabilityBadges({ unit }: { unit: CombatUnit }) {
 }
 
 /**
- * Developer-ONLY Combat State Inspector (Phase 04.3.1).
+ * Developer-ONLY Combat State Inspector (Phase 04.3.1 + 04.3.2 Damage Lab).
  * Strictly gated by `import.meta.env.DEV && debugMode` in BattleScreen.
  * Never mutates permanent player saves or triggers combat execution.
  */
@@ -75,6 +76,7 @@ export const CombatStateInspector = memo(function CombatStateInspector({
   onReinitialize,
 }: CombatStateInspectorProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [damageLabOpen, setDamageLabOpen] = useState(false);
 
   const actionOrder = useMemo(() => selectActionOrder(session), [session]);
   const playerTarget = useMemo(
@@ -88,6 +90,7 @@ export const CombatStateInspector = memo(function CombatStateInspector({
   const allUnits = useMemo(() => getAllCombatUnits(session), [session]);
 
   return (
+    <>
     <aside
       className={`combat-inspector ${collapsed ? 'combat-inspector-collapsed' : ''}`}
       style={{ zIndex: BATTLE_LAYER_Z_INDEX.debugOverlay + 1 }}
@@ -98,6 +101,14 @@ export const CombatStateInspector = memo(function CombatStateInspector({
           DEV COMBAT INSPECTOR
         </span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setDamageLabOpen(true)}
+            className="combat-inspector-btn border-[#D4B477] text-[#D4B477]"
+            title="Open Phase 04.3.2 Developer Damage Lab"
+          >
+            DAMAGE LAB
+          </button>
           <button
             type="button"
             onClick={onReinitialize}
@@ -278,6 +289,13 @@ export const CombatStateInspector = memo(function CombatStateInspector({
         </div>
       )}
     </aside>
+    {damageLabOpen && (
+      <DamageLabModal
+        sourceSession={session}
+        onClose={() => setDamageLabOpen(false)}
+      />
+    )}
+    </>
   );
 });
 

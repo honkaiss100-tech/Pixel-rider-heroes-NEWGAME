@@ -1,0 +1,1868 @@
+PIXEL RIDER HEROES
+
+PHASE 04.3.2 — DAMAGE CALCULATION ENGINE
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Implement a centralized, deterministic, extensible Damage Calculation Engine using the Combat State architecture established in Phase 04.3.1.
+
+The Damage Engine must become the authoritative damage calculation system for all future combat content, including:
+
+* Heisei Riders.
+* Reiwa Riders.
+* Future Showa Riders.
+* Villain Riders.
+* Boss Riders.
+* Basic Attacks.
+* Active Skills.
+* Ultimate Skills.
+* Passive Skills.
+* Multi-Hit attacks.
+* Damage Over Time.
+* True Damage.
+* Character-specific damage mechanics.
+
+The engine must support different character statistics, skill multipliers, elemental relationships, critical hits, defense penetration, block, damage modifiers, shield absorption, and HP resolution.
+
+This phase focuses exclusively on damage calculation, damage resolution, and developer testing.
+
+Do not implement automatic combat execution.
+
+Do not begin the next development phase.
+
+⸻
+
+02. EXISTING PROJECT PROTECTION
+
+Before implementation, inspect the actual existing project structure.
+
+Review:
+
+* Centralized Rider Database.
+* Centralized Skill Database.
+* Character Statistics.
+* Hybrid Form System.
+* Character Progression Data.
+* Team Formation System.
+* Battle Entry Snapshot.
+* Combat Session.
+* Combat Unit.
+* Combat State.
+* HP State Operations.
+* Action Timer Foundation.
+* Status Effect Schemas.
+* Existing Developer Debug Mode.
+* Existing Battle Screen.
+* Existing Battle Control.
+* Existing HP Bar components.
+
+Reuse the architecture implemented in Phase 04.3.1.
+
+Do not rebuild the game.
+
+Do not create duplicate character databases.
+
+Do not create duplicate skill databases.
+
+Do not introduce a second authoritative combat state.
+
+Preserve all existing:
+
+* Rider IDs.
+* Form IDs.
+* Skill IDs.
+* Character statistics.
+* Rarity assignments.
+* Element assignments.
+* Class assignments.
+* Skill multipliers.
+* Skill cooldowns.
+* Player ownership.
+* Character progression.
+* Saved Team Presets.
+
+Do not modify existing character balance values during this phase.
+
+If Phase 04.3.1 is incomplete, report the missing dependency and make only the minimal compatible corrections necessary for this phase.
+
+⸻
+
+03. APPROVED DAMAGE ENGINE SPECIFICATIONS
+
+Implement the following approved rules.
+
+DAMAGE VARIANCE
+
+* Fixed damage calculation.
+* No random damage variance.
+* Do not randomly multiply damage by 95–105%.
+* Do not randomly multiply damage by 90–110%.
+
+CRITICAL HIT
+
+* Critical chance is determined by CRIT Rate.
+* Critical damage is determined by CRIT DMG.
+* Multi-Hit attacks roll Critical independently for every Hit.
+
+BLOCK
+
+* Block chance is determined by the target’s Block Rate.
+* Successful Block reduces incoming eligible damage by 50%.
+* Critical and Block can occur simultaneously.
+* Multi-Hit attacks roll Block independently for every Hit.
+
+DAMAGE OVER TIME
+
+* Cannot critically hit.
+* Uses target DEF.
+* Cannot be blocked.
+
+TRUE DAMAGE
+
+* Ignores DEF.
+* Ignores elemental advantage and disadvantage.
+* Cannot critically hit.
+* Cannot be blocked.
+* Can be absorbed by Shield.
+
+DAMAGE STACKING
+
+* Modifiers within the same category stack additively.
+* Different modifier categories stack multiplicatively.
+
+OVERKILL
+
+* Display the full calculated damage.
+* Track actual HP loss separately.
+* HP must never become negative.
+
+These rules must be centralized and reusable.
+
+⸻
+
+04. DAMAGE ENGINE ARCHITECTURE
+
+Implement a modular architecture adapted to the existing project.
+
+Suggested conceptual modules:
+
+1. Damage Calculator.
+2. Element Resolver.
+3. Critical and Block Resolver.
+4. Damage Modifier Resolver.
+5. Damage Application Resolver.
+6. Developer Damage Lab.
+
+Suggested conceptual directory structure:
+
+combat/
+  damage/
+    damageTypes.ts
+    damageConfig.ts
+    damageCalculator.ts
+    elementResolver.ts
+    criticalBlockResolver.ts
+    damageModifierResolver.ts
+    damageApplicationResolver.ts
+    damageTests.ts
+
+These filenames are suggestions.
+
+Adapt them to existing project conventions.
+
+Do not unnecessarily reorganize working files.
+
+Avoid excessive abstraction and unnecessary dependencies.
+
+Prefer pure functions for calculation logic.
+
+Separate mathematical calculation from Combat State mutation.
+
+⸻
+
+05. DAMAGE CLASSIFICATION
+
+Support the following damage categories:
+
+* Direct Damage.
+* Damage Over Time.
+* True Damage.
+
+Multi-Hit must be represented as an ordered sequence of individual damage Hits rather than an incompatible standalone damage category.
+
+A Multi-Hit attack may contain multiple Direct Damage Hits.
+
+Prepare compatibility for future skills containing different damage categories within one ability.
+
+Suggested conceptual types:
+
+type DamageType =
+  | "direct"
+  | "damageOverTime"
+  | "true";
+type DamageSource =
+  | "basic"
+  | "active"
+  | "ultimate"
+  | "passive"
+  | "statusEffect";
+
+Reuse existing skill and status effect types where available.
+
+Do not change existing skill definitions unnecessarily.
+
+⸻
+
+06. STAT SCALING SYSTEM
+
+The Damage Engine must support multiple scaling sources.
+
+Supported scaling types:
+
+* ATK.
+* DEF.
+* Max HP.
+* Hybrid Scaling.
+* Explicit Flat Damage.
+
+Examples:
+
+ATK SCALING
+
+Kuuga Mighty Kick:
+
+500% ATK
+
+DEF SCALING
+
+Agito Rider Kick:
+
+300% DEF
+
+HYBRID SCALING
+
+Future example:
+
+150% ATK + 100% DEF
+
+MAX HP SCALING
+
+Future example:
+
+20% of attacker Max HP
+
+These examples demonstrate supported calculations.
+
+Do not add new abilities to existing characters.
+
+Use resolved Effective Stats from Combat State.
+
+Do not use unmodified database statistics when valid effective combat statistics are available.
+
+Suggested conceptual formula:
+
+rawDamage =
+  sumOfScalingComponents +
+  flatDamage;
+
+Each scaling component must explicitly identify its stat and multiplier.
+
+Do not apply the skill multiplier twice.
+
+⸻
+
+07. PERCENTAGE NORMALIZATION
+
+Establish one consistent internal percentage representation.
+
+Recommended internal representation:
+
+100% = 1.00
+25% = 0.25
+500% = 5.00
+150% CRIT DMG = 1.50
+
+Inspect the existing database format before implementation.
+
+If existing data stores percentages as whole numbers, normalize them through a centralized adapter.
+
+Do not rewrite existing database values unnecessarily.
+
+Prevent errors such as:
+
+* Treating 500% as ×500.
+* Treating 25% CRIT Rate as a probability of 25.
+* Treating 150% CRIT DMG as ×150.
+* Adding an extra ×1 to an already normalized critical multiplier.
+
+Use explicit conversion rules rather than guessing the format from numeric magnitude.
+
+⸻
+
+08. CENTRALIZED DAMAGE CONFIGURATION
+
+Create or extend a centralized combat configuration.
+
+Suggested conceptual configuration:
+
+const DAMAGE_CONFIG = {
+  defenseConstant: 100,
+  elementalAdvantage: 1.20,
+  elementalNeutral: 1.00,
+  elementalDisadvantage: 0.90,
+  blockMultiplier: 0.50,
+  minimumPositiveDamage: 1,
+  randomVarianceEnabled: false,
+};
+
+The Defense Constant of 100 is a provisional balancing baseline.
+
+Do not independently hardcode these constants in character-specific code.
+
+Preserve the ability to adjust combat balance from one centralized configuration.
+
+Do not modify existing character statistics to compensate for this formula.
+
+⸻
+
+09. DEFENSE CALCULATION
+
+Implement a diminishing returns defense formula.
+
+Approved formula:
+
+defenseMultiplier =
+  defenseConstant /
+  (defenseConstant + effectiveDefense);
+
+Default Defense Constant:
+
+100
+
+Examples:
+
+DEF 0   = 100% damage received
+DEF 50  = 66.67% damage received
+DEF 100 = 50% damage received
+DEF 200 = 33.33% damage received
+DEF 300 = 25% damage received
+DEF 500 = 16.67% damage received
+
+Defense must not produce:
+
+* Negative damage.
+* Division by zero.
+* Infinity.
+* NaN.
+
+Clamp effective target DEF to a minimum of zero for this phase.
+
+Do not introduce negative-defense amplification mechanics.
+
+True Damage must bypass this calculation.
+
+⸻
+
+10. DEFENSE PENETRATION
+
+Support percentage-based Defense Penetration.
+
+Formula:
+
+effectiveDefense =
+  Math.max(0, targetDefense) *
+  (1 - defensePenetration);
+
+Clamp Defense Penetration to:
+
+0%–100%
+
+Example:
+
+Target DEF: 200
+Defense Penetration: 25%
+Effective DEF: 150
+
+Support the existing Faiz Crimson Smash definition:
+
+480% ATK
+Ignore 25% target DEF
+
+Read the actual skill definition from the existing Skill Database.
+
+Do not create a separate hardcoded Faiz damage formula.
+
+Do not permanently reduce the target’s DEF when resolving penetration.
+
+Defense Penetration applies only to the relevant damage calculation.
+
+⸻
+
+11. ELEMENT ADVANTAGE SYSTEM
+
+Preserve the existing five-element system.
+
+ELEMENTS
+
+* FIRE.
+* WATER.
+* WIND.
+* LIGHT.
+* DARK.
+
+Approved relationships:
+
+FIRE > WIND
+WIND > WATER
+WATER > FIRE
+LIGHT > DARK
+DARK > LIGHT
+
+Approved multipliers:
+
+Advantage:     1.20
+Neutral:       1.00
+Disadvantage:  0.90
+
+Implement the complete elemental relationship matrix.
+
+Attacker / Target
+          FIRE  WATER WIND  LIGHT DARK
+FIRE      1.00  0.90  1.20  1.00  1.00
+WATER     1.20  1.00  0.90  1.00  1.00
+WIND      0.90  1.20  1.00  1.00  1.00
+LIGHT     1.00  1.00  1.00  1.00  1.20
+DARK      1.00  1.00  1.00  1.20  1.00
+
+LIGHT and DARK have mutual advantage.
+
+Same-element attacks are neutral.
+
+Do not introduce:
+
+* Element Resonance.
+* Same-element team bonuses.
+* Elemental immunity.
+* Additional elements.
+
+True Damage must use an elemental multiplier of 1.00.
+
+Use the actual resolved attacker and target elements, including valid Form overrides.
+
+⸻
+
+12. CRITICAL HIT SYSTEM
+
+Implement Critical Hit calculation.
+
+Use the attacker’s effective:
+
+* CRIT Rate.
+* CRIT DMG.
+
+Critical probability:
+
+criticalChance =
+  clamp(effectiveCritRate, 0, 1);
+
+Critical roll:
+
+isCritical =
+  randomValue < criticalChance;
+
+Critical multiplier:
+
+criticalMultiplier =
+  isCritical ? effectiveCritDamage : 1;
+
+Examples:
+
+CRIT Rate 25% = 25% chance
+CRIT DMG 150% = ×1.50
+CRIT DMG 200% = ×2.00
+CRIT DMG 250% = ×2.50
+
+CRIT Rate must be limited to 0–100%.
+
+Do not introduce an arbitrary maximum CRIT DMG cap.
+
+Validate CRIT DMG as finite and use a minimum valid multiplier of 1.00.
+
+Do not allow Critical Hit for:
+
+* Damage Over Time.
+* True Damage.
+* Explicitly non-critical damage effects.
+
+⸻
+
+13. TEMPORARY CRITICAL MODIFIERS
+
+Support temporary per-Hit or per-ability critical modifiers.
+
+Existing example:
+
+Faiz Sparkle Cut:
+
+230% ATK
+Additional 25 percentage points of CRIT Rate
+
+Example calculation:
+
+Base CRIT Rate: 20%
+Skill Bonus: +25 percentage points
+Effective CRIT Rate: 45%
+
+Do not calculate this as:
+
+20% × 1.25 = 25%
+
+Temporary critical modifiers must not permanently change character statistics.
+
+Do not implement skill execution or temporary buff duration during this phase.
+
+Only prepare the calculation interface.
+
+⸻
+
+14. BLOCK SYSTEM
+
+Implement the approved Block calculation.
+
+Block probability is determined by the target’s effective Block Rate.
+
+blockChance =
+  clamp(targetBlockRate, 0, 1);
+
+Successful Block:
+
+blockMultiplier = 0.50;
+
+Unsuccessful Block:
+
+blockMultiplier = 1.00;
+
+Block must reduce eligible incoming damage by 50%.
+
+Block must not completely negate damage.
+
+Block does not apply to:
+
+* Damage Over Time.
+* True Damage.
+* Explicitly unblockable damage effects.
+
+Do not introduce Dodge, Evasion, Parry, or Miss systems.
+
+Do not invent Block statistics for production characters.
+
+Use existing authoritative values or documented neutral defaults for optional missing modifiers.
+
+⸻
+
+15. CRITICAL AND BLOCK INTERACTION
+
+Critical Hit and Block must be independent.
+
+A single Hit may be:
+
+* Normal.
+* Critical.
+* Blocked.
+* Critical and Blocked.
+
+Example:
+
+Damage before Critical and Block: 400
+Normal:
+400
+Critical ×1.50:
+600
+Block ×0.50:
+200
+Critical + Block:
+400 × 1.50 × 0.50 = 300
+
+Store Critical and Block as separate result flags.
+
+Do not represent them as mutually exclusive states.
+
+Future combat feedback must be able to display both flags simultaneously.
+
+⸻
+
+16. RANDOM NUMBER GENERATOR
+
+Support an injectable random number generator.
+
+The Damage Engine must not depend exclusively on uncontrolled random calls.
+
+Suggested conceptual interface:
+
+interface CombatRandomSource {
+  next(): number;
+}
+
+Support:
+
+* Standard runtime randomness.
+* Seeded development randomness.
+* Fixed test randomness.
+* Explicit Critical and Block overrides in isolated developer tests.
+
+Critical and Block must use independent rolls.
+
+Random values must be within the valid probability range.
+
+Do not roll Critical or Block when the damage category does not permit that mechanic.
+
+Fixed Damage Variance means the raw damage formula is not randomly modified.
+
+Critical and Block remain probability-based.
+
+Do not add a separate damage variance roll.
+
+⸻
+
+17. DAMAGE MODIFIER SYSTEM
+
+Implement a reusable Damage Modifier Resolver.
+
+Support distinct modifier categories:
+
+* Damage Dealt Increase.
+* Damage Dealt Reduction.
+* Damage Received Increase.
+* Damage Received Reduction.
+* Skill-specific damage modifiers.
+* Conditional damage modifiers.
+
+Stat modifiers must be resolved into Effective Stats before damage calculation.
+
+Do not apply ATK or DEF modifiers twice.
+
+Approved stacking rules:
+
+* Modifiers in the same category are additive.
+* Different categories are multiplicative.
+
+Example:
+
+Damage Dealt Bonus A: +20%
+Damage Dealt Bonus B: +15%
+Combined Damage Dealt Bonus:
++35%
+Multiplier:
+1.35
+
+Example with a different category:
+
+Damage Dealt Bonus: +35%
+Damage Received Reduction: 20%
+Final modifier:
+1.35 × 0.80 = 1.08
+
+Prevent negative multipliers.
+
+Clamp reduction categories so they cannot reduce the multiplier below zero.
+
+Do not introduce undocumented caps for positive damage bonuses.
+
+⸻
+
+18. CONDITIONAL DAMAGE MODIFIERS
+
+Prepare support for existing character-specific conditions.
+
+Examples from the existing skill design:
+
+KUUGA — MIGHTY KICK
+
+* Additional 20% damage against a target affected by Burn.
+
+RYUKI — DRAGON CONTRACT
+
+* Additional 15% direct damage against targets affected by Burn.
+* Does not apply to Damage Over Time.
+
+BLADE — LIGHTNING BLAST
+
+* Additional scaling based on existing Rouse stacks.
+
+The Damage Engine should accept already-resolved conditional modifiers from a future skill execution system.
+
+Do not hardcode these character names into the mathematical Damage Calculator.
+
+Do not implement Burn application.
+
+Do not implement Passive Skill triggers.
+
+Do not implement Rouse stack accumulation or consumption.
+
+These mechanics will be executed by future skill systems.
+
+Preserve the exact existing skill definitions.
+
+⸻
+
+19. COMPLETE DAMAGE FORMULA
+
+Use the following conceptual formula for eligible Direct Damage:
+
+calculatedDamage =
+  rawDamage *
+  defenseMultiplier *
+  elementMultiplier *
+  criticalMultiplier *
+  blockMultiplier *
+  damageDealtIncreaseMultiplier *
+  damageDealtReductionMultiplier *
+  damageReceivedIncreaseMultiplier *
+  damageReceivedReductionMultiplier *
+  otherExplicitModifierMultipliers;
+
+Calculation order:
+
+1. Resolve effective statistics.
+2. Resolve scaling components.
+3. Calculate raw damage.
+4. Resolve Defense Penetration.
+5. Calculate Defense Multiplier.
+6. Resolve elemental relationship.
+7. Resolve Critical Hit.
+8. Resolve Block.
+9. Resolve damage modifiers.
+10. Calculate final damage.
+11. Round final damage.
+12. Resolve Shield absorption.
+13. Resolve actual HP loss.
+14. Resolve Overkill.
+15. Resolve resulting Life State.
+
+Keep calculation stages available in a development breakdown.
+
+Do not round every intermediate multiplier.
+
+⸻
+
+20. DAMAGE ROUNDING AND MINIMUM DAMAGE
+
+Round damage only once per individual Hit.
+
+Recommended rounding:
+
+roundedDamage = Math.round(calculatedDamage);
+
+For a valid positive damage effect:
+
+finalDamage =
+  Math.max(1, roundedDamage);
+
+However:
+
+* Explicit zero-damage effects must remain zero.
+* Damage fully negated by a valid zero multiplier must remain zero.
+* Invalid damage requests must not produce artificial minimum damage.
+* Non-damaging abilities must not cause 1 damage.
+
+The minimum positive damage rule applies before Shield absorption.
+
+Do not force HP loss to a minimum of 1 after Shield absorption.
+
+A fully absorbed Hit may result in zero HP loss.
+
+⸻
+
+21. MULTI-HIT DAMAGE SYSTEM
+
+Support ordered individual Hits within one ability.
+
+Existing example:
+
+BLADE — LIGHTNING SLASH
+
+Hit 1: 120% ATK
+Hit 2: 120% ATK
+Total base scaling: 240% ATK
+
+Every Hit must independently resolve:
+
+* Raw damage.
+* Defense.
+* Element.
+* Critical.
+* Block.
+* Damage modifiers.
+* Rounding.
+* Shield absorption.
+* Actual HP loss.
+* Overkill.
+
+Do not calculate one Critical result and apply it to every Hit.
+
+Do not multiply the total skill scaling by the Hit count again.
+
+Process Hits sequentially against the updated temporary target state.
+
+If the target becomes defeated:
+
+* Stop remaining Hits against that target.
+* Do not automatically retarget another enemy.
+* Do not create additional damage events against the defeated target.
+
+For future area attacks, resolve each valid target independently.
+
+Preserve one ability execution identifier across its individual Hits.
+
+This identifier will support future Passive Skills that trigger once per ability instead of once per Hit.
+
+⸻
+
+22. DAMAGE OVER TIME CALCULATION
+
+Prepare calculation support for Damage Over Time.
+
+Examples:
+
+* Burn.
+* Future Poison.
+* Future Bleed.
+
+Do not add new status effects to existing character skills.
+
+Approved DoT behavior:
+
+* Uses its explicitly defined scaling or flat damage.
+* Calculates target DEF.
+* Cannot critically hit.
+* Cannot be blocked.
+* Can be absorbed by Shield.
+
+Defense Penetration and elemental modifiers apply only when explicitly enabled by the relevant status effect definition.
+
+Do not automatically inherit all direct-attack modifiers.
+
+Do not apply direct-damage-only bonuses to DoT.
+
+Do not implement:
+
+* DoT tick timers.
+* Status duration progression.
+* Burn application.
+* Poison application.
+* Status stacking.
+* Automatic damage ticks.
+
+This phase provides only the mathematical calculation and test support.
+
+⸻
+
+23. TRUE DAMAGE CALCULATION
+
+Implement the approved True Damage category.
+
+True Damage must bypass:
+
+* Target DEF.
+* Defense Penetration calculations.
+* Element Advantage.
+* Element Disadvantage.
+* Critical Hit.
+* Block.
+
+Required multipliers:
+
+Defense Multiplier = 1.00
+Element Multiplier = 1.00
+Critical Multiplier = 1.00
+Block Multiplier = 1.00
+
+True Damage may use:
+
+* Explicit flat damage.
+* ATK scaling.
+* DEF scaling.
+* Max HP scaling.
+* Hybrid scaling.
+
+True Damage must still be absorbed by Shield.
+
+For this phase, ordinary Damage Dealt and Damage Received modifiers do not affect True Damage unless explicitly marked as compatible with True Damage.
+
+Keep this behavior configurable and documented.
+
+Do not add True Damage to existing Rider abilities without an existing definition.
+
+⸻
+
+24. SHIELD ABSORPTION
+
+Implement mathematical Shield absorption.
+
+Shield absorption occurs after final damage calculation and rounding.
+
+Suggested formula:
+
+shieldAbsorbed =
+  Math.min(availableShield, finalDamage);
+remainingShield =
+  availableShield - shieldAbsorbed;
+remainingDamage =
+  finalDamage - shieldAbsorbed;
+
+Example:
+
+Incoming Damage: 650
+Available Shield: 400
+Shield Absorbed: 400
+Remaining Shield: 0
+Damage directed to HP: 250
+
+All supported damage categories can be absorbed by Shield, including True Damage.
+
+Do not allow negative Shield values.
+
+Do not permanently modify character Max HP.
+
+Do not implement:
+
+* Shield creation abilities.
+* Shield duration.
+* Shield expiration.
+* Shield refresh rules.
+* Multiple Shield stacking policies.
+* Shield animations.
+* Production Shield UI.
+
+Reuse existing Shield state if available.
+
+Otherwise, use an isolated Shield input and result model compatible with the future Status Effect System.
+
+⸻
+
+25. HP DAMAGE RESOLUTION
+
+After Shield absorption, resolve actual HP loss.
+
+actualHpLoss =
+  Math.min(currentHp, remainingDamage);
+newHp =
+  Math.max(0, currentHp - actualHpLoss);
+
+Use the authoritative HP state operations established in Phase 04.3.1.
+
+Do not create separate HP state for the Damage Engine.
+
+When HP reaches zero:
+
+* Resolve Life State as defeated.
+* Disable future action eligibility.
+* Disable normal targeting eligibility.
+
+Do not remove the Combat Unit from session data.
+
+The mathematical Damage Calculator must not directly mutate Combat State.
+
+Only the authorized Damage Application Resolver may apply a validated result to Combat State.
+
+Do not implement automatic damage application during normal battle entry.
+
+⸻
+
+26. OVERKILL DAMAGE
+
+Track Overkill separately from actual HP loss.
+
+Example:
+
+Target HP: 100
+Calculated Damage: 500
+Shield: 0
+Displayed Damage: 500
+Actual HP Loss: 100
+Overkill Damage: 400
+Remaining HP: 0
+
+Formula:
+
+overkillDamage =
+  Math.max(
+    0,
+    finalDamage -
+    shieldAbsorbed -
+    actualHpLoss
+  );
+
+Approved future display behavior:
+
+displayDamage = finalDamage;
+
+Do not clamp the displayed damage number to the target’s remaining HP.
+
+Future healing, lifesteal, damage statistics, and Passive Skills must be able to distinguish:
+
+* Calculated Damage.
+* Shield Absorbed.
+* Actual HP Loss.
+* Overkill Damage.
+
+Do not implement lifesteal or battle statistics aggregation yet.
+
+⸻
+
+27. DAMAGE RESULT DATA MODEL
+
+Create a structured damage result.
+
+Suggested conceptual interface:
+
+interface DamageResult {
+  attackerBattleUnitId: string;
+  targetBattleUnitId: string;
+  abilityExecutionId?: string;
+  skillId?: string;
+  damageType: DamageType;
+  damageSource: DamageSource;
+  hitIndex: number;
+  rawDamage: number;
+  targetDefense: number;
+  effectiveDefense: number;
+  defenseMultiplier: number;
+  elementMultiplier: number;
+  elementRelationship:
+    | "advantage"
+    | "neutral"
+    | "disadvantage";
+  isCritical: boolean;
+  criticalMultiplier: number;
+  isBlocked: boolean;
+  blockMultiplier: number;
+  damageModifierMultiplier: number;
+  calculatedDamage: number;
+  displayDamage: number;
+  shieldBefore: number;
+  shieldAbsorbed: number;
+  shieldAfter: number;
+  hpBefore: number;
+  actualHpLoss: number;
+  hpAfter: number;
+  overkillDamage: number;
+  targetDefeated: boolean;
+}
+
+Adapt this structure to existing project conventions.
+
+Keep enough information to support future:
+
+* Combat feedback.
+* Damage numbers.
+* Passive Skill conditions.
+* Combat logs.
+* Battle statistics.
+* Debugging.
+* Replay-compatible event data.
+
+Do not implement complete replay or battle history systems.
+
+⸻
+
+28. DAMAGE REQUEST DATA MODEL
+
+Prepare a validated Damage Request interface.
+
+Suggested conceptual structure:
+
+interface DamageRequest {
+  attackerBattleUnitId: string;
+  targetBattleUnitId: string;
+  skillId?: string;
+  abilityExecutionId?: string;
+  damageType: DamageType;
+  damageSource: DamageSource;
+  scalingComponents: ScalingComponent[];
+  flatDamage?: number;
+  defensePenetration?: number;
+  criticalRateBonus?: number;
+  criticalDamageBonus?: number;
+  canCritical?: boolean;
+  canBlock?: boolean;
+  modifiers?: DamageModifier[];
+  hitIndex?: number;
+}
+
+Do not require character-specific formulas inside the Damage Calculator.
+
+Validate all inputs before calculation.
+
+True Damage and DoT restrictions must take precedence over incompatible request flags.
+
+A request must not enable Critical Hit for True Damage or DoT.
+
+⸻
+
+29. DAMAGE CALCULATION AND APPLICATION SEPARATION
+
+Separate these responsibilities:
+
+CALCULATE DAMAGE
+
+* Reads validated inputs.
+* Resolves mathematical results.
+* Does not mutate Combat State.
+* Returns a structured calculation result.
+
+RESOLVE DAMAGE APPLICATION
+
+* Resolves Shield.
+* Resolves actual HP loss.
+* Resolves Overkill.
+* Resolves resulting Life State.
+
+APPLY DAMAGE
+
+* Validates the current Combat Session.
+* Validates the target still exists.
+* Validates the target is eligible.
+* Applies the authorized state change once.
+* Returns the committed Damage Result.
+
+Do not allow the same calculated result to be applied twice.
+
+Do not apply stale results to a target whose HP or Shield state has changed.
+
+Use an atomic calculate-and-apply operation or equivalent validation strategy.
+
+During this phase, state-changing operations must be accessible only through isolated developer testing or automated tests.
+
+⸻
+
+30. TARGET VALIDATION
+
+Before applying damage, validate:
+
+* Combat Session exists.
+* Attacker exists when required.
+* Target exists.
+* Target is alive.
+* Target belongs to the correct Combat Session.
+* Required statistics are valid.
+* Damage request is valid.
+
+Normal attacks must not target allied units.
+
+Do not implement Friendly Fire.
+
+Do not implement automatic target selection beyond the existing targeting foundation.
+
+Future DoT calculations may use an explicitly preserved source snapshot if their original source is defeated.
+
+Do not implement status persistence behavior in this phase.
+
+⸻
+
+31. INVALID DATA SAFETY
+
+Handle invalid data safely.
+
+Examples:
+
+* Negative raw damage.
+* NaN statistics.
+* Infinite statistics.
+* Missing required scaling values.
+* Invalid percentage representation.
+* Unknown damage category.
+* Unknown elemental identifier.
+* Invalid target reference.
+* Defeated target.
+* Invalid Shield value.
+* Invalid HP state.
+
+Do not silently generate arbitrary production damage.
+
+Do not corrupt Combat State.
+
+Return a structured error or safe failure result.
+
+Report invalid required character data.
+
+Missing optional modifiers may use neutral values only when explicitly documented.
+
+⸻
+
+32. DEVELOPER DAMAGE LAB
+
+Extend the existing Developer Debug Mode.
+
+Create a lightweight development-only tool named:
+
+DAMAGE LAB
+
+The Damage Lab must use the actual centralized Damage Engine.
+
+Do not create a separate mathematical implementation for the debug UI.
+
+Support two testing modes.
+
+MODE A — CUSTOM TEST VALUES
+
+Allow developers to configure:
+
+* Attacker ATK.
+* Attacker DEF.
+* Attacker Max HP.
+* Target DEF.
+* Target Current HP.
+* Target Max HP.
+* Target Shield.
+* Attacker Element.
+* Target Element.
+* Skill Multiplier.
+* Damage Type.
+* Defense Penetration.
+* CRIT Rate.
+* CRIT DMG.
+* Block Rate.
+* Damage Dealt Bonus.
+* Damage Received Reduction.
+* Hit Count.
+* Random Seed.
+
+MODE B — EXISTING RIDER DATA
+
+Allow developers to select available Rider and skill definitions from the actual centralized databases.
+
+Resolve existing character statistics and skill scaling.
+
+Do not fabricate missing skill definitions.
+
+Display unsupported effects explicitly.
+
+Do not execute complete skills.
+
+⸻
+
+33. DAMAGE LAB CONTROLS
+
+Provide lightweight developer controls:
+
+* Calculate Damage.
+* Roll Hit.
+* Force Critical.
+* Force Block.
+* Reset.
+* Test Multi-Hit.
+* Preview Shield Absorption.
+* Preview Overkill.
+
+Force Critical and Force Block must remain development-only controls.
+
+They must respect damage category restrictions.
+
+Do not allow Force Critical to make True Damage or DoT critically hit.
+
+Custom test values must not overwrite production character statistics.
+
+Any optional Apply Test Damage control must operate on an isolated development session.
+
+Do not expose this functionality during normal gameplay.
+
+⸻
+
+34. DAMAGE LAB BREAKDOWN
+
+Display the actual calculation breakdown.
+
+Suggested presentation:
+
+PIXEL RIDER HEROES
+DEVELOPER DAMAGE LAB
+RAW DAMAGE             1500
+EFFECTIVE DEF           100
+DEFENSE MULTIPLIER     0.50
+ELEMENT MULTIPLIER     1.20
+CRITICAL MULTIPLIER    1.50
+BLOCK MULTIPLIER       0.50
+DAMAGE BONUS           1.20
+CALCULATED DAMAGE       810
+SHIELD ABSORBED         200
+ACTUAL HP LOSS          500
+OVERKILL DAMAGE         110
+REMAINING HP              0
+TARGET STATE       DEFEATED
+
+These numbers are an illustrative test case.
+
+Use actual calculated results in the implemented tool.
+
+For Multi-Hit testing, show:
+
+* Individual Hit results.
+* Individual Critical flags.
+* Individual Block flags.
+* Shield changes.
+* HP changes.
+* Total calculated damage.
+* Total actual HP loss.
+* Skipped Hits after defeat.
+
+⸻
+
+35. DAMAGE LAB VISUAL DESIGN
+
+Use the existing Premium Metallic Pixel design language.
+
+Visual direction:
+
+* Dark charcoal background.
+* Angular metallic panel edges.
+* Subtle gold accents.
+* Compact readable typography.
+* Lightweight layout.
+
+Recommended existing color palette:
+
+Background: #0C0E12
+Panel:      #181C24
+Border:     #303642
+Gold:       #D4B477
+Text:       #E8E9ED
+Critical:   #FFD064
+Block:      #75C8F5
+HP Damage:  #EF4444
+
+Use color and explicit labels together.
+
+Do not rely on color alone to communicate Critical, Block, or Defeated states.
+
+Do not add heavy animations.
+
+Do not create a new player-facing menu.
+
+⸻
+
+36. FUTURE COMBAT FEEDBACK COMPATIBILITY
+
+Prepare Damage Result data for future combat feedback.
+
+Future feedback categories:
+
+* Normal Damage.
+* Critical Hit.
+* Block.
+* Critical and Block.
+* Element Advantage.
+* Element Disadvantage.
+* True Damage.
+* Damage Over Time.
+* Shield Absorption.
+* Defeated.
+
+Do not implement production floating damage numbers yet.
+
+Do not add attack animations.
+
+Do not add hit flashes.
+
+Do not add screen shake.
+
+Do not add cinematic camera movement.
+
+The production feedback presentation will be developed in Phase 04.3.5.
+
+⸻
+
+37. EXISTING BATTLE UI PROTECTION
+
+Preserve all approved visual systems.
+
+Do not redesign:
+
+* Burning Church battlefield.
+* Battlefield Standard V1.0.
+* Triangle Formation.
+* Battle Chibi models.
+* Ground Anchor System.
+* Contact shadows.
+* Character perspective scale.
+* Premium Metallic Pixel HP Bars.
+* Element Icons.
+* Stage HUD.
+* Wave HUD.
+* Compact Seven Knights Re:BIRTH-inspired Battle Control.
+* Non-Chibi Full Art portraits.
+* Active and Ultimate skill icons.
+* Existing Skill Reservation controls.
+
+Do not implement the HSR-inspired Action Order UI yet.
+
+The normal Battle Screen must remain in its existing initialized static state.
+
+⸻
+
+38. PERFORMANCE REQUIREMENTS
+
+Keep the implementation lightweight.
+
+Use:
+
+* Pure calculation functions.
+* Small reusable utilities.
+* Centralized configuration.
+* Existing dependencies.
+* Existing Combat State.
+* Injectable randomness.
+* Deterministic test fixtures.
+
+Avoid:
+
+* New game engine dependencies.
+* Heavy simulation libraries.
+* Unnecessary global state.
+* Independent damage systems for each character.
+* Continuous rendering loops.
+* Large debug dependencies.
+* Runtime asset generation.
+
+Do not introduce:
+
+* Combat setInterval loops.
+* Combat requestAnimationFrame loops.
+* Automatic Basic Attack timers.
+* Automatic skill execution.
+
+Damage calculations should run only when explicitly requested.
+
+⸻
+
+39. VALIDATION TEST A — BASIC DAMAGE
+
+Test values:
+
+Attacker ATK: 300
+Skill Multiplier: 100%
+Target DEF: 100
+Element: Neutral
+Critical: No
+Block: No
+
+Expected:
+
+Raw Damage: 300
+Defense Multiplier: 0.50
+Final Damage: 150
+
+⸻
+
+40. VALIDATION TEST B — ELEMENT ADVANTAGE
+
+Use the same values as Test A.
+
+Advantage:
+
+150 × 1.20 = 180
+
+Disadvantage:
+
+150 × 0.90 = 135
+
+Neutral:
+
+150 × 1.00 = 150
+
+Test all 25 elemental relationships.
+
+Verify LIGHT and DARK mutual advantage.
+
+⸻
+
+41. VALIDATION TEST C — DEFENSE PENETRATION
+
+Test values:
+
+ATK: 300
+Skill Multiplier: 480%
+Target DEF: 200
+Defense Penetration: 25%
+Element: Neutral
+Critical: No
+Block: No
+
+Expected:
+
+Raw Damage: 1440
+Effective DEF: 150
+Defense Multiplier: 0.40
+Final Damage: 576
+
+Verify that the target’s permanent DEF remains unchanged.
+
+⸻
+
+42. VALIDATION TEST D — CRITICAL AND BLOCK
+
+Damage before Critical and Block:
+
+400
+
+Expected results:
+
+Normal: 400
+Critical at 150%: 600
+Block: 200
+Critical + Block: 300
+
+Verify independent Critical and Block flags.
+
+Test probability boundaries:
+
+CRIT Rate 0%
+CRIT Rate 100%
+Block Rate 0%
+Block Rate 100%
+
+⸻
+
+43. VALIDATION TEST E — MULTI-HIT
+
+Test values:
+
+ATK: 250
+Target DEF: 100
+Hit Count: 2
+Scaling per Hit: 120% ATK
+CRIT DMG: 150%
+
+Force:
+
+Hit 1: Normal
+Hit 2: Critical
+
+Expected:
+
+Hit 1: 150
+Hit 2: 225
+Total Calculated Damage: 375
+
+Verify independent Hit results.
+
+Verify that the same ability execution identifier is preserved.
+
+Test early target defeat and ensure remaining Hits against that target are skipped.
+
+⸻
+
+44. VALIDATION TEST F — DAMAGE OVER TIME
+
+Test values:
+
+Raw DoT Damage: 200
+Target DEF: 100
+Critical Rate: 100%
+Block Rate: 100%
+
+Expected:
+
+Defense Multiplier: 0.50
+Critical: False
+Block: False
+Final Damage: 100
+
+Use neutral elemental behavior unless explicitly enabled by the DoT definition.
+
+⸻
+
+45. VALIDATION TEST G — TRUE DAMAGE
+
+Test values:
+
+Raw True Damage: 500
+Target DEF: 1000
+CRIT Rate: 100%
+Block Rate: 100%
+Target Shield: 200
+Target HP: 1000
+
+Expected:
+
+Calculated Damage: 500
+Critical: False
+Block: False
+Shield Absorbed: 200
+Actual HP Loss: 300
+Remaining HP: 700
+
+Verify that elemental relationships do not affect True Damage.
+
+⸻
+
+46. VALIDATION TEST H — DAMAGE STACKING
+
+Test values:
+
+Base Resolved Damage: 1000
+Damage Dealt Bonus A: +20%
+Damage Dealt Bonus B: +15%
+Damage Received Reduction: 20%
+
+Expected:
+
+Damage Dealt Multiplier: 1.35
+Damage Received Multiplier: 0.80
+Final Damage:
+1000 × 1.35 × 0.80 = 1080
+
+Do not incorrectly calculate same-category bonuses multiplicatively.
+
+⸻
+
+47. VALIDATION TEST I — SHIELD ABSORPTION
+
+Test values:
+
+Calculated Damage: 650
+Target Shield: 400
+Target HP: 2000
+
+Expected:
+
+Shield Absorbed: 400
+Remaining Shield: 0
+Actual HP Loss: 250
+Remaining HP: 1750
+
+Also test:
+
+* Shield greater than incoming damage.
+* Shield equal to incoming damage.
+* Zero Shield.
+* Fully absorbed damage resulting in zero HP loss.
+
+⸻
+
+48. VALIDATION TEST J — OVERKILL
+
+Test values:
+
+Calculated Damage: 500
+Target HP: 100
+Target Shield: 0
+
+Expected:
+
+Displayed Damage: 500
+Actual HP Loss: 100
+Overkill Damage: 400
+Remaining HP: 0
+Life State: Defeated
+
+Verify that HP never becomes negative.
+
+⸻
+
+49. VALIDATION TEST K — COMPLETE DAMAGE PIPELINE
+
+Test values:
+
+Attacker ATK: 300
+Skill Multiplier: 500%
+Target DEF: 100
+Element Advantage: 120%
+CRIT DMG: 150%
+Critical: Yes
+Block: Yes
+Damage Dealt Bonus: 20%
+Target Shield: 200
+Target HP: 500
+
+Expected calculation:
+
+Raw Damage:
+300 × 5 = 1500
+After DEF:
+1500 × 0.50 = 750
+After Element:
+750 × 1.20 = 900
+After Critical:
+900 × 1.50 = 1350
+After Block:
+1350 × 0.50 = 675
+After Damage Bonus:
+675 × 1.20 = 810
+
+Expected resolution:
+
+Calculated Damage: 810
+Shield Absorbed: 200
+Actual HP Loss: 500
+Overkill Damage: 110
+Remaining HP: 0
+Target Defeated: True
+
+⸻
+
+50. ADDITIONAL VALIDATION
+
+Test:
+
+* DEF-based skill scaling.
+* Max HP-based skill scaling.
+* Hybrid scaling.
+* Percentage normalization.
+* Defense Penetration at 0% and 100%.
+* Critical Rate bonuses in percentage points.
+* Zero-damage requests.
+* Minimum positive damage.
+* Explicit 100% damage reduction.
+* Invalid HP values.
+* Invalid DEF values.
+* Invalid damage requests.
+* Missing required statistics.
+* Missing skill definitions.
+* Deterministic seeded randomness.
+* Repeated calculation without state mutation.
+* Prevention of duplicate damage application.
+* Prevention of stale damage application.
+* Permanent player data protection.
+
+Do not report a test as passed unless it was actually performed.
+
+⸻
+
+51. STRICT DEVELOPMENT BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Automatic Basic Attacks.
+* Running Action Timers.
+* Combat Scheduler.
+* Actual Active Skill execution.
+* Actual Ultimate Skill execution.
+* Passive Skill triggers.
+* Status Effect application.
+* Burn ticks.
+* Shock execution.
+* Taunt execution.
+* Shield creation abilities.
+* Healing abilities.
+* Lifesteal.
+* Skill Cooldown progression.
+* Skill Reservation execution.
+* HSR Action Order UI.
+* Enemy AI.
+* Auto Battle AI.
+* Floating Damage Numbers.
+* Attack animations.
+* Character movement.
+* Hit effects.
+* Cinematic camera changes.
+* Battle result screens.
+* Battle rewards.
+* New playable Riders.
+* New character progression systems.
+
+Do not modify existing rarity, element, class, or skill assignments.
+
+Do not begin Phase 04.3.3.
+
+⸻
+
+52. ACCEPTANCE CRITERIA
+
+Phase 04.3.2 is complete when:
+
+1. One centralized Damage Engine exists.
+2. Existing Combat State is reused.
+3. Existing character statistics are preserved.
+4. ATK scaling works.
+5. DEF scaling works.
+6. Max HP scaling works.
+7. Hybrid scaling works.
+8. Defense calculation works.
+9. Defense Penetration works.
+10. All elemental relationships are correct.
+11. Critical calculation works.
+12. Block calculation works.
+13. Critical and Block can occur simultaneously.
+14. Multi-Hit Critical rolls independently.
+15. Multi-Hit Block rolls independently.
+16. Damage Over Time calculation works.
+17. True Damage calculation works.
+18. Same-category damage modifiers stack additively.
+19. Different categories stack multiplicatively.
+20. Shield absorption works.
+21. Overkill is tracked separately.
+22. HP remains within valid bounds.
+23. Defeated state resolves correctly.
+24. Damage calculations do not mutate permanent data.
+25. Invalid requests are handled safely.
+26. Seeded testing is supported.
+27. Developer Damage Lab uses the actual Damage Engine.
+28. Existing Battle UI remains intact.
+29. No automatic combat has been introduced.
+30. The project remains stable and lightweight.
+
+⸻
+
+53. FINAL DEVELOPMENT REPORT
+
+After implementation, run available build and test commands.
+
+Provide a concise development report containing:
+
+1. Modified files.
+2. Reused Combat State components.
+3. Damage Engine architecture.
+4. Centralized configuration.
+5. Percentage normalization approach.
+6. Defense calculation.
+7. Element Resolver.
+8. Critical and Block Resolver.
+9. Damage Modifier Resolver.
+10. Multi-Hit support.
+11. DoT calculation.
+12. True Damage calculation.
+13. Shield absorption.
+14. HP resolution.
+15. Overkill handling.
+16. Developer Damage Lab.
+17. Validation test results.
+18. Build results.
+19. Missing data or dependencies.
+20. Remaining limitations.
+
+Identify all temporary test values.
+
+Report any provisional balance constants.
+
+Provide screenshots of the Damage Lab if supported.
+
+Do not claim successful compilation or testing unless verified.
+
+Do not begin the next phase automatically.
+
+⸻
+
+FINAL DEVELOPMENT PRIORITIES
+
+1. Preserve project stability.
+2. Preserve player saves.
+3. Preserve existing character balance.
+4. Establish one authoritative Damage Engine.
+5. Ensure deterministic mathematical calculations.
+6. Support flexible skill scaling.
+7. Implement approved elemental relationships.
+8. Implement independent Critical and Block.
+9. Implement Multi-Hit calculation.
+10. Implement Shield and HP resolution.
+11. Preserve accurate Overkill information.
+12. Provide a reliable Developer Damage Lab.
+13. Keep automatic combat execution outside this phase.
+
+Continue the existing PIXEL RIDER HEROES project.
+
+Do not rebuild the game.
+
+END OF PHASE 04.3.2 MASTER PROMPT.

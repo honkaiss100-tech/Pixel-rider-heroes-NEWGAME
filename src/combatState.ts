@@ -228,6 +228,7 @@ export interface CombatUnit {
   readonly effectiveStats: CombatStats;
   readonly maxHp: number;
   readonly currentHp: number;
+  readonly currentShield?: number;
   readonly lifeState: CombatLifeState;
   readonly actionTimer: ActionTimerState;
   readonly skills: CombatSkillReferences;
@@ -753,6 +754,56 @@ export function setUnitCurrentHp(
   };
 }
 
+export function clampShield(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.round(value));
+}
+
+export function getUnitCurrentShield(unit: CombatUnit): number {
+  return clampShield(unit.currentShield ?? 0);
+}
+
+/**
+ * Safe immutable Shield setter on the authoritative CombatSession.
+ * Always clamps Shield >= 0. Never modifies Max HP or permanent data.
+ */
+export function setUnitCurrentShield(
+  session: CombatSession,
+  battleUnitId: string,
+  nextShield: number
+): CombatSession {
+  const clampedShield = clampShield(nextShield);
+  const updateList = (units: readonly CombatUnit[]): readonly CombatUnit[] => {
+    let changed = false;
+    const mapped = units.map((unit) => {
+      if (unit.battleUnitId !== battleUnitId) return unit;
+      if (getUnitCurrentShield(unit) === clampedShield && unit.currentShield === clampedShield) {
+        return unit;
+      }
+      changed = true;
+      return {
+        ...unit,
+        currentShield: clampedShield,
+      };
+    });
+    return changed ? mapped : units;
+  };
+
+  const nextPlayers = updateList(session.playerUnits);
+  const nextEnemies = updateList(session.enemyUnits);
+  if (nextPlayers === session.playerUnits && nextEnemies === session.enemyUnits) {
+    return session;
+  }
+
+  return {
+    ...session,
+    playerUnits: nextPlayers,
+    enemyUnits: nextEnemies,
+  };
+}
+
 /**
  * Convenience helper for Developer Debug Mode inspector (100% / 50% / 20% / 0%).
  */
@@ -1237,6 +1288,7 @@ export function initializeCombatSessionFromSnapshot(
       effectiveStats,
       maxHp,
       currentHp: maxHp,
+      currentShield: 0,
       lifeState: 'alive',
       actionTimer,
       skills,
@@ -1377,6 +1429,7 @@ export function initializeCombatSessionFromSnapshot(
         effectiveStats,
         maxHp,
         currentHp: maxHp,
+        currentShield: 0,
         lifeState: 'alive',
         actionTimer,
         skills,

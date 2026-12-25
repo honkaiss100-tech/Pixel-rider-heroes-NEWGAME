@@ -5303,3 +5303,232 @@
   border-color: #d4b477;
   color: #d4b477;
 }
+
+/* Dev-only Phase 04.3.2 Damage Lab Modal */
+.damage-lab-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background-color: rgba(6, 8, 12, 0.84);
+  pointer-events: auto;
+}
+
+.damage-lab-modal {
+  width: min(1040px, 100%);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #d4b477;
+  background-color: #0c0e12;
+  color: #e8e9ed;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.86);
+  overflow: hidden;
+}
+
+.damage-lab-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #303642;
+  background-color: #181c24;
+}
+
+.damage-lab-mode-bar {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #303642;
+  background-color: #12161d;
+}
+
+.damage-lab-tab {
+  padding: 5px 10px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  color: #9299a6;
+  font-family: var(--font-pixel);
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.damage-lab-tab:hover {
+  border-color: #d4b477;
+  color: #e8e9ed;
+}
+
+.damage-lab-tab.is-active {
+  border-color: #d4b477;
+  background-color: #181c24;
+  color: #d4b477;
+}
+
+.damage-lab-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 10px;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .damage-lab-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.damage-lab-panel {
+  border: 1px solid #303642;
+  background-color: #181c24;
+  padding: 10px;
+  min-width: 0;
+}
+
+.damage-lab-section-title {
+  font-family: var(--font-pixel);
+  font-size: 7.5px;
+  letter-spacing: 0.06em;
+  color: #d4b477;
+  margin-bottom: 6px;
+}
+
+.damage-lab-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+@media (max-width: 960px) {
+  .damage-lab-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.damage-lab-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9.5px;
+  color: #9299a6;
+}
+
+.damage-lab-field input,
+.damage-lab-field select {
+  width: 100%;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  color: #e8e9ed;
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+.damage-lab-field input:focus,
+.damage-lab-field select:focus {
+  outline: none;
+  border-color: #d4b477;
+}
+
+.damage-lab-field input:disabled,
+.damage-lab-field select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.damage-lab-info-box {
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  padding: 6px 8px;
+}
+
+.damage-lab-btn {
+  padding: 5px 9px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  color: #e8e9ed;
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.damage-lab-btn:hover {
+  border-color: #d4b477;
+  color: #d4b477;
+}
+
+.damage-lab-btn-gold {
+  border-color: #d4b477;
+  background-color: #261f12;
+  color: #ffd064;
+}
+
+.damage-lab-btn-gold:hover {
+  background-color: #362c18;
+  color: #fff2cc;
+}
+
+.damage-lab-btn-danger {
+  border-color: #ef4444;
+  background-color: #261114;
+  color: #fca5a5;
+}
+
+.damage-lab-btn-danger:hover {
+  background-color: #3a171c;
+  color: #ffffff;
+}
+
+.damage-lab-mini-btn {
+  padding: 2px 6px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  color: #e8e9ed;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.damage-lab-mini-btn:hover {
+  border-color: #d4b477;
+  color: #d4b477;
+}
+
+.damage-lab-breakdown-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  padding: 8px 10px;
+}
+
+.damage-lab-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: #9299a6;
+}
+
+.damage-lab-tag {
+  margin-left: 4px;
+  padding: 1px 4px;
+  border: 1px solid #303642;
+  background-color: #181c24;
+  font-size: 8px;
+}
+
+.damage-lab-hit-row {
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  padding: 5px 8px;
+}
+
