@@ -69,31 +69,54 @@ import type {
   TeamPosition,
 } from './teamFormation';
 
+import type { DamageResult } from './combat/damage/damageTypes';
+
 // =============================================================================
 // CENTRALIZED COMBAT CONFIGURATION
 // =============================================================================
 
 /**
- * Provisional combat timing configuration.
- * Formula: attackIntervalSeconds = actionIntervalCoefficient / effectiveSPD
- * Examples: SPD 75 -> 4s, SPD 100 -> 3s, SPD 120 -> 2.5s, SPD 150 -> 2s, SPD 200 -> 1.5s
+ * Centralized combat timing configuration (milliseconds internally).
+ * Formula:
+ *   actionIntervalSeconds = actionIntervalConstant / effectiveSPD
+ *   actionIntervalMs      = (actionIntervalConstant * 1000) / effectiveSPD
+ *
+ * Examples:
+ *   SPD 50  = 6000ms
+ *   SPD 75  = 4000ms
+ *   SPD 100 = 3000ms
+ *   SPD 125 = 2400ms
+ *   SPD 150 = 2000ms
+ *   SPD 200 = 1500ms
+ *   SPD 250 = 1200ms
+ *   SPD 300 = 1000ms
+ *
+ * Provisional balancing baseline: actionIntervalConstant = 300.
+ * Approved temporary Basic Attack timing standard: 600ms (200/100/300).
  */
 export const COMBAT_TIMING_CONFIG = {
   actionIntervalCoefficient: 300,
+  actionIntervalConstant: 300,
+  basicAttackDurationMs: 600,
+  windupDurationMs: 200,
+  hitPhaseDurationMs: 100,
+  recoveryDurationMs: 300,
+  openingDurationMs: 1000,
+  simulationStepMs: 50,
+  maxCatchUpStepsPerTick: 6,
+  maxSameTimestampTransitions: 16,
+  supportedBattleSpeeds: [1, 2] as readonly BattleSpeedMode[],
+  battleTimeLimitMs: null as number | null,
+  maxCombatLogEntries: 100,
+  defeatFadeDurationMs: 250,
   /** Tie-breaking tolerance for deterministic remainingSeconds comparisons. */
   readinessEpsilon: 1e-9,
+  /** Millisecond comparison tolerance for floating-point timestamps. */
+  timestampEpsilonMs: 1e-4,
 } as const;
 
 /**
- * Future timer progression contract (documented for Phase 04.3.3 — inactive now):
- *  - While one primary action executes, other eligible alive units continue accumulating elapsedSeconds.
- *  - Units reaching remainingSeconds <= 0 mark isReady = true and wait for isActionLocked === false.
- *  - Ready units must NOT queue duplicate Basic Attack requests.
- *  - Defeated units stop accumulating actionable readiness.
- *  - Deterministic selection tie-break order:
- *      1) Earliest readiness (smallest remainingSeconds)
- *      2) Higher effectiveStats.speed
- *      3) Stable battleUnitId (lexicographic)
+ * Approved sequential action scheduling rules (active in Phase 04.3.3).
  */
 export const FUTURE_ACTION_SCHEDULER_RULES = {
   singlePrimaryActionOnly: true,
@@ -143,6 +166,24 @@ export type CombatPosition = 'front' | 'rearUpper' | 'rearLower';
 
 export type CombatLifeState = 'alive' | 'defeated';
 
+export type CombatSessionPhase =
+  | 'initializing'
+  | 'opening'
+  | 'running'
+  | 'finished'
+  | 'disposed';
+
+export type BattleOutcome = 'victory' | 'defeat' | 'draw';
+
+export type ActionState = 'waiting' | 'ready' | 'executing' | 'inactive';
+
+export type ActiveActionPhase =
+  | 'windup'
+  | 'hit'
+  | 'recovery'
+  | 'completed'
+  | 'cancelled';
+
 export type BattleLifecycleStatus =
   | 'INITIALIZING'
   | 'READY'
@@ -150,6 +191,7 @@ export type BattleLifecycleStatus =
   | 'PAUSED'
   | 'VICTORY'
   | 'DEFEAT'
+  | 'DRAW'
   | 'ABORTED'
   | 'ERROR';
 
@@ -159,6 +201,21 @@ export type BattleLifecycleStatus =
  *  Advanced: effectHitRate, effectResistance, blockRate, healingBonus
  */
 export type CombatStats = RiderStats;
+
+/**
+ * Authoritative millisecond timestamp-based action timing state (Phase 04.3.3).
+ * Remaining wait time is derived from (nextReadyAtMs - session.simulationTimeMs).
+ * Kept strictly separate from Life State.
+ */
+export interface UnitActionTiming {
+  readonly actionState: ActionState;
+  readonly actionIntervalMs: number;
+  readonly nextReadyAtMs: number | null;
+  readonly readySinceMs: number | null;
+  readonly lastActionStartedAtMs: number | null;
+  readonly lastActionCompletedAtMs: number | null;
+  readonly completedActionCount: number;
+}
 
 export interface ActionTimerState {
   /** Authoritative calculated interval: 300 / effectiveStats.speed */
@@ -231,6 +288,7 @@ export interface CombatUnit {
   readonly currentShield?: number;
   readonly lifeState: CombatLifeState;
   readonly actionTimer: ActionTimerState;
+  readonly actionTiming: UnitActionTiming;
   readonly skills: CombatSkillReferences;
   readonly statusEffects: readonly CombatStatusEffect[];
   readonly assets: CombatAssetReferences;
@@ -246,7 +304,24 @@ export interface CombatAction {
   readonly actionType: CombatActionType;
   readonly skillId: string | null;
   readonly targetBattleUnitIds: readonly string[];
-  readonly lifecycle: 'PENDING' | 'STARTED' | 'RESOLVING' | 'COMPLETED';
+  readonly lifecycle: 'PENDING' | 'STARTED' | 'RESOLVING' | 'COMPLETED' | 'CANCELLED';
+}
+
+export interface ActiveCombatAction {
+  readonly actionId: string;
+  readonly combatSessionId: string;
+  readonly actorBattleUnitId: string;
+  readonly targetBattleUnitId: string;
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly actionType: 'basic';
+  readonly startedAtMs: number;
+  readonly hitAtMs: number;
+  readonly recoveryAtMs: number;
+  readonly completesAtMs: number;
+  readonly phase: ActiveActionPhase;
+  readonly damageApplied: boolean;
+  readonly cancellationReason?: string;
 }
 
 export interface CombatActionControllerState {
@@ -254,10 +329,35 @@ export interface CombatActionControllerState {
   readonly isActionLocked: boolean;
 }
 
+export type CombatEventType =
+  | 'BATTLE_INITIALIZED'
+  | 'BATTLE_OPENING_STARTED'
+  | 'BATTLE_STARTED'
+  | 'UNIT_READY'
+  | 'ACTION_STARTED'
+  | 'ACTION_HIT'
+  | 'DAMAGE_APPLIED'
+  | 'ACTION_COMPLETED'
+  | 'ACTION_CANCELLED'
+  | 'UNIT_DEFEATED'
+  | 'BATTLE_PAUSED'
+  | 'BATTLE_RESUMED'
+  | 'BATTLE_SPEED_CHANGED'
+  | 'BATTLE_FINISHED';
+
 export interface CombatEventRecord {
   readonly eventId: string;
+  readonly sessionId?: string;
   readonly timestampSeconds: number;
-  readonly type: string;
+  readonly timestampMs?: number;
+  readonly type: CombatEventType | string;
+  readonly actorBattleUnitId?: string;
+  readonly targetBattleUnitId?: string;
+  readonly actionId?: string;
+  readonly skillId?: string;
+  readonly outcome?: BattleOutcome;
+  readonly damageResult?: DamageResult;
+  readonly message?: string;
   readonly payload?: Readonly<Record<string, unknown>>;
 }
 
@@ -295,10 +395,19 @@ export interface CombatSession {
   readonly presetName: string | null;
   readonly createdAt: number;
   readonly status: BattleLifecycleStatus;
+  readonly phase: CombatSessionPhase;
   readonly elapsedSimulationTime: number;
+  readonly simulationTimeMs: number;
+  readonly openingRemainingMs: number;
+  readonly openingCompleted: boolean;
+  readonly battleOutcome: BattleOutcome | null;
+  readonly terminalAtMs: number | null;
   readonly battleSpeed: BattleSpeedMode;
   readonly isPaused: boolean;
   readonly actionController: CombatActionControllerState;
+  readonly activeAction: ActiveCombatAction | null;
+  readonly actionSequence: number;
+  readonly eventSequence: number;
   readonly playerUnits: readonly CombatUnit[];
   readonly enemyUnits: readonly CombatUnit[];
   readonly events: readonly CombatEventRecord[];
@@ -480,14 +589,26 @@ export function createBattleUnitId(
 }
 
 /**
- * Pure calculation of Action Interval from effective SPD.
+ * Pure calculation of Action Interval in seconds from effective SPD.
  * Returns null if SPD is not finite or <= 0 (caller must raise diagnostic error).
  */
 export function calculateActionIntervalSeconds(effectiveSpd: number): number | null {
   if (typeof effectiveSpd !== 'number' || !Number.isFinite(effectiveSpd) || effectiveSpd <= 0) {
     return null;
   }
-  return COMBAT_TIMING_CONFIG.actionIntervalCoefficient / effectiveSpd;
+  return COMBAT_TIMING_CONFIG.actionIntervalConstant / effectiveSpd;
+}
+
+/**
+ * Pure calculation of Action Interval in milliseconds from effective SPD.
+ * Formula: (300 * 1000) / effectiveSPD = 300000 / effectiveSPD
+ * Returns null if SPD is missing, non-finite, zero, or negative.
+ */
+export function calculateActionIntervalMs(effectiveSpd: number): number | null {
+  if (typeof effectiveSpd !== 'number' || !Number.isFinite(effectiveSpd) || effectiveSpd <= 0) {
+    return null;
+  }
+  return (COMBAT_TIMING_CONFIG.actionIntervalConstant * 1000) / effectiveSpd;
 }
 
 /**
@@ -509,7 +630,71 @@ export function createActionTimerState(
 }
 
 /**
- * Opening action rule: wait for the first Action Timer (elapsed = 0, ready = false).
+ * Derives legacy ActionTimerState (seconds) from authoritative UnitActionTiming (ms).
+ */
+export function deriveActionTimerFromTiming(
+  timing: UnitActionTiming,
+  simulationTimeMs: number
+): ActionTimerState {
+  const intervalSeconds = timing.actionIntervalMs / 1000;
+  if (timing.actionState === 'inactive') {
+    return {
+      intervalSeconds,
+      elapsedSeconds: 0,
+      remainingSeconds: intervalSeconds,
+      isReady: false,
+    };
+  }
+  if (timing.actionState === 'ready') {
+    return {
+      intervalSeconds,
+      elapsedSeconds: intervalSeconds,
+      remainingSeconds: 0,
+      isReady: true,
+    };
+  }
+  if (timing.actionState === 'executing') {
+    return {
+      intervalSeconds,
+      elapsedSeconds: 0,
+      remainingSeconds: 0,
+      isReady: false,
+    };
+  }
+  const remainingMs =
+    timing.nextReadyAtMs !== null
+      ? Math.max(0, timing.nextReadyAtMs - simulationTimeMs)
+      : timing.actionIntervalMs;
+  const remainingSeconds = remainingMs / 1000;
+  const elapsedSeconds = Math.max(0, intervalSeconds - remainingSeconds);
+  return {
+    intervalSeconds,
+    elapsedSeconds,
+    remainingSeconds,
+    isReady: false,
+  };
+}
+
+/**
+ * Derives remaining wait time in milliseconds from the authoritative simulation clock.
+ * Ready, executing, and inactive units return 0 (no negative backlog).
+ */
+export function getUnitRemainingWaitMs(
+  unit: CombatUnit,
+  simulationTimeMs: number
+): number {
+  if (
+    unit.lifeState === 'defeated' ||
+    unit.actionTiming.actionState !== 'waiting' ||
+    unit.actionTiming.nextReadyAtMs === null
+  ) {
+    return 0;
+  }
+  return Math.max(0, unit.actionTiming.nextReadyAtMs - simulationTimeMs);
+}
+
+/**
+ * Opening action rule: wait for the full initial Action Interval (no immediate attacks).
  */
 export function createInitialActionTimer(effectiveSpd: number): ActionTimerState | null {
   const intervalSeconds = calculateActionIntervalSeconds(effectiveSpd);
@@ -517,6 +702,22 @@ export function createInitialActionTimer(effectiveSpd: number): ActionTimerState
     return null;
   }
   return createActionTimerState(intervalSeconds, 0);
+}
+
+export function createInitialActionTiming(effectiveSpd: number): UnitActionTiming | null {
+  const intervalMs = calculateActionIntervalMs(effectiveSpd);
+  if (intervalMs === null) {
+    return null;
+  }
+  return {
+    actionState: 'waiting',
+    actionIntervalMs: intervalMs,
+    nextReadyAtMs: intervalMs,
+    readySinceMs: null,
+    lastActionStartedAtMs: null,
+    lastActionCompletedAtMs: null,
+    completedActionCount: 0,
+  };
 }
 
 // =============================================================================
@@ -732,10 +933,28 @@ export function setUnitCurrentHp(
         return unit;
       }
       changed = true;
+      const nextActionTiming: UnitActionTiming =
+        nextLifeState === 'defeated'
+          ? {
+              ...unit.actionTiming,
+              actionState: 'inactive',
+              nextReadyAtMs: null,
+              readySinceMs: null,
+            }
+          : unit.actionTiming.actionState === 'inactive'
+            ? {
+                ...unit.actionTiming,
+                actionState: 'waiting',
+                nextReadyAtMs: session.simulationTimeMs + unit.actionTiming.actionIntervalMs,
+                readySinceMs: null,
+              }
+            : unit.actionTiming;
       return {
         ...unit,
         currentHp: clampedHp,
         lifeState: nextLifeState,
+        actionTiming: nextActionTiming,
+        actionTimer: deriveActionTimerFromTiming(nextActionTiming, session.simulationTimeMs),
       };
     });
     return changed ? mapped : units;
@@ -852,11 +1071,13 @@ export function setSessionPaused(
 }
 
 export function abortCombatSession(session: CombatSession): CombatSession {
-  if (session.status === 'ABORTED') return session;
+  if (session.status === 'ABORTED' && session.phase === 'disposed') return session;
   return {
     ...session,
-    status: 'ABORTED',
+    status: session.battleOutcome ? session.status : 'ABORTED',
+    phase: 'disposed',
     isPaused: true,
+    activeAction: null,
     actionController: {
       currentAction: null,
       isActionLocked: false,
@@ -1012,13 +1233,22 @@ function buildErrorSession(
     presetName: snapshot?.presetName ?? null,
     createdAt: Date.now(),
     status: 'ERROR',
+    phase: 'disposed',
     elapsedSimulationTime: 0,
+    simulationTimeMs: 0,
+    openingRemainingMs: 0,
+    openingCompleted: false,
+    battleOutcome: null,
+    terminalAtMs: null,
     battleSpeed: 1,
     isPaused: true,
     actionController: {
       currentAction: null,
       isActionLocked: false,
     },
+    activeAction: null,
+    actionSequence: 0,
+    eventSequence: 0,
     playerUnits: [],
     enemyUnits: [],
     events: [],
@@ -1192,8 +1422,11 @@ export function initializeCombatSessionFromSnapshot(
     const baseStats = cloneCombatStats(statSource);
     const effectiveStats = cloneCombatStats(baseStats);
     const maxHp = Math.round(baseStats.hp);
-    const actionTimer = createInitialActionTimer(effectiveStats.speed);
-    if (!actionTimer) {
+    const actionTiming = createInitialActionTiming(effectiveStats.speed);
+    const actionTimer = actionTiming
+      ? deriveActionTimerFromTiming(actionTiming, 0)
+      : null;
+    if (!actionTiming || !actionTimer) {
       diagnostics.push({
         severity: 'error',
         code: 'INVALID_SPD',
@@ -1291,6 +1524,7 @@ export function initializeCombatSessionFromSnapshot(
       currentShield: 0,
       lifeState: 'alive',
       actionTimer,
+      actionTiming,
       skills,
       statusEffects: [],
       assets: {
@@ -1364,8 +1598,11 @@ export function initializeCombatSessionFromSnapshot(
       const baseStats = cloneCombatStats(enemy.baseStats);
       const effectiveStats = cloneCombatStats(baseStats);
       const maxHp = Math.round(baseStats.hp);
-      const actionTimer = createInitialActionTimer(effectiveStats.speed);
-      if (!actionTimer) {
+      const actionTiming = createInitialActionTiming(effectiveStats.speed);
+      const actionTimer = actionTiming
+        ? deriveActionTimerFromTiming(actionTiming, 0)
+        : null;
+      if (!actionTiming || !actionTimer) {
         diagnostics.push({
           severity: 'error',
           code: 'INVALID_SPD',
@@ -1432,6 +1669,7 @@ export function initializeCombatSessionFromSnapshot(
         currentShield: 0,
         lifeState: 'alive',
         actionTimer,
+        actionTiming,
         skills,
         statusEffects: [],
         assets: {
@@ -1467,13 +1705,22 @@ export function initializeCombatSessionFromSnapshot(
     presetName: snapshot.presetName,
     createdAt: Date.now(),
     status: 'READY',
+    phase: 'initializing',
     elapsedSimulationTime: 0,
+    simulationTimeMs: 0,
+    openingRemainingMs: COMBAT_TIMING_CONFIG.openingDurationMs,
+    openingCompleted: false,
+    battleOutcome: null,
+    terminalAtMs: null,
     battleSpeed: 1,
     isPaused: false,
     actionController: {
       currentAction: null,
       isActionLocked: false,
     },
+    activeAction: null,
+    actionSequence: 0,
+    eventSequence: 0,
     playerUnits,
     enemyUnits,
     events: [],

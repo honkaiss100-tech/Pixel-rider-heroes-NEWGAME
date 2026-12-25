@@ -3237,6 +3237,7 @@
   );
   transform: translate(-50%, -44%);
   pointer-events: none;
+  transition: opacity 250ms linear;
 }
 
 .battle-contact-shadow-enemy {
@@ -3257,6 +3258,7 @@
 .battle-unit-anchor {
   position: absolute;
   pointer-events: none;
+  transition: opacity 250ms linear;
 }
 
 .battle-unit-sprite {
@@ -3273,6 +3275,7 @@
   position: absolute;
   transform: translate(-50%, -100%);
   pointer-events: none;
+  transition: opacity 250ms linear;
 }
 
 .battle-overhead-hud {
@@ -5302,6 +5305,145 @@
 .combat-inspector-hp-btn:hover {
   border-color: #d4b477;
   color: #d4b477;
+}
+
+/* Phase 04.3.3 — Inspector Tabs & Bounded Combat Log */
+.combat-inspector-tabs {
+  display: flex;
+  border-bottom: 1px solid #303642;
+  background-color: #12151b;
+}
+
+.combat-inspector-tab {
+  flex: 1 1 0;
+  padding: 4px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #9299a6;
+  font-family: var(--font-pixel);
+  font-size: 6.5px;
+  cursor: pointer;
+}
+
+.combat-inspector-tab.is-active {
+  border-bottom-color: #d4b477;
+  color: #e8e9ed;
+  background-color: rgba(212, 180, 119, 0.08);
+}
+
+.combat-log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.combat-log-entry {
+  display: grid;
+  grid-template-columns: 44px 104px minmax(0, 1fr);
+  gap: 4px;
+  align-items: center;
+  padding: 2px 4px;
+  border-left: 2px solid #303642;
+  background-color: rgba(24, 28, 36, 0.72);
+  font-size: 7.5px;
+  line-height: 1.25;
+}
+
+.combat-log-entry.is-damage_applied {
+  border-left-color: #ef4444;
+}
+
+.combat-log-entry.is-unit_defeated {
+  border-left-color: #eab308;
+  background-color: rgba(234, 179, 8, 0.1);
+}
+
+.combat-log-entry.is-battle_started,
+.combat-log-entry.is-battle_finished {
+  border-left-color: #45d9ff;
+}
+
+/* Phase 04.3.3 — Lightweight Premium Metallic Pixel "BATTLE START" Banner */
+.battle-opening-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.battle-opening-frame {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  background: transparent;
+}
+
+.battle-opening-line {
+  width: clamp(24px, 6vw, 68px);
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #d4b477, #f5e1b5);
+  box-shadow: 0 1px 0 #08090d;
+}
+
+.battle-opening-line:last-child {
+  background: linear-gradient(270deg, transparent, #d4b477, #f5e1b5);
+}
+
+.battle-opening-text {
+  font-size: clamp(16px, 3vw, 28px);
+  letter-spacing: 0.12em;
+  color: #f3d58d;
+  text-shadow:
+    -2px -2px 0 #08090d,
+    2px -2px 0 #08090d,
+    -2px 2px 0 #08090d,
+    2px 2px 0 #08090d,
+    0 3px 0 #3a2a12;
+  white-space: nowrap;
+}
+
+/* Phase 04.3.3 — Minimal Terminal Outcome Indicator (no rewards / final result screen) */
+.battle-outcome-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(8, 9, 13, 0.42);
+  pointer-events: auto;
+}
+
+.battle-outcome-card {
+  min-width: 240px;
+  padding: 16px 22px;
+  border: 2px solid #d4b477;
+  background-color: rgba(18, 21, 27, 0.94);
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72);
+}
+
+.battle-outcome-card.is-defeat {
+  border-color: #ef4444;
+}
+
+.battle-outcome-title {
+  font-size: 16px;
+  letter-spacing: 0.12em;
+  color: #f3d58d;
+  text-shadow: 0 2px 0 #08090d;
+}
+
+.battle-outcome-card.is-defeat .battle-outcome-title {
+  color: #ef4444;
 }
 
 /* Dev-only Phase 04.3.2 Damage Lab Modal */

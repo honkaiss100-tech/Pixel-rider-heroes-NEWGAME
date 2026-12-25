@@ -123,14 +123,14 @@ export interface AutoBattleControlProps {
 export const AutoBattleControl = memo(function AutoBattleControl({
   enabled,
   onToggle,
-}: AutoBattleControlProps) {
+}: BattleControlToggleCompat) {
   return (
     <button
       type="button"
       onClick={onToggle}
       aria-pressed={enabled}
-      aria-label={`Auto battle ${enabled ? 'ON' : 'OFF'} (UI preview only)`}
-      title="AUTO toggle (UI state only)"
+      aria-label={`Auto battle ${enabled ? 'ON' : 'OFF'} (Basic Attacks are always automatic)`}
+      title="AUTO controls future special-skill selection. Basic Attacks are always automatic."
       className={`battle-util-btn ${enabled ? 'battle-util-btn-active' : ''}`}
     >
       <span className="battle-util-dot" aria-hidden="true" />
@@ -140,6 +140,11 @@ export const AutoBattleControl = memo(function AutoBattleControl({
     </button>
   );
 });
+
+interface BattleControlToggleCompat {
+  enabled: boolean;
+  onToggle: () => void;
+}
 
 export interface BattleSpeedControlProps {
   speed: BattleSpeedMode;
@@ -154,8 +159,8 @@ export const BattleSpeedControl = memo(function BattleSpeedControl({
     <button
       type="button"
       onClick={onToggle}
-      aria-label={`Battle speed x${speed} (UI preview only)`}
-      title="Battle speed toggle (UI state only)"
+      aria-label={`Battle speed x${speed}`}
+      title="Toggle simulation speed (×1 / ×2)"
       className={`battle-util-btn battle-speed-btn ${speed === 2 ? 'battle-util-btn-active' : ''}`}
     >
       <span className="font-pixel battle-util-label tabular-nums">×{speed}</span>
@@ -818,3 +823,80 @@ export function BattlePauseOverlay({
     </div>
   );
 }
+
+// =============================================================================
+// PHASE 04.3.3 — LIGHTWEIGHT PREMIUM METALLIC PIXEL "BATTLE START" BANNER
+// =============================================================================
+
+export const BattleOpeningBanner = memo(function BattleOpeningBanner() {
+  return (
+    <div
+      className="battle-opening-overlay"
+      style={{ zIndex: BATTLE_LAYER_Z_INDEX.floatingHud + 2 }}
+      aria-live="assertive"
+      data-testid="battle-start-banner"
+    >
+      <div className="battle-opening-frame">
+        <span className="battle-opening-line" aria-hidden="true" />
+        <span className="font-pixel battle-opening-text">BATTLE START</span>
+        <span className="battle-opening-line" aria-hidden="true" />
+      </div>
+    </div>
+  );
+});
+
+// =============================================================================
+// PHASE 04.3.3 — MINIMAL TERMINAL OUTCOME INDICATOR (NO RESULT SCREEN / REWARDS)
+// =============================================================================
+
+export interface BattleOutcomeIndicatorProps {
+  outcome: 'victory' | 'defeat' | 'draw';
+  onRestart: () => void;
+  onExit: () => void;
+}
+
+export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
+  outcome,
+  onRestart,
+  onExit,
+}: BattleOutcomeIndicatorProps) {
+  const label =
+    outcome === 'victory'
+      ? 'VICTORY'
+      : outcome === 'defeat'
+        ? 'DEFEAT'
+        : 'DRAW';
+
+  return (
+    <div
+      className="battle-outcome-overlay"
+      style={{ zIndex: BATTLE_LAYER_Z_INDEX.floatingHud + 4 }}
+      role="status"
+      aria-live="polite"
+      data-battle-outcome={outcome}
+    >
+      <div className={`battle-outcome-card is-${outcome}`}>
+        <div className="font-pixel battle-outcome-title">{label}</div>
+        <div className="mt-1 text-[10px] text-[#9299A6]">
+          Phase 04.3.3 simulation finished (no rewards applied)
+        </div>
+        <div className="mt-3 flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onRestart}
+            className="battle-modal-primary-btn px-3 py-1.5"
+          >
+            RESTART
+          </button>
+          <button
+            type="button"
+            onClick={onExit}
+            className="battle-modal-secondary-btn px-3 py-1.5"
+          >
+            EXIT
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});

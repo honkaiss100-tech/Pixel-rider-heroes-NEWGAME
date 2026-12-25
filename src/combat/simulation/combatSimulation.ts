@@ -1,0 +1,1365 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * PIXEL RIDER HEROES — Phase 04.3.3 Real-Time Sequential Combat Simulation
+ *
+ * Authoritative pure state transitions for:
+ *  - Combat Session lifecycle (initializing -> opening -> running -> finished -> disposed)
+ *  - Unscaled 1000ms BATTLE START opening sequence
+ *  - Fixed-step simulation clock (ms internally, event-exact sub-stepping inside each step)
+ *  - Individual SPD-based Action Timers (300000 / effectiveSPD)
+ *  - Single global Action Lock & deterministic sequential Action Scheduler
+ *  - Ready State holding (no bonus attack accumulation, no negative backlog)
+ *  - Front-first target resolution & target locking (no mid-swing retargeting)
+ *  - Authoritative Basic Attack definition resolution from Skill Database
+ *  - Exact 600ms Basic Attack lifecycle (200ms windup / 100ms hit / 300ms recovery)
+ *  - Exactly-once damage integration via Phase 04.3.2 Damage Engine
+ *  - Post-completion Action Timer reset
+ *  - Immediate defeated state handling (actionTiming -> inactive)
+ *  - Terminal battle outcome detection (victory / defeat / draw)
+ *  - Bounded rolling Combat Event Log (max 100 entries)
+ *  - Read-only HSR-compatible Action Order selector
+ *
+ * STRICT PHASE BOUNDARIES:
+ *  - NO Active / Ultimate / Passive skill execution
+ *  - NO Skill cooldown progression, Energy, or Action Points
+ *  - NO Buff/Debuff/DoT/Taunt/Stun/Healing/Shield creation
+ *  - NO mutation of permanent Rider Database, Skill Database, Roster, or Saves
+ */
+
+import type { BattleSpeedMode } from '../../battleData';
+import type { SkillDefinition } from '../../skillDatabase';
+import {
+  COMBAT_TIMING_CONFIG,
+  calculateActionIntervalMs,
+  deriveActionTimerFromTiming,
+  getAllCombatUnits,
+  getCombatUnitById,
+  getUnitRemainingWaitMs,
+  isUnitEligibleForAction,
+  isUnitEligibleForNormalTarget,
+  selectNormalTarget,
+} from '../../combatState';
+import type {
+  ActionState,
+  ActiveCombatAction,
+  BattleLifecycleStatus,
+  BattleOutcome,
+  CombatDiagnostic,
+  CombatEventRecord,
+  CombatEventType,
+  CombatSession,
+  CombatUnit,
+} from '../../combatState';
+import {
+  buildDamageRequestsFromSkill,
+  calculateAndApplyDamage,
+} from '../damage';
+import type { CombatRandomSource, DamageResult } from '../damage';
+import { createDevEnemyBasicAttackFixture } from './combatFixtures';
+
+// =============================================================================
+// TYPES
+// =============================================================================
+
+export interface BasicAttackResolution {
+  readonly skill: SkillDefinition | null;
+  readonly isTemporaryFixture: boolean;
+  readonly missingReason?: string;
+}
+
+export interface CombatSimulationStepOptions {
+  /** Optional injectable RNG source (passed straight to Phase 04.3.2 Damage Engine). */
+  readonly randomSource?: CombatRandomSource;
+  /** Optional developer-only forced Crit/Block flags for controlled tests. */
+  readonly forceCritical?: boolean;
+  readonly forceBlock?: boolean;
+}
+
+export interface CombatSimulationStepResult {
+  readonly session: CombatSession;
+  readonly emittedEvents: readonly CombatEventRecord[];
+  readonly meaningfulChange: boolean;
+}
+
+export interface FutureActionOrderEntry {
+  readonly battleUnitId: string;
+  readonly riderId: string;
+  readonly formId?: string;
+  readonly displayName: string;
+  readonly slotId: string;
+  readonly side: 'player' | 'enemy';
+  readonly effectiveSPD: number;
+  readonly actionState: ActionState;
+  readonly remainingWaitMs: number;
+  readonly readySinceMs: number | null;
+  readonly isExecuting: boolean;
+}
+
+// =============================================================================
+// BOUNDED STRUCTURED EVENT HELPERS
+// =============================================================================
+
+function appendEvent(
+  session: CombatSession,
+  type: CombatEventType,
+  params?: {
+    timestampMs?: number;
+    actorBattleUnitId?: string;
+    targetBattleUnitId?: string;
+    actionId?: string;
+    skillId?: string;
+    outcome?: BattleOutcome;
+    damageResult?: DamageResult;
+    message?: string;
+    payload?: Readonly<Record<string, unknown>>;
+  },
+  emittedCollector?: CombatEventRecord[]
+): CombatSession {
+  const nextSeq = session.eventSequence + 1;
+  const timestampMs = params?.timestampMs ?? session.simulationTimeMs;
+  const event: CombatEventRecord = {
+    eventId: `${session.sessionId}_evt_${String(nextSeq).padStart(4, '0')}`,
+    sessionId: session.sessionId,
+    timestampMs,
+    timestampSeconds: timestampMs / 1000,
+    type,
+    actorBattleUnitId: params?.actorBattleUnitId,
+    targetBattleUnitId: params?.targetBattleUnitId,
+    actionId: params?.actionId,
+    skillId: params?.skillId,
+    outcome: params?.outcome,
+    damageResult: params?.damageResult,
+    message: params?.message,
+    payload: params?.payload,
+  };
+
+  if (emittedCollector) {
+    emittedCollector.push(event);
+  }
+
+  const maxEntries = COMBAT_TIMING_CONFIG.maxCombatLogEntries;
+  const prevEvents = session.events;
+  const nextEvents =
+    prevEvents.length >= maxEntries
+      ? [...prevEvents.slice(prevEvents.length - maxEntries + 1), event]
+      : [...prevEvents, event];
+
+  return {
+    ...session,
+    eventSequence: nextSeq,
+    events: nextEvents,
+  };
+}
+
+function appendDiagnostic(
+  session: CombatSession,
+  diagnostic: CombatDiagnostic
+): CombatSession {
+  return {
+    ...session,
+    diagnostics: [...session.diagnostics, diagnostic],
+  };
+}
+
+// =============================================================================
+// UNIT MAPPING & TIMING SYNC HELPERS
+// =============================================================================
+
+function updateUnitById(
+  session: CombatSession,
+  battleUnitId: string,
+  updater: (unit: CombatUnit) => CombatUnit
+): CombatSession {
+  const mapList = (units: readonly CombatUnit[]): readonly CombatUnit[] => {
+    let changed = false;
+    const mapped = units.map((unit) => {
+      if (unit.battleUnitId !== battleUnitId) return unit;
+      const next = updater(unit);
+      if (next !== unit) changed = true;
+      return next;
+    });
+    return changed ? mapped : units;
+  };
+
+  const nextPlayers = mapList(session.playerUnits);
+  const nextEnemies = mapList(session.enemyUnits);
+  if (nextPlayers === session.playerUnits && nextEnemies === session.enemyUnits) {
+    return session;
+  }
+
+  return {
+    ...session,
+    playerUnits: nextPlayers,
+    enemyUnits: nextEnemies,
+  };
+}
+
+function syncAllUnitActionTimers(session: CombatSession): CombatSession {
+  const simTimeMs = session.simulationTimeMs;
+  const syncList = (units: readonly CombatUnit[]): readonly CombatUnit[] => {
+    let changed = false;
+    const mapped = units.map((unit) => {
+      const nextTimer = deriveActionTimerFromTiming(unit.actionTiming, simTimeMs);
+      if (
+        nextTimer.intervalSeconds === unit.actionTimer.intervalSeconds &&
+        nextTimer.elapsedSeconds === unit.actionTimer.elapsedSeconds &&
+        nextTimer.remainingSeconds === unit.actionTimer.remainingSeconds &&
+        nextTimer.isReady === unit.actionTimer.isReady
+      ) {
+        return unit;
+      }
+      changed = true;
+      return {
+        ...unit,
+        actionTimer: nextTimer,
+      };
+    });
+    return changed ? mapped : units;
+  };
+
+  const nextPlayers = syncList(session.playerUnits);
+  const nextEnemies = syncList(session.enemyUnits);
+  if (nextPlayers === session.playerUnits && nextEnemies === session.enemyUnits) {
+    return session;
+  }
+
+  return {
+    ...session,
+    playerUnits: nextPlayers,
+    enemyUnits: nextEnemies,
+  };
+}
+
+// =============================================================================
+// DETERMINISTIC ACTION ORDER COMPARISON & TARGET RESOLUTION
+// =============================================================================
+
+/**
+ * Approved tie-breaking order for READY units:
+ *   1) Earliest readiness timestamp (readySinceMs ascending)
+ *   2) Higher Effective SPD (descending)
+ *   3) Stable Battle Unit ID (lexicographic ascending)
+ * Never prioritizes player side, rarity, element, class, or insertion order.
+ */
+export function compareReadyUnits(a: CombatUnit, b: CombatUnit): number {
+  const aReady = a.actionTiming.readySinceMs ?? Number.POSITIVE_INFINITY;
+  const bReady = b.actionTiming.readySinceMs ?? Number.POSITIVE_INFINITY;
+  const eps = COMBAT_TIMING_CONFIG.timestampEpsilonMs;
+
+  if (Math.abs(aReady - bReady) > eps) {
+    return aReady - bReady;
+  }
+
+  const spdDelta = b.effectiveStats.speed - a.effectiveStats.speed;
+  if (spdDelta !== 0) {
+    return spdDelta;
+  }
+
+  return a.battleUnitId.localeCompare(b.battleUnitId);
+}
+
+/**
+ * Reusable front-first Basic Attack target resolver.
+ * Priority: FRONT -> REAR UPPER -> REAR LOWER (E1->E2->E3 / P1->P2->P3).
+ */
+export function resolveBasicAttackTarget(
+  session: CombatSession,
+  actor: CombatUnit
+): CombatUnit | null {
+  return selectNormalTarget(session, actor.side);
+}
+
+/**
+ * Resolves the Basic Attack SkillDefinition strictly from existing skill refs
+ * (originating in skillDatabase.ts), or from the isolated dev fixture for
+ * temporary enemy Villain Rider encounters.
+ * Never fabricates replacement production abilities.
+ */
+export function resolveBasicAttackDefinition(unit: CombatUnit): BasicAttackResolution {
+  if (unit.skills.basicAttack.available && unit.skills.basicAttack.definition) {
+    return {
+      skill: unit.skills.basicAttack.definition,
+      isTemporaryFixture: false,
+    };
+  }
+
+  if (unit.side === 'enemy' && unit.isTemporaryFixture) {
+    return {
+      skill: createDevEnemyBasicAttackFixture(unit.riderId, unit.displayName),
+      isTemporaryFixture: true,
+    };
+  }
+
+  return {
+    skill: null,
+    isTemporaryFixture: false,
+    missingReason:
+      unit.skills.basicAttack.missingReason ??
+      `${unit.displayName} lacks a valid Basic Attack definition in Skill Database.`,
+  };
+}
+
+// =============================================================================
+// BATTLE OUTCOME DETECTION & TERMINAL TRANSITION
+// =============================================================================
+
+export function checkBattleOutcome(session: CombatSession): BattleOutcome | null {
+  if (session.status === 'ERROR' || session.phase === 'disposed') {
+    return null;
+  }
+  const hasLivingPlayer = session.playerUnits.some(isUnitEligibleForNormalTarget);
+  const hasLivingEnemy = session.enemyUnits.some(isUnitEligibleForNormalTarget);
+
+  if (hasLivingPlayer && !hasLivingEnemy) return 'victory';
+  if (!hasLivingPlayer && hasLivingEnemy) return 'defeat';
+  if (!hasLivingPlayer && !hasLivingEnemy) return 'draw';
+  return null;
+}
+
+function outcomeToLifecycleStatus(outcome: BattleOutcome): BattleLifecycleStatus {
+  switch (outcome) {
+    case 'victory':
+      return 'VICTORY';
+    case 'defeat':
+      return 'DEFEAT';
+    case 'draw':
+      return 'DRAW';
+  }
+}
+
+function finalizeBattleOutcome(
+  session: CombatSession,
+  outcome: BattleOutcome,
+  emittedCollector?: CombatEventRecord[]
+): CombatSession {
+  if (session.battleOutcome !== null || session.phase === 'finished') {
+    return session;
+  }
+
+  const terminalAtMs = session.simulationTimeMs;
+  let next: CombatSession = {
+    ...session,
+    phase: 'finished',
+    status: outcomeToLifecycleStatus(outcome),
+    battleOutcome: outcome,
+    terminalAtMs,
+    activeAction: null,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+
+  next = syncAllUnitActionTimers(next);
+  next = appendEvent(
+    next,
+    'BATTLE_FINISHED',
+    {
+      timestampMs: terminalAtMs,
+      outcome,
+      message: `Battle finished: ${outcome.toUpperCase()}`,
+    },
+    emittedCollector
+  );
+
+  return next;
+}
+
+// =============================================================================
+// SESSION LIFECYCLE CONTROLS
+// =============================================================================
+
+/**
+ * Transitions a freshly initialized CombatSession into the unscaled 1.00s
+ * BATTLE START opening sequence. Emits BATTLE_INITIALIZED and BATTLE_OPENING_STARTED.
+ * Does NOT advance combat elapsed time or action timers.
+ */
+export function startCombatSession(session: CombatSession): CombatSimulationStepResult {
+  if (session.status === 'ERROR' || session.phase !== 'initializing') {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const emitted: CombatEventRecord[] = [];
+  let next = appendEvent(
+    session,
+    'BATTLE_INITIALIZED',
+    {
+      timestampMs: 0,
+      message: `Initialized P:${session.playerUnits.length} vs E:${session.enemyUnits.length}`,
+    },
+    emitted
+  );
+
+  // Defensive validation: ensure units exist and check initial SPD validity
+  for (const unit of getAllCombatUnits(next)) {
+    const intervalMs = calculateActionIntervalMs(unit.effectiveStats.speed);
+    if (intervalMs === null) {
+      next = appendDiagnostic(next, {
+        severity: 'error',
+        code: 'INVALID_SPD',
+        slotId: unit.slotId,
+        battleUnitId: unit.battleUnitId,
+        message: `${unit.displayName}: Invalid effective SPD (${unit.effectiveStats.speed}) during start.`,
+      });
+      return {
+        session: {
+          ...next,
+          status: 'ERROR',
+          phase: 'disposed',
+          isPaused: true,
+        },
+        emittedEvents: emitted,
+        meaningfulChange: true,
+      };
+    }
+  }
+
+  next = {
+    ...next,
+    phase: 'opening',
+    status: 'READY',
+    simulationTimeMs: 0,
+    elapsedSimulationTime: 0,
+    openingRemainingMs: COMBAT_TIMING_CONFIG.openingDurationMs,
+    openingCompleted: false,
+  };
+
+  next = appendEvent(
+    next,
+    'BATTLE_OPENING_STARTED',
+    {
+      timestampMs: 0,
+      message: 'BATTLE START (1.00s)',
+    },
+    emitted
+  );
+
+  return { session: next, emittedEvents: emitted, meaningfulChange: true };
+}
+
+/**
+ * Advances the unscaled 1.00s BATTLE START opening presentation timer.
+ * Respects Pause and does NOT scale by battleSpeed (x1 or x2).
+ * When reaching 0ms, transitions to 'running', sets every living unit's
+ * initial readiness to its full Action Interval, and emits BATTLE_STARTED.
+ */
+export function advanceOpeningPresentation(
+  session: CombatSession,
+  unscaledDeltaMs: number
+): CombatSimulationStepResult {
+  if (
+    session.phase !== 'opening' ||
+    session.isPaused ||
+    session.status === 'ERROR' ||
+    !Number.isFinite(unscaledDeltaMs) ||
+    unscaledDeltaMs <= 0
+  ) {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const remaining = Math.max(0, session.openingRemainingMs - unscaledDeltaMs);
+  if (remaining > COMBAT_TIMING_CONFIG.timestampEpsilonMs) {
+    return {
+      session: {
+        ...session,
+        openingRemainingMs: remaining,
+      },
+      emittedEvents: [],
+      meaningfulChange: false,
+    };
+  }
+
+  // Opening sequence completed -> enter RUNNING with full initial Action Intervals
+  const emitted: CombatEventRecord[] = [];
+  const initUnits = (units: readonly CombatUnit[]): readonly CombatUnit[] =>
+    units.map((unit) => {
+      if (!isUnitEligibleForAction(unit)) {
+        const inactiveTiming = {
+          ...unit.actionTiming,
+          actionState: 'inactive' as const,
+          nextReadyAtMs: null,
+          readySinceMs: null,
+        };
+        return {
+          ...unit,
+          actionTiming: inactiveTiming,
+          actionTimer: deriveActionTimerFromTiming(inactiveTiming, 0),
+        };
+      }
+      const intervalMs =
+        calculateActionIntervalMs(unit.effectiveStats.speed) ??
+        unit.actionTiming.actionIntervalMs;
+      const waitingTiming = {
+        actionState: 'waiting' as const,
+        actionIntervalMs: intervalMs,
+        nextReadyAtMs: intervalMs, // Full initial interval — no immediate opening attack
+        readySinceMs: null,
+        lastActionStartedAtMs: null,
+        lastActionCompletedAtMs: null,
+        completedActionCount: 0,
+      };
+      return {
+        ...unit,
+        actionTiming: waitingTiming,
+        actionTimer: deriveActionTimerFromTiming(waitingTiming, 0),
+      };
+    });
+
+  let next: CombatSession = {
+    ...session,
+    phase: 'running',
+    status: 'RUNNING',
+    simulationTimeMs: 0,
+    elapsedSimulationTime: 0,
+    openingRemainingMs: 0,
+    openingCompleted: true,
+    playerUnits: initUnits(session.playerUnits),
+    enemyUnits: initUnits(session.enemyUnits),
+  };
+
+  next = appendEvent(
+    next,
+    'BATTLE_STARTED',
+    {
+      timestampMs: 0,
+      message: 'Combat simulation started',
+    },
+    emitted
+  );
+
+  const initialOutcome = checkBattleOutcome(next);
+  if (initialOutcome) {
+    next = finalizeBattleOutcome(next, initialOutcome, emitted);
+  }
+
+  return { session: next, emittedEvents: emitted, meaningfulChange: true };
+}
+
+/**
+ * Sets manual pause state while preserving the underlying session phase
+ * ('opening' or 'running'). Never creates a new Combat Session.
+ */
+export function setCombatSessionPaused(
+  session: CombatSession,
+  isPaused: boolean
+): CombatSimulationStepResult {
+  if (
+    session.phase === 'finished' ||
+    session.phase === 'disposed' ||
+    session.status === 'ERROR' ||
+    session.isPaused === isPaused
+  ) {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const emitted: CombatEventRecord[] = [];
+  let next: CombatSession = {
+    ...session,
+    isPaused,
+  };
+  next = appendEvent(
+    next,
+    isPaused ? 'BATTLE_PAUSED' : 'BATTLE_RESUMED',
+    {
+      timestampMs: next.simulationTimeMs,
+      message: isPaused
+        ? `Paused during ${next.phase}`
+        : `Resumed during ${next.phase}`,
+    },
+    emitted
+  );
+
+  return { session: next, emittedEvents: emitted, meaningfulChange: true };
+}
+
+/**
+ * Updates battle speed (x1 or x2) without modifying character SPD, resetting
+ * progress, or restarting the Combat Session.
+ */
+export function setCombatSessionSpeed(
+  session: CombatSession,
+  speed: BattleSpeedMode
+): CombatSimulationStepResult {
+  const safeSpeed: BattleSpeedMode = speed === 2 ? 2 : 1;
+  if (
+    session.phase === 'finished' ||
+    session.phase === 'disposed' ||
+    session.status === 'ERROR' ||
+    session.battleSpeed === safeSpeed
+  ) {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const emitted: CombatEventRecord[] = [];
+  let next: CombatSession = {
+    ...session,
+    battleSpeed: safeSpeed,
+  };
+  next = appendEvent(
+    next,
+    'BATTLE_SPEED_CHANGED',
+    {
+      timestampMs: next.simulationTimeMs,
+      message: `Battle speed changed to x${safeSpeed}`,
+      payload: { battleSpeed: safeSpeed },
+    },
+    emitted
+  );
+
+  return { session: next, emittedEvents: emitted, meaningfulChange: true };
+}
+
+/**
+ * Disposes the active Combat Session, releasing the Action Lock and rejecting
+ * all subsequent simulation steps and stale callbacks.
+ */
+export function disposeCombatSession(session: CombatSession): CombatSession {
+  if (session.phase === 'disposed') {
+    return session;
+  }
+  return {
+    ...session,
+    phase: 'disposed',
+    status: session.battleOutcome ? session.status : 'ABORTED',
+    isPaused: true,
+    activeAction: null,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+}
+
+// =============================================================================
+// INTERNAL SIMULATION EVENT TRANSITIONS
+// =============================================================================
+
+function promoteReadyUnitsAt(
+  session: CombatSession,
+  atMs: number,
+  emitted: CombatEventRecord[]
+): { session: CombatSession; promoted: boolean } {
+  const eps = COMBAT_TIMING_CONFIG.timestampEpsilonMs;
+  let next = session;
+  let promoted = false;
+
+  const units = getAllCombatUnits(next);
+  for (const unit of units) {
+    if (
+      !isUnitEligibleForAction(unit) ||
+      unit.actionTiming.actionState !== 'waiting' ||
+      unit.actionTiming.nextReadyAtMs === null
+    ) {
+      continue;
+    }
+
+    if (unit.actionTiming.nextReadyAtMs <= atMs + eps) {
+      const readyTimestamp = unit.actionTiming.nextReadyAtMs;
+      next = updateUnitById(next, unit.battleUnitId, (u) => ({
+        ...u,
+        actionTiming: {
+          ...u.actionTiming,
+          actionState: 'ready',
+          nextReadyAtMs: readyTimestamp,
+          readySinceMs: readyTimestamp,
+        },
+      }));
+      next = appendEvent(
+        next,
+        'UNIT_READY',
+        {
+          timestampMs: readyTimestamp,
+          actorBattleUnitId: unit.battleUnitId,
+          message: `${unit.slotId} ${unit.displayName} READY`,
+        },
+        emitted
+      );
+      promoted = true;
+    }
+  }
+
+  return { session: next, promoted };
+}
+
+function cancelActiveAction(
+  session: CombatSession,
+  action: ActiveCombatAction,
+  reason: string,
+  resetActorTimer: boolean,
+  emitted: CombatEventRecord[]
+): CombatSession {
+  const nowMs = session.simulationTimeMs;
+  let next: CombatSession = {
+    ...session,
+    activeAction: null,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+
+  if (resetActorTimer) {
+    const actor = getCombatUnitById(next, action.actorBattleUnitId);
+    if (actor && isUnitEligibleForAction(actor)) {
+      const intervalMs =
+        calculateActionIntervalMs(actor.effectiveStats.speed) ??
+        actor.actionTiming.actionIntervalMs;
+      next = updateUnitById(next, actor.battleUnitId, (u) => ({
+        ...u,
+        actionTiming: {
+          ...u.actionTiming,
+          actionState: 'waiting',
+          actionIntervalMs: intervalMs,
+          nextReadyAtMs: nowMs + intervalMs,
+          readySinceMs: null,
+          lastActionCompletedAtMs: nowMs,
+          completedActionCount: u.actionTiming.completedActionCount + 1,
+        },
+      }));
+    }
+  }
+
+  next = appendEvent(
+    next,
+    'ACTION_CANCELLED',
+    {
+      timestampMs: nowMs,
+      actorBattleUnitId: action.actorBattleUnitId,
+      targetBattleUnitId: action.targetBattleUnitId,
+      actionId: action.actionId,
+      skillId: action.skillId,
+      message: `Action cancelled: ${reason}`,
+      payload: { reason },
+    },
+    emitted
+  );
+
+  return next;
+}
+
+function completeActiveAction(
+  session: CombatSession,
+  action: ActiveCombatAction,
+  emitted: CombatEventRecord[]
+): CombatSession {
+  const nowMs = session.simulationTimeMs;
+  let next: CombatSession = {
+    ...session,
+    activeAction: null,
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+
+  const actor = getCombatUnitById(next, action.actorBattleUnitId);
+  if (actor && isUnitEligibleForAction(actor)) {
+    const intervalMs = calculateActionIntervalMs(actor.effectiveStats.speed);
+    if (intervalMs !== null) {
+      next = updateUnitById(next, actor.battleUnitId, (u) => ({
+        ...u,
+        actionTiming: {
+          ...u.actionTiming,
+          actionState: 'waiting',
+          actionIntervalMs: intervalMs,
+          nextReadyAtMs: nowMs + intervalMs,
+          readySinceMs: null,
+          lastActionCompletedAtMs: nowMs,
+          completedActionCount: u.actionTiming.completedActionCount + 1,
+        },
+      }));
+    } else {
+      next = updateUnitById(next, actor.battleUnitId, (u) => ({
+        ...u,
+        actionTiming: {
+          ...u.actionTiming,
+          actionState: 'inactive',
+          nextReadyAtMs: null,
+          readySinceMs: null,
+          lastActionCompletedAtMs: nowMs,
+        },
+      }));
+      next = appendDiagnostic(next, {
+        severity: 'error',
+        code: 'INVALID_SPD',
+        slotId: actor.slotId,
+        battleUnitId: actor.battleUnitId,
+        message: `${actor.displayName}: Invalid SPD (${actor.effectiveStats.speed}) on timer reset.`,
+      });
+    }
+  }
+
+  next = appendEvent(
+    next,
+    'ACTION_COMPLETED',
+    {
+      timestampMs: nowMs,
+      actorBattleUnitId: action.actorBattleUnitId,
+      targetBattleUnitId: action.targetBattleUnitId,
+      actionId: action.actionId,
+      skillId: action.skillId,
+      message: `${actor?.slotId ?? ''} ${actor?.displayName ?? action.actorBattleUnitId} ACTION_COMPLETED`,
+    },
+    emitted
+  );
+
+  return next;
+}
+
+function executeBasicAttackHit(
+  session: CombatSession,
+  action: ActiveCombatAction,
+  emitted: CombatEventRecord[],
+  options?: CombatSimulationStepOptions
+): CombatSession {
+  // Guard: already processed for this active action
+  if (action.damageApplied) {
+    return session;
+  }
+
+  // Validate active session & action ID match
+  if (
+    session.phase !== 'running' ||
+    !session.activeAction ||
+    session.activeAction.actionId !== action.actionId
+  ) {
+    return session;
+  }
+
+  const actor = getCombatUnitById(session, action.actorBattleUnitId);
+  if (!actor || !isUnitEligibleForAction(actor)) {
+    return cancelActiveAction(session, action, 'ACTOR_INVALIDATED', false, emitted);
+  }
+
+  // Validate locked target strictly (NO automatic redirection to another target!)
+  const target = getCombatUnitById(session, action.targetBattleUnitId);
+  if (!target || !isUnitEligibleForNormalTarget(target) || target.side === actor.side) {
+    return cancelActiveAction(session, action, 'TARGET_INVALIDATED', true, emitted);
+  }
+
+  const skillRes = resolveBasicAttackDefinition(actor);
+  if (!skillRes.skill) {
+    return cancelActiveAction(
+      session,
+      action,
+      skillRes.missingReason ?? 'MISSING_BASIC_ATTACK',
+      true,
+      emitted
+    );
+  }
+
+  const adapted = buildDamageRequestsFromSkill(
+    skillRes.skill,
+    actor.battleUnitId,
+    target.battleUnitId
+  );
+
+  if (!adapted.hasDamagingEffect || !adapted.multiHitRequest || adapted.multiHitRequest.hits.length === 0) {
+    return cancelActiveAction(
+      session,
+      action,
+      'UNSUPPORTED_BASIC_ATTACK_EFFECT',
+      true,
+      emitted
+    );
+  }
+
+  // Execute the authoritative Phase 04.3.2 Damage Engine exactly once
+  const firstHitSpec = adapted.multiHitRequest.hits[0];
+  let next: CombatSession = appendEvent(
+    session,
+    'ACTION_HIT',
+    {
+      timestampMs: session.simulationTimeMs,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      actionId: action.actionId,
+      skillId: skillRes.skill.skillId,
+      message: `${actor.slotId} ${actor.displayName} → ${target.slotId} ${target.displayName} (${skillRes.skill.skillName})`,
+    },
+    emitted
+  );
+
+  const commit = calculateAndApplyDamage(
+    next,
+    {
+      ...firstHitSpec,
+      attackerBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: skillRes.skill.skillId,
+      abilityExecutionId: action.actionId,
+      damageSource: 'basic',
+      hitIndex: 1,
+      forceCritical: options?.forceCritical,
+      forceBlock: options?.forceBlock,
+    },
+    {
+      randomSource: options?.randomSource,
+    }
+  );
+
+  if (!commit.ok) {
+    return cancelActiveAction(next, action, commit.errorCode, true, emitted);
+  }
+
+  const damageResult = commit.data.result;
+  next = commit.data.session;
+
+  // Mark active action as Hit phase with damageApplied = true (exactly-once guard)
+  const updatedAction: ActiveCombatAction = {
+    ...action,
+    phase: 'hit',
+    damageApplied: true,
+  };
+  next = {
+    ...next,
+    activeAction: updatedAction,
+    actionController: {
+      ...next.actionController,
+      currentAction: next.actionController.currentAction
+        ? { ...next.actionController.currentAction, lifecycle: 'RESOLVING' }
+        : null,
+    },
+  };
+
+  const flags = [
+    damageResult.isCritical ? 'CRIT' : null,
+    damageResult.isBlocked ? 'BLOCK' : null,
+    damageResult.shieldAbsorbed > 0 ? `SHD-${damageResult.shieldAbsorbed}` : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  next = appendEvent(
+    next,
+    'DAMAGE_APPLIED',
+    {
+      timestampMs: next.simulationTimeMs,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      actionId: action.actionId,
+      skillId: skillRes.skill.skillId,
+      damageResult,
+      message: `${actor.displayName} → ${target.displayName}: ${damageResult.calculatedDamage} dmg (HP -${damageResult.actualHpLoss}${flags ? ` · ${flags}` : ''})`,
+    },
+    emitted
+  );
+
+  if (damageResult.targetDefeated) {
+    next = appendEvent(
+      next,
+      'UNIT_DEFEATED',
+      {
+        timestampMs: next.simulationTimeMs,
+        actorBattleUnitId: actor.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        actionId: action.actionId,
+        skillId: skillRes.skill.skillId,
+        damageResult,
+        message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
+      },
+      emitted
+    );
+  }
+
+  // Check terminal battle outcome immediately after every committed damage event
+  const outcome = checkBattleOutcome(next);
+  if (outcome) {
+    next = finalizeBattleOutcome(next, outcome, emitted);
+  }
+
+  return next;
+}
+
+function tryScheduleNextAction(
+  session: CombatSession,
+  emitted: CombatEventRecord[]
+): { session: CombatSession; started: boolean } {
+  if (
+    session.phase !== 'running' ||
+    session.isPaused ||
+    session.battleOutcome !== null ||
+    session.actionController.isActionLocked ||
+    session.activeAction !== null
+  ) {
+    return { session, started: false };
+  }
+
+  const readyUnits = getAllCombatUnits(session)
+    .filter(
+      (unit) =>
+        isUnitEligibleForAction(unit) && unit.actionTiming.actionState === 'ready'
+    )
+    .sort(compareReadyUnits);
+
+  if (readyUnits.length === 0) {
+    return { session, started: false };
+  }
+
+  let next = session;
+
+  for (const candidate of readyUnits) {
+    const target = resolveBasicAttackTarget(next, candidate);
+    if (!target) {
+      const outcome = checkBattleOutcome(next);
+      if (outcome) {
+        next = finalizeBattleOutcome(next, outcome, emitted);
+        return { session: next, started: true };
+      }
+      continue;
+    }
+
+    const skillRes = resolveBasicAttackDefinition(candidate);
+    if (!skillRes.skill) {
+      next = appendDiagnostic(next, {
+        severity: 'warning',
+        code: 'MISSING_SKILL',
+        slotId: candidate.slotId,
+        battleUnitId: candidate.battleUnitId,
+        message:
+          skillRes.missingReason ??
+          `${candidate.displayName}: Missing valid Basic Attack definition.`,
+      });
+      // Reset this unit to waiting so scheduler cannot spin infinitely
+      const intervalMs =
+        calculateActionIntervalMs(candidate.effectiveStats.speed) ??
+        candidate.actionTiming.actionIntervalMs;
+      next = updateUnitById(next, candidate.battleUnitId, (u) => ({
+        ...u,
+        actionTiming: {
+          ...u.actionTiming,
+          actionState: 'waiting',
+          nextReadyAtMs: next.simulationTimeMs + intervalMs,
+          readySinceMs: null,
+        },
+      }));
+      continue;
+    }
+
+    const nextActionSeq = next.actionSequence + 1;
+    const actionId = `${next.sessionId}_act_${String(nextActionSeq).padStart(4, '0')}`;
+    const startedAtMs = next.simulationTimeMs;
+    const hitAtMs = startedAtMs + COMBAT_TIMING_CONFIG.windupDurationMs;
+    const recoveryAtMs = hitAtMs + COMBAT_TIMING_CONFIG.hitPhaseDurationMs;
+    const completesAtMs =
+      startedAtMs + COMBAT_TIMING_CONFIG.basicAttackDurationMs;
+
+    const activeAction: ActiveCombatAction = {
+      actionId,
+      combatSessionId: next.sessionId,
+      actorBattleUnitId: candidate.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: skillRes.skill.skillId,
+      skillName: skillRes.skill.skillName,
+      actionType: 'basic',
+      startedAtMs,
+      hitAtMs,
+      recoveryAtMs,
+      completesAtMs,
+      phase: 'windup',
+      damageApplied: false,
+    };
+
+    next = updateUnitById(next, candidate.battleUnitId, (u) => ({
+      ...u,
+      actionTiming: {
+        ...u.actionTiming,
+        actionState: 'executing',
+        readySinceMs: null,
+        lastActionStartedAtMs: startedAtMs,
+      },
+    }));
+
+    next = {
+      ...next,
+      actionSequence: nextActionSeq,
+      activeAction,
+      actionController: {
+        isActionLocked: true,
+        currentAction: {
+          actionId,
+          actorBattleUnitId: candidate.battleUnitId,
+          actionType: 'basic',
+          skillId: skillRes.skill.skillId,
+          targetBattleUnitIds: [target.battleUnitId],
+          lifecycle: 'STARTED',
+        },
+      },
+    };
+
+    next = appendEvent(
+      next,
+      'ACTION_STARTED',
+      {
+        timestampMs: startedAtMs,
+        actorBattleUnitId: candidate.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        actionId,
+        skillId: skillRes.skill.skillId,
+        message: `${candidate.slotId} ${candidate.displayName} ACTION_STARTED (${skillRes.skill.skillName} → ${target.slotId})`,
+      },
+      emitted
+    );
+
+    return { session: next, started: true };
+  }
+
+  return { session: next, started: false };
+}
+
+function findNextEventTimestamp(
+  session: CombatSession,
+  limitMs: number
+): number {
+  let nextMs = limitMs;
+
+  if (session.activeAction) {
+    const act = session.activeAction;
+    if (act.phase === 'windup' && !act.damageApplied && act.hitAtMs < nextMs) {
+      nextMs = act.hitAtMs;
+    } else if (act.phase === 'hit' && act.recoveryAtMs < nextMs) {
+      nextMs = act.recoveryAtMs;
+    } else if (act.completesAtMs < nextMs) {
+      nextMs = act.completesAtMs;
+    }
+  }
+
+  for (const unit of getAllCombatUnits(session)) {
+    if (
+      isUnitEligibleForAction(unit) &&
+      unit.actionTiming.actionState === 'waiting' &&
+      unit.actionTiming.nextReadyAtMs !== null &&
+      unit.actionTiming.nextReadyAtMs < nextMs
+    ) {
+      nextMs = unit.actionTiming.nextReadyAtMs;
+    }
+  }
+
+  return Math.max(session.simulationTimeMs, nextMs);
+}
+
+// =============================================================================
+// FIXED-STEP SIMULATION ADVANCE (EVENT-EXACT INSIDE EACH STEP)
+// =============================================================================
+
+/**
+ * Advances the authoritative CombatSession by `stepMs` simulation milliseconds.
+ * Event-exact sub-stepping guarantees exact 200ms/100ms/300ms action phase
+ * boundaries and deterministic x1 === x2 outcomes regardless of tick size.
+ */
+export function stepCombatSimulation(
+  session: CombatSession,
+  stepMs: number,
+  options?: CombatSimulationStepOptions
+): CombatSimulationStepResult {
+  if (
+    session.phase !== 'running' ||
+    session.isPaused ||
+    session.battleOutcome !== null ||
+    session.status === 'ERROR' ||
+    !Number.isFinite(stepMs) ||
+    stepMs < 0
+  ) {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const targetTimeMs = session.simulationTimeMs + stepMs;
+  const eps = COMBAT_TIMING_CONFIG.timestampEpsilonMs;
+  const maxTransitions = COMBAT_TIMING_CONFIG.maxSameTimestampTransitions;
+
+  let next = session;
+  const emitted: CombatEventRecord[] = [];
+  let sameTimestampCount = 0;
+  let lastTimestamp = next.simulationTimeMs;
+  let totalGuard = 0;
+
+  while (next.phase === 'running' && next.battleOutcome === null && totalGuard < 256) {
+    totalGuard += 1;
+
+    // 1. Find earliest upcoming event timestamp within [current, targetTimeMs]
+    const nextEventMs = findNextEventTimestamp(next, targetTimeMs);
+    const prevTime = next.simulationTimeMs;
+
+    if (nextEventMs > prevTime) {
+      next = {
+        ...next,
+        simulationTimeMs: nextEventMs,
+        elapsedSimulationTime: nextEventMs / 1000,
+      };
+    }
+
+    if (Math.abs(next.simulationTimeMs - lastTimestamp) <= eps) {
+      sameTimestampCount += 1;
+      if (sameTimestampCount > maxTransitions) {
+        break;
+      }
+    } else {
+      lastTimestamp = next.simulationTimeMs;
+      sameTimestampCount = 0;
+    }
+
+    let progressed = false;
+
+    // 2. Promote any living WAITING units whose full interval has elapsed
+    const readyRes = promoteReadyUnitsAt(next, next.simulationTimeMs, emitted);
+    next = readyRes.session;
+    if (readyRes.promoted) progressed = true;
+
+    // 3. Advance active action lifecycle (windup -> hit -> recovery -> completed)
+    if (next.activeAction) {
+      const act = next.activeAction;
+      const actor = getCombatUnitById(next, act.actorBattleUnitId);
+
+      if (!actor || !isUnitEligibleForAction(actor)) {
+        next = cancelActiveAction(next, act, 'ACTOR_INVALIDATED', false, emitted);
+        progressed = true;
+        const outcome = checkBattleOutcome(next);
+        if (outcome) {
+          next = finalizeBattleOutcome(next, outcome, emitted);
+          break;
+        }
+      } else if (
+        act.phase === 'windup' &&
+        !act.damageApplied &&
+        next.simulationTimeMs + eps >= act.hitAtMs
+      ) {
+        next = executeBasicAttackHit(next, act, emitted, options);
+        progressed = true;
+        if (next.battleOutcome !== null || next.phase === 'finished') {
+          break;
+        }
+      } else if (
+        act.phase === 'hit' &&
+        next.simulationTimeMs + eps >= act.recoveryAtMs
+      ) {
+        next = {
+          ...next,
+          activeAction: {
+            ...act,
+            phase: 'recovery',
+          },
+        };
+        progressed = true;
+      } else if (
+        (act.phase === 'recovery' || act.phase === 'hit') &&
+        next.simulationTimeMs + eps >= act.completesAtMs
+      ) {
+        next = completeActiveAction(next, act, emitted);
+        progressed = true;
+        const outcome = checkBattleOutcome(next);
+        if (outcome) {
+          next = finalizeBattleOutcome(next, outcome, emitted);
+          break;
+        }
+      }
+    }
+
+    // 4. If global Action Lock is free, schedule next READY unit immediately
+    if (
+      next.phase === 'running' &&
+      next.battleOutcome === null &&
+      !next.actionController.isActionLocked &&
+      !next.activeAction
+    ) {
+      const schedRes = tryScheduleNextAction(next, emitted);
+      next = schedRes.session;
+      if (schedRes.started) progressed = true;
+    }
+
+    // 5. Stop when we have reached targetTimeMs and no more immediate transitions remain
+    if (!progressed && next.simulationTimeMs + eps >= targetTimeMs) {
+      break;
+    }
+  }
+
+  // Final authoritative timer sync so UI & legacy selectors stay consistent
+  next = syncAllUnitActionTimers(next);
+
+  const meaningfulChange =
+    next.phase !== session.phase ||
+    next.battleOutcome !== session.battleOutcome ||
+    next.activeAction?.phase !== session.activeAction?.phase ||
+    next.activeAction?.actionId !== session.activeAction?.actionId ||
+    emitted.some(
+      (e) =>
+        e.type === 'DAMAGE_APPLIED' ||
+        e.type === 'UNIT_DEFEATED' ||
+        e.type === 'ACTION_STARTED' ||
+        e.type === 'ACTION_COMPLETED' ||
+        e.type === 'ACTION_CANCELLED' ||
+        e.type === 'BATTLE_FINISHED' ||
+        e.type === 'BATTLE_STARTED'
+    );
+
+  return {
+    session: next,
+    emittedEvents: emitted,
+    meaningfulChange,
+  };
+}
+
+// =============================================================================
+// FUTURE HSR-INSPIRED ACTION ORDER READ-ONLY SELECTOR (PHASE 04.3.3 §44)
+// =============================================================================
+
+/**
+ * Exposes live read-only Action Order state strictly consistent with the
+ * Action Scheduler:
+ *   1) Currently executing unit (Action Lock owner)
+ *   2) READY units in exact scheduler tie-break order
+ *   3) WAITING units ordered by next readiness (ascending remaining wait)
+ * Excludes defeated units. Does NOT predict speculative future turns.
+ */
+export function selectActionOrderEntries(
+  session: CombatSession
+): FutureActionOrderEntry[] {
+  const executingId = session.activeAction?.actorBattleUnitId ?? null;
+  const aliveUnits = getAllCombatUnits(session).filter(isUnitEligibleForAction);
+
+  const executing: CombatUnit[] = [];
+  const ready: CombatUnit[] = [];
+  const waiting: CombatUnit[] = [];
+
+  for (const unit of aliveUnits) {
+    if (executingId !== null && unit.battleUnitId === executingId) {
+      executing.push(unit);
+    } else if (unit.actionTiming.actionState === 'ready') {
+      ready.push(unit);
+    } else if (unit.actionTiming.actionState === 'waiting') {
+      waiting.push(unit);
+    }
+  }
+
+  ready.sort(compareReadyUnits);
+
+  waiting.sort((a, b) => {
+    const aWait = getUnitRemainingWaitMs(a, session.simulationTimeMs);
+    const bWait = getUnitRemainingWaitMs(b, session.simulationTimeMs);
+    if (Math.abs(aWait - bWait) > COMBAT_TIMING_CONFIG.timestampEpsilonMs) {
+      return aWait - bWait;
+    }
+    const spdDelta = b.effectiveStats.speed - a.effectiveStats.speed;
+    if (spdDelta !== 0) return spdDelta;
+    return a.battleUnitId.localeCompare(b.battleUnitId);
+  });
+
+  const ordered = [...executing, ...ready, ...waiting];
+
+  return ordered.map((unit) => ({
+    battleUnitId: unit.battleUnitId,
+    riderId: unit.riderId,
+    formId: unit.formId ?? undefined,
+    displayName: unit.displayName,
+    slotId: unit.slotId,
+    side: unit.side,
+    effectiveSPD: unit.effectiveStats.speed,
+    actionState: unit.actionTiming.actionState,
+    remainingWaitMs: getUnitRemainingWaitMs(unit, session.simulationTimeMs),
+    readySinceMs: unit.actionTiming.readySinceMs,
+    isExecuting: executingId !== null && unit.battleUnitId === executingId,
+  }));
+}

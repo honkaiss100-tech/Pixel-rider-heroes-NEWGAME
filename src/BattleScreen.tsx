@@ -7,23 +7,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toggleSkillReservation } from './skillDatabase';
 import type { SkillDefinition, SkillReservationEntry } from './skillDatabase';
 import {
-  BATTLE_CHARACTER_SCALE_POLICY,
   BURNING_CHURCH_STAGE,
+  BATTLE_CHARACTER_SCALE_POLICY,
   PROTOTYPE_ENEMY_PLACEHOLDERS,
   computeBattleBackgroundRect,
 } from './battleData';
 import type { PlayerRosterSaveData } from './riderDatabase';
 import type { BattleEntrySnapshot } from './teamFormation';
 import {
-  abortCombatSession,
   createDevPrototypeSnapshot,
   initializeCombatSessionFromSnapshot,
   isUnitEligibleForAction,
-  setSessionBattleSpeed,
-  setSessionPaused,
-  setUnitHpRatio,
 } from './combatState';
 import type { CombatSession } from './combatState';
+import { CombatSimulationDriver } from './combat/simulation';
 import {
   BattleBackground,
   BattleCamera,
@@ -32,6 +29,8 @@ import {
 import {
   AutoBattleControl,
   BattleControl,
+  BattleOpeningBanner,
+  BattleOutcomeIndicator,
   BattlePauseOverlay,
   BattleSpeedControl,
   BattleTopHUD,
@@ -85,7 +84,7 @@ function computeMediumBaseCanvasSize(viewport: ViewportSize): number {
   );
 }
 
-function createFreshCombatSession(
+function createFreshCombatBundle(
   battleSnapshot: BattleEntrySnapshot | null,
   roster?: PlayerRosterSaveData
 ): { session: CombatSession; effectiveSnapshot: BattleEntrySnapshot } {
@@ -103,14 +102,14 @@ function createFreshCombatSession(
 }
 
 /**
- * Phase 04.3.1 — Combat State & Initialization (Static Battle Presentation)
+ * Phase 04.3.3 — Real-Time Sequential Basic Attack & Action Timing
  *
- * - Consumes a single authoritative CombatSession created from BattleEntrySnapshot
- * - All valid player & enemy Combat Units begin at full HP (no hardcoded demo HP)
- * - Both battlefield HP Bars and compact Battle Control HP Bars read the same CombatUnit
- * - Action Timers are initialized from SPD (300 / effectiveSPD) and remain static
- * - Zero combat simulation loop (no setInterval / requestAnimationFrame / AI / damage)
- * - Preserves approved Phase 04.1.1 Burning Church battlefield & compact 7K Battle Control
+ * - Runs ONE authoritative CombatSimulationDriver per active CombatSession
+ * - Displays unscaled 1.00s BATTLE START opening banner once per session
+ * - Executes automatic front-first Basic Attacks via Phase 04.3.2 Damage Engine
+ * - Updates Battlefield & Battle Control HP bars only on meaningful events
+ *   (no 20Hz full-battlefield rerendering while units are waiting)
+ * - Cleanly disposes simulation, listeners, and stale callbacks on exit/restart/unmount
  */
 export default function BattleScreen({
   battleSnapshot = null,
@@ -121,9 +120,16 @@ export default function BattleScreen({
     ? `${battleSnapshot.presetId}:${battleSnapshot.createdAt}`
     : 'dev_prototype';
 
-  const [{ session: combatSession, effectiveSnapshot }, setSessionBundle] = useState(() =>
-    createFreshCombatSession(battleSnapshot, roster)
+  const [restartToken, setRestartToken] = useState(0);
+
+  const initialBundle = useMemo(
+    () => createFreshCombatBundle(battleSnapshot, roster),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessionKey, restartToken]
   );
+
+  const [combatSession, setCombatSession] = useState<CombatSession>(initialBundle.session);
+  const effectiveSnapshot = initialBundle.effectiveSnapshot;
   const deployedTeamSlots = effectiveSnapshot.teamSlots;
 
   const [viewport, setViewport] = useState<ViewportSize>(readViewportSize);
@@ -140,20 +146,63 @@ export default function BattleScreen({
     return params.get('debug') === '1';
   });
 
-  const initializedKeyRef = useRef<string>(sessionKey);
+  const driverRef = useRef<CombatSimulationDriver | null>(null);
+  const [activeDriver, setActiveDriver] = useState<CombatSimulationDriver | null>(null);
 
-  // Always create a fresh Combat Session and clear temporary reservations when entering a new battle
+  // Create, subscribe to, start, and cleanly dispose ONE simulation driver per session
   useEffect(() => {
-    if (initializedKeyRef.current === sessionKey) {
-      return;
-    }
-    initializedKeyRef.current = sessionKey;
-    setSessionBundle(createFreshCombatSession(battleSnapshot, roster));
+    const freshSession = initialBundle.session;
+    setCombatSession(freshSession);
     setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
     setNotice(null);
-  }, [battleSnapshot, roster, sessionKey]);
+
+    if (freshSession.status === 'ERROR') {
+      driverRef.current = null;
+      setActiveDriver(null);
+      return;
+    }
+
+    const driver = new CombatSimulationDriver(freshSession);
+    driverRef.current = driver;
+    setActiveDriver(driver);
+
+    // Subscribe ONLY to meaningful combat events/lifecycle/controls so the
+    // Battlefield does not rerender continuously during idle waiting ticks.
+    const unsubscribe = driver.subscribe((nextSession, reason) => {
+      if (driverRef.current !== driver) return;
+      if (reason === 'meaningful' || reason === 'lifecycle' || reason === 'control') {
+        setCombatSession(nextSession);
+      }
+    });
+
+    driver.start();
+
+    return () => {
+      unsubscribe();
+      if (driverRef.current === driver) {
+        driverRef.current = null;
+      }
+      driver.dispose();
+    };
+  }, [initialBundle]);
+
+  // Clear pending reservations when a player unit becomes defeated
+  useEffect(() => {
+    const defeatedSlotIds = new Set<string>(
+      combatSession.playerUnits
+        .filter((u) => !isUnitEligibleForAction(u))
+        .map((u) => u.slotId)
+    );
+    if (defeatedSlotIds.size === 0) return;
+
+    setReservations((prev) => {
+      const filtered = prev.filter((entry) => !defeatedSlotIds.has(entry.teamSlotId));
+      if (filtered.length === prev.length) return prev;
+      return filtered.map((entry, idx) => ({ ...entry, reservationOrder: idx + 1 }));
+    });
+  }, [combatSession.playerUnits]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -169,10 +218,7 @@ export default function BattleScreen({
   }, []);
 
   const handleSetPaused = useCallback((nextPaused: boolean) => {
-    setSessionBundle((prev) => ({
-      ...prev,
-      session: setSessionPaused(prev.session, nextPaused),
-    }));
+    driverRef.current?.setPaused(nextPaused);
   }, []);
 
   useEffect(() => {
@@ -180,13 +226,17 @@ export default function BattleScreen({
       if (event.key !== 'Escape') return;
       if (inspectedSkill) {
         setInspectedSkill(null);
-      } else if (combatSession.status !== 'ERROR') {
+      } else if (
+        combatSession.status !== 'ERROR' &&
+        combatSession.phase !== 'finished' &&
+        combatSession.phase !== 'disposed'
+      ) {
         handleSetPaused(!combatSession.isPaused);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [combatSession.isPaused, combatSession.status, handleSetPaused, inspectedSkill]);
+  }, [combatSession.isPaused, combatSession.phase, combatSession.status, handleSetPaused, inspectedSkill]);
 
   const bgRect = useMemo(
     () => computeBattleBackgroundRect(viewport.width, viewport.height, BURNING_CHURCH_STAGE),
@@ -239,17 +289,15 @@ export default function BattleScreen({
   }, []);
 
   const handleToggleAuto = useCallback(() => {
+    // AUTO only toggles future special-skill selection; Basic Attacks never pause.
     setAutoBattle((prev) => !prev);
   }, []);
 
   const handleToggleSpeed = useCallback(() => {
-    setSessionBundle((prev) => ({
-      ...prev,
-      session: setSessionBattleSpeed(
-        prev.session,
-        prev.session.battleSpeed === 1 ? 2 : 1
-      ),
-    }));
+    const driver = driverRef.current;
+    if (!driver) return;
+    const currentSpeed = driver.getSession().battleSpeed;
+    driver.setBattleSpeed(currentSpeed === 1 ? 2 : 1);
   }, []);
 
   const handleInspectSkill = useCallback((skill: SkillDefinition) => {
@@ -257,34 +305,19 @@ export default function BattleScreen({
   }, []);
 
   const handleSetUnitHpRatio = useCallback((battleUnitId: string, ratio: number) => {
-    const targetUnit = combatSession.playerUnits.find(
-      (u) => u.battleUnitId === battleUnitId
-    );
-    setSessionBundle((prev) => ({
-      ...prev,
-      session: setUnitHpRatio(prev.session, battleUnitId, ratio),
-    }));
-    if (targetUnit && ratio <= 0) {
-      setReservations((prevRes) =>
-        prevRes
-          .filter((entry) => entry.teamSlotId !== targetUnit.slotId)
-          .map((entry, idx) => ({ ...entry, reservationOrder: idx + 1 }))
-      );
-    }
-  }, [combatSession.playerUnits]);
+    driverRef.current?.applyDebugUnitHpRatio(battleUnitId, ratio);
+  }, []);
 
   const handleReinitializeSession = useCallback(() => {
-    setSessionBundle(createFreshCombatSession(battleSnapshot, roster));
-    setReservations([]);
-    setSelectedSkillKey(null);
-    setNotice(null);
-  }, [battleSnapshot, roster]);
+    setRestartToken((prev) => prev + 1);
+  }, []);
 
   const handleExitBattle = useCallback(() => {
-    setSessionBundle((prev) => ({
-      ...prev,
-      session: abortCombatSession(prev.session),
-    }));
+    const driver = driverRef.current;
+    if (driver) {
+      driverRef.current = null;
+      driver.dispose();
+    }
     setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
@@ -328,6 +361,8 @@ export default function BattleScreen({
     );
   }
 
+  const showOpeningBanner = combatSession.phase === 'opening' && !combatSession.openingCompleted;
+
   return (
     <section
       className="battle-screen"
@@ -335,6 +370,7 @@ export default function BattleScreen({
       data-stage-id={combatSession.stageId}
       data-session-id={combatSession.sessionId}
       data-battle-status={combatSession.status}
+      data-session-phase={combatSession.phase}
       data-auto-ui={autoBattle ? 'ON' : 'OFF'}
       data-speed-ui={combatSession.battleSpeed}
       data-paused={combatSession.isPaused ? 'true' : 'false'}
@@ -359,6 +395,18 @@ export default function BattleScreen({
           debugMode={debugMode}
         />
       </BattleCamera>
+
+      {/* Lightweight Premium Metallic Pixel "BATTLE START" Opening Banner (1.00s unscaled) */}
+      {showOpeningBanner && <BattleOpeningBanner />}
+
+      {/* Minimal Terminal Outcome Indicator (Victory / Defeat / Draw — no rewards yet) */}
+      {combatSession.phase === 'finished' && combatSession.battleOutcome && (
+        <BattleOutcomeIndicator
+          outcome={combatSession.battleOutcome}
+          onRestart={handleReinitializeSession}
+          onExit={handleExitBattle}
+        />
+      )}
 
       {/* Top Floating Battle HUD */}
       <BattleTopHUD
@@ -395,6 +443,7 @@ export default function BattleScreen({
       {import.meta.env.DEV && debugMode && (
         <CombatStateInspector
           session={combatSession}
+          driver={activeDriver}
           onSetUnitHpRatio={handleSetUnitHpRatio}
           onReinitialize={handleReinitializeSession}
         />
@@ -409,7 +458,7 @@ export default function BattleScreen({
       )}
 
       {/* Lightweight Presentation Pause Overlay */}
-      {combatSession.isPaused && (
+      {combatSession.isPaused && combatSession.phase !== 'finished' && (
         <BattlePauseOverlay
           stageCode={combatSession.stageCode}
           stageName={combatSession.stageName}

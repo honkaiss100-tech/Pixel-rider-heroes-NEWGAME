@@ -548,22 +548,20 @@ export const BattleFormation = memo(function BattleFormation({
         style={{ zIndex: BATTLE_LAYER_Z_INDEX.contactShadows }}
         aria-hidden="true"
       >
-        {units.map((unit) =>
-          unit.lifeState === 'defeated' ? null : (
-            <span
-              key={`shadow_${unit.key}`}
-              className={`battle-contact-shadow ${
-                unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
-              }`}
-              style={{
-                left: `${unit.screenX}px`,
-                top: `${unit.screenY}px`,
-                width: `${unit.shadowWidthPx}px`,
-                height: `${unit.shadowHeightPx}px`,
-              }}
-            />
-          )
-        )}
+        {units.map((unit) => (
+          <span
+            key={`shadow_${unit.key}`}
+            className={`battle-contact-shadow ${
+              unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
+            } ${unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''}`}
+            style={{
+              left: `${unit.screenX}px`,
+              top: `${unit.screenY}px`,
+              width: `${unit.shadowWidthPx}px`,
+              height: `${unit.shadowHeightPx}px`,
+            }}
+          />
+        ))}
       </div>
 
       {/* Layer 4: Depth-Sorted Character Sprites */}
@@ -616,9 +614,6 @@ export const BattleFormation = memo(function BattleFormation({
         aria-label="Character overhead health bars"
       >
         {units.map((unit) => {
-          if (unit.lifeState === 'defeated') {
-            return null;
-          }
           // Exact head-top clearance derived from measured sprite bounds & scale
           const visibleHeightAboveFoot = (unit.anchorY - unit.headTopY) * unit.canvasPx;
           const clearancePx = Math.max(6, Math.round(unit.canvasPx * 0.032));
@@ -627,7 +622,9 @@ export const BattleFormation = memo(function BattleFormation({
           return (
             <div
               key={`hud_${unit.key}`}
-              className="battle-overhead-anchor"
+              className={`battle-overhead-anchor ${
+                unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
+              }`}
               data-hud-slot={unit.slotId}
               style={{
                 left: `${unit.screenX}px`,

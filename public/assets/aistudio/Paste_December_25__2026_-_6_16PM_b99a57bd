@@ -1,0 +1,2217 @@
+PIXEL RIDER HEROES
+
+PHASE 04.3.3 — BASIC ATTACK & ACTION TIMING
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Transform the existing static Battle Scene into a functional real-time sequential combat simulation.
+
+Integrate:
+
+* Combat State from Phase 04.3.1.
+* Damage Calculation Engine from Phase 04.3.2.
+* Existing Rider Database.
+* Existing Skill Database.
+* Existing Team Formation System.
+* Existing Battle Entry Snapshot.
+* Existing Battlefield Standard V1.0.
+* Existing Battle UI.
+
+Implement automatic Basic Attacks for both player and enemy units.
+
+Every living combat unit must have an individual action timer determined by its effective SPD.
+
+Only one combat action may execute at a time.
+
+This phase establishes the foundation for future Active Skills, Ultimate Skills, Passive Skills, Skill Reservation, Enemy AI, and the HSR-inspired Action Order UI.
+
+Do not implement those future systems during this phase.
+
+⸻
+
+02. EXISTING PROJECT INSPECTION
+
+Before writing new code, inspect the actual project.
+
+Review:
+
+* Existing project architecture.
+* Rider Database.
+* Skill Database.
+* Character statistics.
+* Hybrid Form System.
+* Team Formation.
+* Battle Entry Snapshot.
+* Combat Session.
+* Combat Unit.
+* Combat State.
+* HP operations.
+* Damage Calculator.
+* Damage Application Resolver.
+* Element Resolver.
+* Critical and Block Resolver.
+* Developer Damage Lab.
+* Existing action timer foundation.
+* Existing battle controls.
+* Existing pause functionality.
+* Existing debug tools.
+
+Reuse existing modules whenever possible.
+
+Do not rebuild the project.
+
+Do not introduce duplicate character databases, skill databases, combat states, or damage formulas.
+
+If a previous phase is incomplete, identify the missing dependency and implement only the minimum compatible correction required.
+
+Preserve all existing player saves.
+
+⸻
+
+03. APPROVED COMBAT SPECIFICATION
+
+Implement the following approved rules:
+
+Combat System:
+Real-Time Sequential Action
+Maximum Player Units:
+3
+Maximum Enemy Units:
+3
+Action Interval:
+300 / Effective SPD
+Basic Attack Duration:
+0.60 simulation seconds
+Windup:
+0.20 seconds
+Hit Phase:
+0.10 seconds
+Recovery:
+0.30 seconds
+Timer Reset:
+After Action Completion
+Ready State:
+Hold until execution
+Additional Action Accumulation:
+Disabled
+Opening Sequence:
+BATTLE START for 1 second
+Initial Action:
+Wait for full Action Interval
+Target Priority:
+Front First
+Battle Speed:
+x1 and x2
+Battle Time Limit:
+Unlimited
+Energy:
+Disabled
+Action Points:
+Disabled
+
+These rules must be centralized.
+
+Do not independently hardcode them in individual Rider components.
+
+⸻
+
+04. COMBAT TIMING CONFIGURATION
+
+Create or extend the existing centralized combat configuration.
+
+Suggested conceptual structure:
+
+const COMBAT_TIMING_CONFIG = {
+  actionIntervalConstant: 300,
+  basicAttackDurationMs: 600,
+  windupDurationMs: 200,
+  hitPhaseDurationMs: 100,
+  recoveryDurationMs: 300,
+  openingDurationMs: 1000,
+  simulationStepMs: 50,
+  supportedBattleSpeeds: [1, 2],
+  battleTimeLimitMs: null,
+  maxCombatLogEntries: 100,
+};
+
+Adapt this structure to the existing codebase.
+
+The Action Interval Constant of 300 is a provisional balancing baseline.
+
+The Basic Attack Duration of 600ms is an approved temporary timing standard before character animations are implemented.
+
+Do not modify existing Rider SPD values to compensate for the timing configuration.
+
+Use one consistent internal time unit.
+
+Milliseconds are recommended internally.
+
+Convert to seconds only for display.
+
+⸻
+
+05. CENTRAL SIMULATION CLOCK
+
+Implement one authoritative simulation clock per active Combat Session.
+
+The clock must control:
+
+* Battle elapsed time.
+* Individual action timers.
+* Action execution duration.
+* Windup timing.
+* Hit timing.
+* Recovery timing.
+* Opening sequence.
+
+Prepare compatibility for future:
+
+* Skill cooldowns.
+* Status effect durations.
+* Damage Over Time ticks.
+* Action Advance.
+* Action Delay.
+* Temporary SPD modifiers.
+
+Do not implement those future mechanics.
+
+Do not create an independent setInterval for every Rider.
+
+Do not create separate timers for individual damage events.
+
+Use one controlled simulation driver.
+
+The combat simulation must not depend on rendering frame rate.
+
+⸻
+
+06. SIMULATION UPDATE STRATEGY
+
+Use a lightweight fixed-step simulation.
+
+Recommended step:
+
+50 milliseconds
+20 simulation updates per second
+
+Use a monotonic time source where supported.
+
+Accumulate elapsed real time and advance the simulation using fixed steps.
+
+Conceptual approach:
+
+accumulator += realDeltaMs * battleSpeed;
+while (accumulator >= simulationStepMs) {
+  advanceSimulation(simulationStepMs);
+  accumulator -= simulationStepMs;
+}
+
+This is a conceptual example.
+
+Implement a bounded update strategy to prevent excessive catch-up processing after frame stalls.
+
+Preserve unprocessed simulation time during ordinary frame stalls where practical.
+
+Do not simulate large amounts of background-tab time when returning to the game.
+
+Stop processing immediately when the battle becomes terminal.
+
+Do not allow multiple simulation drivers for the same Combat Session.
+
+⸻
+
+07. SIMULATION AND RENDERING SEPARATION
+
+Separate combat simulation from UI rendering.
+
+The simulation is responsible for:
+
+* Time progression.
+* Action readiness.
+* Action selection.
+* Target selection.
+* Damage application.
+* Life State.
+* Battle outcome.
+
+The UI is responsible for:
+
+* Displaying current HP.
+* Displaying character availability.
+* Displaying battle speed.
+* Displaying pause state.
+* Displaying opening text.
+* Displaying developer information.
+
+Do not make the UI the authoritative source of combat logic.
+
+Avoid rerendering the entire Battlefield for every simulation update.
+
+Use lightweight state subscriptions, selectors, or equivalent existing architecture.
+
+Do not introduce unnecessary state-management libraries.
+
+⸻
+
+08. COMBAT SESSION LIFECYCLE
+
+Extend the existing Combat Session lifecycle.
+
+Suggested conceptual states:
+
+type CombatSessionPhase =
+  | "initializing"
+  | "opening"
+  | "running"
+  | "finished"
+  | "disposed";
+
+Represent Pause as a separate state or compatible existing mechanism.
+
+Pausing must preserve the underlying session phase.
+
+Required lifecycle:
+
+INITIALIZING
+    ↓
+OPENING
+    ↓
+RUNNING
+    ↓
+FINISHED
+    ↓
+DISPOSED
+
+A session may be paused during Opening or Running.
+
+Do not create a new Combat Session when resuming from Pause.
+
+Do not restart the battle when changing battle speed.
+
+A finished session must never return to Running unless an explicit new battle or restart operation creates a fresh session.
+
+⸻
+
+09. BATTLE INITIALIZATION
+
+When entering a valid battle:
+
+1. Read the existing Battle Entry Snapshot.
+2. Resolve the selected team.
+3. Resolve the enemy formation.
+4. Create or reuse the authoritative Combat Session.
+5. Resolve all Combat Units.
+6. Validate required statistics.
+7. Initialize temporary HP.
+8. Initialize Life State.
+9. Initialize individual action timing.
+10. Initialize the simulation clock.
+11. Initialize the battle speed.
+12. Enter the Opening phase.
+
+Use existing authoritative initialization rules.
+
+Do not overwrite permanent character progression.
+
+Do not grant ownership of test Riders.
+
+Do not automatically fill empty formation slots.
+
+Support:
+
+* 1 vs 1.
+* 1 vs 2.
+* 1 vs 3.
+* 2 vs 1.
+* 2 vs 2.
+* 2 vs 3.
+* 3 vs 1.
+* 3 vs 2.
+* 3 vs 3.
+
+Empty formation slots must remain empty.
+
+Preserve Battlefield Standard V1.0 positions.
+
+⸻
+
+10. BATTLE OPENING SEQUENCE
+
+After successful initialization, display:
+
+BATTLE START
+
+Display duration:
+
+1.00 second
+
+Use a lightweight Premium Metallic Pixel presentation.
+
+Visual direction:
+
+* Centered battlefield text.
+* Bold pixel-inspired typography.
+* Metallic gold color.
+* Dark outline.
+* Minimal decorative angular lines.
+* Transparent surrounding area.
+* No heavy animation.
+* No cinematic camera movement.
+
+The opening countdown must complete before normal combat begins.
+
+During Opening:
+
+* Individual Action Timers must not progress.
+* No Basic Attacks may execute.
+* No damage may be applied.
+* Combat elapsed time must remain zero.
+
+Use the central timing driver.
+
+The opening presentation should use unscaled presentation time so it remains readable at both x1 and x2 speed.
+
+Pause must also pause the opening countdown.
+
+When Opening completes:
+
+* Remove the opening text.
+* Enter Running.
+* Begin the simulation clock.
+* Begin individual Action Timers.
+
+Display BATTLE START only once per Combat Session.
+
+⸻
+
+11. INDIVIDUAL ACTION TIMER FORMULA
+
+Every living Combat Unit must have an independent action timer.
+
+Approved formula:
+
+actionIntervalSeconds =
+  300 / effectiveSPD;
+
+Internal millisecond equivalent:
+
+actionIntervalMs =
+  300000 / effectiveSPD;
+
+Examples:
+
+SPD 50  = 6000ms
+SPD 75  = 4000ms
+SPD 100 = 3000ms
+SPD 125 = 2400ms
+SPD 150 = 2000ms
+SPD 200 = 1500ms
+SPD 250 = 1200ms
+SPD 300 = 1000ms
+
+Use resolved Effective SPD.
+
+Do not use a separate character-specific timing formula.
+
+Do not modify permanent SPD statistics.
+
+Validate SPD before calculating the interval.
+
+Missing, non-finite, zero, or negative required SPD values must produce a safe validation failure rather than an infinite or invalid timer.
+
+Do not invent production SPD values.
+
+⸻
+
+12. INITIAL ACTION TIMING
+
+At the beginning of Running:
+
+Every valid living unit must wait for its complete initial Action Interval.
+
+Example:
+
+KUUGA
+SPD: 100
+First readiness: 3.00s
+FAIZ
+SPD: 150
+First readiness: 2.00s
+AGITO
+SPD: 75
+First readiness: 4.00s
+
+These SPD values are illustrative test fixtures.
+
+Use actual database values in production.
+
+Do not allow immediate opening Basic Attacks.
+
+Do not introduce random initial action offsets.
+
+Do not grant the player team an automatic first attack.
+
+Player and enemy units must follow the same timing rules.
+
+⸻
+
+13. ACTION TIMER DATA MODEL
+
+Extend the existing Combat Unit timing state.
+
+Suggested conceptual model:
+
+type ActionState =
+  | "waiting"
+  | "ready"
+  | "executing"
+  | "inactive";
+interface UnitActionTiming {
+  actionState: ActionState;
+  actionIntervalMs: number;
+  nextReadyAtMs: number | null;
+  readySinceMs: number | null;
+  lastActionStartedAtMs: number | null;
+  lastActionCompletedAtMs: number | null;
+  completedActionCount: number;
+}
+
+Adapt to the existing architecture.
+
+Prefer authoritative simulation timestamps over multiple independently updated countdown values.
+
+Derive remaining time from the simulation clock.
+
+Do not store redundant timing fields that can become inconsistent.
+
+Keep Action State separate from Life State.
+
+A defeated unit must have inactive action timing.
+
+⸻
+
+14. ACTION STATE MACHINE
+
+Implement the following action lifecycle:
+
+WAITING
+   ↓
+READY
+   ↓
+EXECUTING
+   ↓
+WAITING
+
+WAITING:
+
+* The unit is alive.
+* Its Action Timer is progressing.
+* It cannot begin an action until ready.
+
+READY:
+
+* The full Action Interval has elapsed.
+* The unit is eligible for scheduler selection.
+* It waits if another action is executing.
+
+EXECUTING:
+
+* The unit owns the global Action Lock.
+* Its Basic Attack is in progress.
+* It cannot begin another action.
+
+INACTIVE:
+
+* The unit is defeated or otherwise permanently ineligible in the current session.
+* Its action timer does not progress.
+
+Do not implement Stun, Freeze, Silence, or other status-based action restrictions yet.
+
+Prepare compatibility without activating those mechanics.
+
+⸻
+
+15. READY STATE HOLDING
+
+Implement the approved Ready State behavior.
+
+When a unit becomes ready:
+
+* Record its readiness timestamp.
+* Set its Action State to READY.
+* Keep its remaining wait time at zero.
+* Wait until the Action Scheduler selects it.
+
+Do not accumulate additional attacks while waiting.
+
+Do not allow negative countdown values to create bonus actions.
+
+Do not create an Action backlog for one unit.
+
+Example:
+
+Unit becomes READY at 3.00s.
+Another unit is executing.
+The first unit waits until 3.60s.
+It executes exactly one Basic Attack.
+No extra attack is accumulated.
+
+Every unit may have only one pending Basic Attack readiness at a time.
+
+⸻
+
+16. SEQUENTIAL ACTION SCHEDULER
+
+Implement one centralized Action Scheduler.
+
+Only one combat action may execute globally at any moment.
+
+Player and enemy actions share the same Action Lock.
+
+The scheduler must:
+
+1. Check that the Combat Session is Running.
+2. Check that the battle is not paused.
+3. Check that the battle is not finished.
+4. Check that no action is currently executing.
+5. Collect eligible READY units.
+6. Sort them using the approved scheduling rules.
+7. Select the first eligible unit.
+8. Validate the selected unit.
+9. Resolve its Basic Attack target.
+10. Begin the action.
+
+Do not implement simultaneous attacks.
+
+Do not implement parallel action execution.
+
+Do not create separate player and enemy action locks.
+
+Do not use the removed Priority Queue or Loop Queue gameplay systems.
+
+Internal scheduler ordering is not the player-facing Skill Reservation system.
+
+⸻
+
+17. ACTION ORDER TIE-BREAKING
+
+When multiple units are ready, use the following priority:
+
+FIRST:
+
+* Earliest readiness timestamp.
+
+SECOND:
+
+* Higher Effective SPD if readiness timestamps are identical.
+
+THIRD:
+
+* Stable Battle Unit ID if both readiness timestamp and SPD are identical.
+
+Conceptual comparison:
+
+compareReadyUnits(a, b) {
+  return (
+    compareReadyTimestamp(a, b) ||
+    compareEffectiveSPDDescending(a, b) ||
+    compareStableBattleUnitId(a, b)
+  );
+}
+
+Use deterministic comparison rules.
+
+Do not prioritize a unit simply because it belongs to the player team.
+
+Do not prioritize rarity.
+
+Do not prioritize element.
+
+Do not prioritize character class.
+
+Do not prioritize array insertion order unless it is explicitly part of a stable identifier strategy.
+
+⸻
+
+18. TIMERS DURING ACTION EXECUTION
+
+While one unit is executing an action:
+
+* Other living WAITING units continue progressing toward readiness.
+* Other READY units remain ready.
+* The executing unit does not begin its next Action Interval.
+* Defeated units remain inactive.
+
+Do not freeze the entire battlefield during an individual Basic Attack.
+
+Do not allow the executing unit to accumulate readiness for its next attack.
+
+The global Action Lock restricts execution, not the progression of other units’ waiting timers.
+
+⸻
+
+19. FRONT-FIRST TARGET SELECTION
+
+Implement one reusable Basic Attack Target Resolver.
+
+Approved target priority:
+
+1. FRONT
+2. REAR UPPER
+3. REAR LOWER
+
+Player attacks:
+
+E1 → E2 → E3
+
+Enemy attacks:
+
+P1 → P2 → P3
+
+Use actual existing formation position identifiers.
+
+Do not rely on visual screen coordinates.
+
+Do not rely on arbitrary array ordering.
+
+Only living, valid opposing Combat Units may be selected.
+
+Skip:
+
+* Empty slots.
+* Defeated units.
+* Missing unit references.
+* Invalid targets.
+
+Do not implement random targeting.
+
+Do not implement manual target selection.
+
+Do not implement lowest-HP targeting.
+
+Do not implement class-based targeting.
+
+Do not implement Taunt overrides during this phase.
+
+Prepare the resolver for future skill-specific targeting rules.
+
+⸻
+
+20. TARGET LOCKING AND VALIDATION
+
+Resolve and lock the target when the Basic Attack begins.
+
+Store the target’s stable Battle Unit ID in the active action context.
+
+Validate the target:
+
+* At action start.
+* Immediately before damage application.
+
+If the target becomes invalid before the Hit event:
+
+* Skip the damage event.
+* Record the cancellation reason.
+* Complete or safely cancel the action.
+* Release the Action Lock.
+* Reset the attacker’s timer according to the action completion rules.
+
+Do not automatically redirect the current Hit to another target.
+
+Do not attack allied units.
+
+Do not damage defeated targets.
+
+Future actions must resolve a new valid target.
+
+⸻
+
+21. BASIC ATTACK DEFINITION RESOLUTION
+
+Every Basic Attack must use the existing centralized Skill Database.
+
+Resolve the correct Basic Attack definition using:
+
+* Rider ID.
+* Form ID.
+* Existing skill references.
+* Valid Form overrides.
+
+Existing examples include:
+
+Kuuga:
+Mighty Punch
+Agito:
+Ground Punch
+Ryuki:
+Drag Saber
+Faiz:
+Faiz Edge Slash
+Blade:
+Blay Rouzer Slash
+
+Read the actual definitions from the project.
+
+Do not recreate these abilities in the combat executor.
+
+Do not assume every future Basic Attack uses 100% ATK.
+
+Use the authoritative scaling components and supported damage metadata.
+
+If a production Rider lacks a valid Basic Attack definition, report the missing dependency.
+
+Do not silently fabricate a replacement production ability.
+
+Development enemy fixtures may use explicitly identified temporary Basic Attack definitions.
+
+Keep all test fixtures separate from the production Rider Database.
+
+⸻
+
+22. BASIC ATTACK ACTION CONTEXT
+
+Create or extend a structured active action model.
+
+Suggested conceptual structure:
+
+interface ActiveCombatAction {
+  actionId: string;
+  combatSessionId: string;
+  actorBattleUnitId: string;
+  targetBattleUnitId: string;
+  skillId: string;
+  actionType: "basic";
+  startedAtMs: number;
+  hitAtMs: number;
+  recoveryAtMs: number;
+  completesAtMs: number;
+  phase:
+    | "windup"
+    | "hit"
+    | "recovery"
+    | "completed"
+    | "cancelled";
+  damageApplied: boolean;
+  cancellationReason?: string;
+}
+
+Adapt to existing project conventions.
+
+Every action must have a unique identifier within its Combat Session.
+
+Use this identifier as the ability execution identifier when calling the Damage Engine.
+
+Do not use mutable character names as identifiers.
+
+⸻
+
+23. BASIC ATTACK LIFECYCLE
+
+Approved Basic Attack Duration:
+
+600ms
+
+Action timeline:
+
+0ms:
+Action begins.
+Acquire Action Lock.
+Validate attacker.
+Resolve and lock target.
+Enter WINDUP.
+200ms:
+Enter HIT.
+Execute the damage event exactly once.
+300ms:
+Enter RECOVERY.
+600ms:
+Complete the action.
+Release Action Lock.
+Reset the attacker's Action Timer.
+
+All durations use simulation time.
+
+At x2 speed, the action consumes approximately 300ms of real time.
+
+Do not implement actual character animations yet.
+
+The lifecycle provides timing hooks for future animations.
+
+Do not introduce character movement or camera movement.
+
+⸻
+
+24. EXACTLY-ONCE DAMAGE EVENT
+
+Damage must occur exactly once per valid Basic Attack execution.
+
+At the Hit timestamp:
+
+1. Validate the Combat Session.
+2. Validate the active action identifier.
+3. Validate the attacker.
+4. Validate the target.
+5. Check whether the damage event was already processed.
+6. Resolve the Basic Attack Damage Request.
+7. Invoke the existing Damage Engine.
+8. Apply the validated result through the existing Damage Application Resolver.
+9. Mark the damage event as processed.
+10. Publish the committed combat event.
+
+Use the existing duplicate-application protection from Phase 04.3.2.
+
+Do not apply damage every simulation update during the Hit phase.
+
+Do not apply damage again when entering Recovery.
+
+Do not apply damage again when completing the action.
+
+Handle repeated renders and repeated event processing safely.
+
+⸻
+
+25. DAMAGE ENGINE INTEGRATION
+
+Use the actual Damage Engine from Phase 04.3.2.
+
+The Basic Attack Executor must not contain a second damage formula.
+
+Reuse:
+
+* Effective stat scaling.
+* Defense calculation.
+* Defense Penetration.
+* Elemental relationships.
+* Critical Hit.
+* Block.
+* Damage modifiers.
+* Damage rounding.
+* Shield absorption.
+* Actual HP loss.
+* Overkill.
+* Defeated resolution.
+
+Preserve approved Damage Engine rules.
+
+Critical and Block may occur simultaneously.
+
+Do not disable Critical or Block simply because the attack is a Basic Attack.
+
+Do not introduce random damage variance.
+
+Use actual Damage Results.
+
+Do not generate fake damage values for the production Battle Screen.
+
+Do not implement Passive Skill effects yet.
+
+If a Basic Attack definition contains unsupported secondary effects, report them and execute only the supported damage behavior.
+
+⸻
+
+26. ACTION TIMER RESET
+
+After a Basic Attack completes:
+
+If the attacker is still alive and the battle remains Running:
+
+nextReadyAtMs =
+  actionCompletedAtMs +
+  calculateActionIntervalMs(effectiveSPD);
+
+Reset the unit to WAITING.
+
+Clear its previous readiness timestamp.
+
+Increment its completed action count.
+
+Use the unit’s valid Effective SPD at reset time.
+
+Do not reset the timer at action start.
+
+Do not reset the timer at the Hit event.
+
+Do not accumulate readiness during the unit’s own execution.
+
+Example:
+
+SPD: 100
+Action Interval: 3000ms
+Basic Attack Duration: 600ms
+First action starts: 3000ms
+First damage event: 3200ms
+First action completes: 3600ms
+Second readiness: 6600ms
+
+The example assumes no scheduling delay.
+
+Actual action start may be later if another unit owns the Action Lock.
+
+⸻
+
+27. ACTION COMPLETION AND LOCK RELEASE
+
+When an action completes:
+
+* Mark the action as completed.
+* Record the completion timestamp.
+* Reset the attacker’s timer if eligible.
+* Release the global Action Lock.
+* Clear the active action reference.
+* Check the battle outcome.
+* Allow the scheduler to select the next eligible unit.
+
+Do not introduce an unnecessary additional delay between completed actions.
+
+The next READY unit may begin at the same simulation timestamp when the previous action completes.
+
+The scheduler must still guarantee that only one action executes at a time.
+
+Use bounded event processing to prevent infinite same-timestamp loops.
+
+⸻
+
+28. DEFEATED UNIT HANDLING
+
+When a Combat Unit reaches zero HP:
+
+* Set Life State to Defeated.
+* Set action timing to inactive.
+* Clear its pending readiness.
+* Remove it from scheduler eligibility.
+* Remove it from normal targeting eligibility.
+* Prevent future Basic Attacks.
+* Prevent invalid skill interactions.
+
+Do not delete the unit from the Combat Session.
+
+Preserve:
+
+* Stable Battle Unit ID.
+* Original formation position.
+* Rider ID.
+* Form ID.
+* Final HP.
+* Relevant combat event data.
+
+Do not move surviving units into empty positions.
+
+Do not revive defeated units.
+
+If an invalidated actor owns an active action, safely cancel the action and release the Action Lock.
+
+⸻
+
+29. BATTLEFIELD DEFEAT PRESENTATION
+
+Preserve the previously approved defeated-unit visual behavior.
+
+When a unit is defeated:
+
+* Fade out its battlefield sprite.
+* Fade out its battlefield HP bar.
+* Fade out its contact shadow.
+* Preserve the original formation slot.
+
+Use a lightweight opacity transition only.
+
+Recommended provisional fade duration:
+
+250ms
+
+Do not create a death animation.
+
+Do not create particles.
+
+Do not create explosions.
+
+Do not move the camera.
+
+The visual transition must not delay logical defeat.
+
+A defeated unit must become ineligible immediately when its HP reaches zero, even if its visual fade is still running.
+
+⸻
+
+30. BATTLE CONTROL DEFEAT STATE
+
+For defeated player units:
+
+* Preserve their existing Battle Control portrait.
+* Apply grayscale styling.
+* Reduce portrait emphasis.
+* Display zero HP.
+* Disable Active Skill interaction.
+* Disable Ultimate Skill interaction.
+* Disable future reservation eligibility.
+
+Do not remove the portrait and cause the remaining controls to shift positions.
+
+Preserve the existing compact Seven Knights Re:BIRTH-inspired layout.
+
+Do not replace Non-Chibi Full Art portraits with Battle Chibi sprites.
+
+Do not redesign the Battle Control.
+
+⸻
+
+31. REAL HP BAR INTEGRATION
+
+Connect existing battlefield HP bars to authoritative Combat State.
+
+Use:
+
+hpRatio =
+  currentHP / maxHP;
+
+Clamp the displayed ratio to the valid range.
+
+Preserve the approved Premium Metallic Pixel HP Bar design.
+
+Player HP colors:
+
+Above 50%:
+Green
+Above 20% through 50%:
+Yellow
+20% or below:
+Red
+
+Enemy HP bars:
+
+Red
+
+Update HP after committed damage events.
+
+Do not display hardcoded demonstration HP.
+
+Do not create a separate HP state for the UI.
+
+Do not animate HP using an independent gameplay timer.
+
+Keep the existing element icons and HP bar positioning.
+
+⸻
+
+32. BATTLE SPEED CONTROL
+
+Connect the existing x1 and x2 control to the central simulation clock.
+
+Supported speeds:
+
+x1
+x2
+
+At x1:
+
+1000ms real time
+=
+1000ms simulation time
+
+At x2:
+
+1000ms real time
+=
+2000ms simulation time
+
+Changing battle speed must affect:
+
+* Individual action waiting.
+* Windup duration.
+* Hit timing.
+* Recovery duration.
+* Battle elapsed time.
+
+Do not modify character SPD.
+
+Do not modify damage.
+
+Do not change Critical or Block probability.
+
+Do not reset action progress.
+
+Do not restart the battle.
+
+Do not recreate the Combat Session.
+
+Preserve equivalent combat outcomes when running identical seeded battles at x1 and x2.
+
+⸻
+
+33. PAUSE AND RESUME
+
+Connect the existing Pause control to the central simulation clock.
+
+When paused:
+
+* Stop simulation time progression.
+* Stop individual action timing.
+* Stop action phase progression.
+* Stop opening countdown if applicable.
+* Prevent new action execution.
+* Prevent new damage events.
+
+Preserve:
+
+* Current simulation timestamp.
+* Active action.
+* Locked target.
+* Action phase.
+* Remaining action duration.
+* Unit readiness.
+* Current HP.
+* Current battle speed.
+
+When resumed:
+
+* Continue from the preserved state.
+* Reset the real-time sampling reference.
+* Do not include paused real time in simulation progression.
+* Do not replay previously processed damage events.
+
+Do not implement a second independent pause mechanism.
+
+⸻
+
+34. BACKGROUND TAB AND APP INTERRUPTION
+
+Handle browser visibility changes safely.
+
+When the page becomes hidden:
+
+* Suspend the combat simulation.
+* Preserve the current Combat Session.
+* Prevent background damage processing.
+* Prevent uncontrolled timer catch-up.
+
+When the page becomes visible:
+
+* Reset the real-time sampling reference.
+* Resume only if the battle was running before automatic suspension.
+* Respect any existing manual Pause state.
+
+Do not automatically unpause a battle that the player manually paused.
+
+Do not simulate offline combat.
+
+Do not generate offline rewards.
+
+Do not introduce background workers for combat.
+
+⸻
+
+35. AUTO BATTLE CONTROL BEHAVIOR
+
+Preserve the existing Auto Battle control.
+
+Basic Attacks are always automatic while the Combat Session is Running.
+
+Required behavior:
+
+AUTO OFF:
+Automatic Basic Attacks remain enabled.
+AUTO ON:
+Automatic Basic Attacks remain enabled.
+
+Auto Battle will control future AI-driven Active Skill and Ultimate Skill selection.
+
+Do not connect Auto OFF to the simulation Pause state.
+
+Do not stop enemy Basic Attacks when Auto is disabled.
+
+Do not implement AI skill selection during this phase.
+
+The Auto toggle may preserve its existing visual state, but must not imply that automatic special-skill execution is already available.
+
+⸻
+
+36. ACTIVE AND ULTIMATE SKILL PROTECTION
+
+Preserve existing Active Skill and Ultimate Skill icons.
+
+Do not implement:
+
+* Active Skill execution.
+* Ultimate Skill execution.
+* Passive Skill triggers.
+* Skill cooldown progression.
+* Energy generation.
+* Energy consumption.
+* Action Point generation.
+* Action Point consumption.
+* Skill Reservation execution.
+
+Existing Skill Reservation UI may remain available as a non-executing interface if already implemented.
+
+Clearly preserve its development-only or pending functionality.
+
+Reserved skills must not enter the Basic Attack Scheduler.
+
+Do not allow skill icon interactions to apply damage.
+
+Do not create hidden placeholder skill effects.
+
+⸻
+
+37. ENEMY BASIC ATTACK BEHAVIOR
+
+Enemy Combat Units must follow the same combat rules as player units.
+
+Use:
+
+* Effective SPD.
+* Individual Action Timers.
+* Global Action Lock.
+* Front-first targeting.
+* Valid Basic Attack definitions.
+* Existing Damage Engine.
+* Defeated state restrictions.
+
+Do not implement advanced Enemy AI.
+
+Do not introduce enemy-specific timing advantages.
+
+Do not give bosses automatic extra turns.
+
+Do not introduce giant monster models.
+
+Future enemies and bosses will be villain Kamen Riders with battlefield scale consistent with player Riders.
+
+Preserve existing enemy placeholder sprites where real villain assets are unavailable.
+
+⸻
+
+38. BATTLE END DETECTION
+
+Implement basic terminal outcome detection.
+
+After initialization and every committed damage event, check whether either side has living units.
+
+Possible outcomes:
+
+type BattleOutcome =
+  | "victory"
+  | "defeat"
+  | "draw";
+
+VICTORY:
+
+* At least one player unit remains alive.
+* No enemy units remain alive.
+
+DEFEAT:
+
+* No player units remain alive.
+* At least one enemy unit remains alive.
+
+DRAW:
+
+* No living units remain on either side.
+
+DRAW is a defensive compatibility state for future mechanics.
+
+Do not introduce simultaneous damage mechanics to create a Draw.
+
+An invalid initial formation must produce a validation error rather than an automatic victory or defeat.
+
+⸻
+
+39. TERMINAL COMBAT BEHAVIOR
+
+When a terminal outcome is detected:
+
+* Record the outcome once.
+* Record the terminal simulation timestamp.
+* Stop individual action timing.
+* Stop the Action Scheduler.
+* Prevent additional damage events.
+* Prevent new actions.
+* Safely finalize or cancel the current action.
+* Release the Action Lock.
+* Mark the Combat Session as Finished.
+
+The final committed damage event must remain valid.
+
+Do not continue combat simulation solely to finish the remaining Recovery duration after the battle becomes terminal.
+
+Do not reset timers for another attack.
+
+Do not repeatedly publish the battle outcome.
+
+Do not implement the complete Battle Result Screen.
+
+A minimal developer-visible outcome indicator is sufficient for this phase.
+
+⸻
+
+40. NO BATTLE TIME LIMIT
+
+Do not implement a production battle time limit.
+
+Approved configuration:
+
+battleTimeLimitMs: null
+
+Do not automatically end battles after:
+
+* 60 seconds.
+* 120 seconds.
+* 180 seconds.
+* 300 seconds.
+
+Future game modes may define their own time limits.
+
+Developer tests may use bounded simulation durations to prevent infinite test execution.
+
+Such test limits must not become production battle rules.
+
+⸻
+
+41. COMBAT EVENT FOUNDATION
+
+Publish lightweight structured combat events.
+
+Suggested event types:
+
+BATTLE_INITIALIZED
+BATTLE_OPENING_STARTED
+BATTLE_STARTED
+UNIT_READY
+ACTION_STARTED
+ACTION_HIT
+DAMAGE_APPLIED
+ACTION_COMPLETED
+ACTION_CANCELLED
+UNIT_DEFEATED
+BATTLE_PAUSED
+BATTLE_RESUMED
+BATTLE_SPEED_CHANGED
+BATTLE_FINISHED
+
+Each relevant event should contain:
+
+* Combat Session ID.
+* Simulation timestamp.
+* Event identifier.
+* Actor Battle Unit ID.
+* Target Battle Unit ID.
+* Action identifier.
+* Skill identifier.
+* Damage Result when applicable.
+
+Use existing event infrastructure if available.
+
+Do not introduce a large event-processing framework.
+
+Do not implement complete replay systems.
+
+Do not publish redundant events every simulation update.
+
+⸻
+
+42. DEVELOPER COMBAT LOG
+
+Extend the existing Developer Debug Mode.
+
+Create a lightweight rolling Combat Log.
+
+Maximum retained entries:
+
+100
+
+Example:
+
+0.000s BATTLE_STARTED
+2.000s FAIZ READY
+2.000s FAIZ ACTION_STARTED
+2.200s FAIZ DAMAGE_APPLIED
+2.600s FAIZ ACTION_COMPLETED
+3.000s KUUGA READY
+
+Display actual runtime values.
+
+Include relevant information:
+
+* Actor.
+* Target.
+* Action.
+* Calculated Damage.
+* Actual HP Loss.
+* Shield Absorption.
+* Critical flag.
+* Block flag.
+* Defeated event.
+
+Do not continuously store unlimited combat history.
+
+Do not write logs into permanent player save data.
+
+Do not expose development controls during normal production gameplay.
+
+⸻
+
+43. DEVELOPER ACTION TIMING INSPECTOR
+
+Extend the existing debug interface with a compact Action Timing Inspector.
+
+For each Combat Unit, display:
+
+* Rider name.
+* Battle Unit ID.
+* Side.
+* Formation position.
+* Effective SPD.
+* Action Interval.
+* Remaining wait time.
+* Ready timestamp.
+* Action State.
+* Current HP.
+* Life State.
+* Completed Action Count.
+
+Display global information:
+
+* Combat Session phase.
+* Simulation time.
+* Battle speed.
+* Pause state.
+* Current Action Lock owner.
+* Active action phase.
+* Locked target.
+* Battle outcome.
+
+Use the actual combat simulation state.
+
+Do not create a separate mock timing system for this inspector.
+
+This inspector is not the production HSR-inspired Action Order UI.
+
+⸻
+
+44. FUTURE HSR ACTION ORDER COMPATIBILITY
+
+Prepare a lightweight read-only selector for future Action Order presentation.
+
+Suggested output:
+
+interface ActionOrderEntry {
+  battleUnitId: string;
+  riderId: string;
+  formId?: string;
+  side: "player" | "enemy";
+  effectiveSPD: number;
+  actionState: ActionState;
+  remainingWaitMs: number;
+  readySinceMs: number | null;
+  isExecuting: boolean;
+}
+
+The selector should expose:
+
+* Current executing unit.
+* READY units in actual scheduler order.
+* WAITING units ordered by their next readiness.
+* Stable identifiers.
+* Remaining wait time.
+
+Exclude defeated units.
+
+Keep the selector consistent with the actual Action Scheduler.
+
+Remaining wait time must represent readiness, not a guaranteed action execution timestamp.
+
+Do not implement speculative future-turn prediction.
+
+Do not create the production left-side Action Order portrait list yet.
+
+That visual system belongs to Phase 04.3.4.
+
+⸻
+
+45. SESSION CLEANUP
+
+Ensure complete cleanup when:
+
+* Leaving the Battle Screen.
+* Returning to Home.
+* Restarting a battle.
+* Replacing the Combat Session.
+* Unmounting the battle component.
+* Disposing the current battle.
+
+Cleanup must:
+
+* Stop the simulation driver.
+* Remove visibility listeners.
+* Cancel pending presentation callbacks.
+* Release the Action Lock.
+* Prevent stale damage events.
+* Prevent updates to disposed sessions.
+* Prevent duplicated combat drivers.
+
+Use Combat Session IDs to reject callbacks belonging to previous sessions.
+
+Do not allow an old battle to continue after a new battle begins.
+
+Do not leave orphaned timers.
+
+⸻
+
+46. PLAYER DATA PROTECTION
+
+All combat calculations must use temporary Combat State.
+
+Do not modify:
+
+* Permanent Rider HP statistics.
+* Character level.
+* Character EXP.
+* Character rarity.
+* Equipment.
+* Crest.
+* Potential.
+* Form ownership.
+* Character ownership.
+* Saved Team Presets.
+* Player currencies.
+
+Combat HP loss must not overwrite permanent character statistics.
+
+Do not save temporary combat state into the Rider Database.
+
+Do not award EXP.
+
+Do not award currency.
+
+Do not grant items.
+
+Do not implement battle rewards.
+
+⸻
+
+47. EXISTING BATTLEFIELD PROTECTION
+
+Preserve Battlefield Standard V1.0.
+
+Do not redesign:
+
+* Burning Church battlefield.
+* Pixel Art background.
+* Ground plane.
+* Perspective.
+* Character scale.
+* Ground anchors.
+* Contact shadows.
+* Triangle formation.
+* Existing character sprites.
+* Existing enemy placeholders.
+* Existing Stage HUD.
+* Existing Wave HUD.
+* Existing Pause control.
+* Existing compact Battle Control.
+* Existing Full Art portraits.
+* Existing metallic HP bars.
+* Existing element icons.
+
+Do not reposition the approved battlefield anchors.
+
+Do not introduce camera zoom.
+
+Do not introduce cinematic camera transitions.
+
+Do not generate new assets.
+
+Only connect existing visual components to real Combat State and add the approved lightweight opening and defeat presentation.
+
+⸻
+
+48. LANDSCAPE RESPONSIVENESS
+
+Preserve the existing landscape-only design.
+
+Verify the Battle Screen at:
+
+844 × 390
+1180 × 820
+1366 × 768
+1920 × 1080
+
+Ensure:
+
+* Existing controls remain accessible.
+* HP bars remain attached to their units.
+* Opening text does not obstruct important controls.
+* Developer panels remain optional.
+* Defeated units do not cause layout shifts.
+* The simulation behaves consistently across screen sizes.
+
+Do not create a separate portrait-mode combat interface.
+
+Do not redesign unrelated responsive layouts.
+
+⸻
+
+49. PERFORMANCE REQUIREMENTS
+
+Keep the combat implementation lightweight.
+
+Use:
+
+* One simulation driver.
+* Centralized timing configuration.
+* Small reusable combat utilities.
+* Existing Damage Engine.
+* Existing Combat State.
+* Bounded event processing.
+* Bounded Combat Log.
+* Efficient state subscriptions.
+* Stable component identities.
+
+Avoid:
+
+* Independent per-unit timers.
+* Multiple requestAnimationFrame loops.
+* Unnecessary full-screen rerenders.
+* Heavy animation libraries.
+* New game engine dependencies.
+* Large global state duplication.
+* Runtime image generation.
+* Continuous debug rendering when debug tools are disabled.
+
+Support development environments that perform repeated component mounting.
+
+Ensure repeated mounting does not create duplicate combat loops.
+
+⸻
+
+50. VALIDATION TEST A — OPENING SEQUENCE
+
+Create a valid isolated test battle.
+
+Expected:
+
+Opening starts.
+BATTLE START appears.
+No Action Timer progresses.
+No damage is applied.
+After 1000ms of active presentation time:
+Opening ends.
+Simulation time begins at 0ms.
+
+Verify Pause during Opening.
+
+Verify that x2 speed does not shorten the opening presentation.
+
+Verify BATTLE START appears only once.
+
+⸻
+
+51. VALIDATION TEST B — INITIAL ACTION INTERVAL
+
+Test fixture:
+
+Unit A SPD: 100
+Unit B SPD: 75
+
+Expected readiness:
+
+Unit A: 3000ms
+Unit B: 4000ms
+
+Verify:
+
+* No immediate opening attack.
+* Unit A becomes ready first.
+* Both units use the same timing formula.
+* Actual action execution respects the global Action Lock.
+
+⸻
+
+52. VALIDATION TEST C — ACTION LIFECYCLE
+
+Use an isolated non-terminal battle.
+
+Test fixture:
+
+Attacker SPD: 100
+Initial Action Interval: 3000ms
+
+Expected:
+
+3000ms:
+ACTION_STARTED
+3200ms:
+DAMAGE_APPLIED
+3300ms:
+RECOVERY
+3600ms:
+ACTION_COMPLETED
+
+Expected next readiness:
+
+6600ms
+
+Verify exactly one damage application.
+
+Verify timer reset occurs only after completion.
+
+⸻
+
+53. VALIDATION TEST D — SEQUENTIAL EXECUTION
+
+Configure two units to become READY simultaneously.
+
+Example:
+
+Unit A ready at 3000ms
+Unit B ready at 3000ms
+
+Expected:
+
+* Scheduler applies the approved tie-breaking rules.
+* One unit begins execution.
+* The other remains READY.
+* No second action executes concurrently.
+* The waiting unit becomes eligible immediately after the current action completes.
+
+Verify Action Lock ownership throughout the test.
+
+⸻
+
+54. VALIDATION TEST E — READY STATE HOLD
+
+Create an isolated scheduler fixture.
+
+Example:
+
+Unit A becomes READY at 3000ms.
+The Action Lock remains occupied
+until 3600ms.
+
+Expected:
+
+Unit A remains READY.
+Remaining wait time remains zero.
+Unit A executes one action
+when selected.
+
+Verify:
+
+* No extra action accumulation.
+* No negative wait-time backlog.
+* No duplicate readiness event.
+
+⸻
+
+55. VALIDATION TEST F — FRONT-FIRST TARGETING
+
+Enemy formation:
+
+E1: Alive
+E2: Alive
+E3: Alive
+
+Expected target:
+
+E1
+
+After E1 is defeated:
+
+Expected target: E2
+
+After E2 is defeated:
+
+Expected target: E3
+
+Repeat with empty formation slots.
+
+Repeat from the enemy perspective.
+
+Verify surviving units do not change formation positions.
+
+⸻
+
+56. VALIDATION TEST G — DAMAGE ENGINE INTEGRATION
+
+Use a controlled test fixture:
+
+Attacker ATK: 300
+Basic Attack Scaling: 100% ATK
+Target DEF: 100
+Element: Neutral
+Critical: No
+Block: No
+Shield: 0
+Target HP: 1000
+
+Expected:
+
+Calculated Damage: 150
+Actual HP Loss: 150
+Remaining HP: 850
+
+Verify the result comes from the actual centralized Damage Engine.
+
+Verify the UI reads the committed HP value.
+
+Verify no duplicate damage application.
+
+⸻
+
+57. VALIDATION TEST H — DEFEATED UNIT
+
+Test fixture:
+
+Target Current HP: 100
+Committed Damage: 150
+Shield: 0
+
+Expected:
+
+Target HP: 0
+Actual HP Loss: 100
+Overkill Damage: 50
+Life State: Defeated
+Action State: Inactive
+
+Verify:
+
+* Target cannot execute future attacks.
+* Target cannot be selected again.
+* Battlefield sprite fades out.
+* Player Battle Control portrait becomes grayscale if applicable.
+* Formation position remains preserved.
+* HP never becomes negative.
+
+⸻
+
+58. VALIDATION TEST I — PAUSE DURING WINDUP
+
+Example:
+
+Action begins at 3000ms.
+Pause at 3100ms.
+Wait 5 real-world seconds.
+
+Expected:
+
+Simulation time remains 3100ms.
+No damage is applied.
+
+Resume.
+
+Expected:
+
+After another 100ms
+of simulation progression:
+Damage event occurs at 3200ms.
+
+Verify exactly one damage application.
+
+Repeat Pause during Hit and Recovery.
+
+⸻
+
+59. VALIDATION TEST J — BATTLE SPEED
+
+Run identical seeded combat fixtures at x1 and x2.
+
+Expected:
+
+* Identical simulation event ordering.
+* Identical damage results.
+* Identical Critical and Block outcomes.
+* Identical final HP.
+* Identical battle outcome.
+* Equivalent simulation timestamps.
+
+At x2, real-world completion time should be approximately half of x1, excluding the unscaled opening presentation and normal rendering overhead.
+
+Verify changing speed during an action does not reset its progress.
+
+⸻
+
+60. VALIDATION TEST K — AUTO BATTLE TOGGLE
+
+Run a valid battle with Auto OFF.
+
+Expected:
+
+Player Basic Attacks execute.
+Enemy Basic Attacks execute.
+Action Timers progress.
+
+Switch Auto ON.
+
+Expected:
+
+Basic Attacks continue.
+No Active Skill executes.
+No Ultimate Skill executes.
+
+Verify Auto is not connected to Pause.
+
+⸻
+
+61. VALIDATION TEST L — BATTLE END
+
+Create a fixture where the final enemy is defeated.
+
+Expected:
+
+Outcome: Victory
+Combat Session: Finished
+
+Verify:
+
+* No further damage events.
+* No additional Basic Attacks.
+* No timer resets for another action.
+* Action Lock released.
+* Outcome emitted once.
+
+Repeat with all player units defeated.
+
+Expected:
+
+Outcome: Defeat
+
+Do not implement rewards or the final Result Screen.
+
+⸻
+
+62. VALIDATION TEST M — SESSION CLEANUP
+
+Start a battle.
+
+Leave the Battle Screen during Windup.
+
+Expected:
+
+* Simulation stops.
+* Pending Hit does not apply after disposal.
+* Old session callbacks are rejected.
+* No stale UI updates.
+
+Start another battle.
+
+Expected:
+
+* One new Combat Session.
+* One active simulation driver.
+* No duplicate Basic Attacks.
+* No damage from the previous battle.
+
+Repeat several times.
+
+⸻
+
+63. VALIDATION TEST N — BACKGROUND SUSPENSION
+
+Start a valid battle.
+
+Hide the browser tab.
+
+Expected:
+
+* Simulation suspends.
+* No additional damage occurs.
+
+Return to the tab.
+
+Expected:
+
+* No large elapsed-time catch-up.
+* No burst of accumulated attacks.
+* Simulation resumes from preserved state if previously running.
+
+Repeat while manually paused.
+
+Verify manual Pause remains active after returning.
+
+⸻
+
+64. ADDITIONAL VALIDATION
+
+Test:
+
+* All supported team sizes.
+* Empty formation slots.
+* Identical SPD values.
+* Stable tie-breaking.
+* Invalid SPD values.
+* Missing Basic Attack definitions.
+* Invalid target references.
+* Target invalidation during Windup.
+* Repeated Hit event processing.
+* Repeated component mounting.
+* Large frame stalls.
+* Rapid Pause and Resume.
+* Rapid x1 and x2 switching.
+* Rapid battle entry and exit.
+* Defeated unit exclusion.
+* Seeded Critical and Block outcomes.
+* Existing Damage Lab compatibility.
+* Existing Team Preset preservation.
+* Permanent player data protection.
+* Landscape layout stability.
+
+Run available automated tests.
+
+Do not report a test as passed unless it was actually executed successfully.
+
+⸻
+
+65. STRICT DEVELOPMENT BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Production HSR Action Order UI.
+* Active Skill execution.
+* Ultimate Skill execution.
+* Passive Skill triggers.
+* Skill cooldown progression.
+* Skill Reservation execution.
+* Priority Queue gameplay.
+* Loop Queue gameplay.
+* Energy systems.
+* Action Point systems.
+* Buff application.
+* Debuff application.
+* Burn ticks.
+* Shock effects.
+* Taunt behavior.
+* Stun behavior.
+* Healing.
+* Lifesteal.
+* Shield creation.
+* Action Advance.
+* Action Delay.
+* Extra Actions.
+* Revive.
+* Advanced Enemy AI.
+* Automatic special-skill selection.
+* Floating Damage Numbers.
+* Attack animations.
+* Hit flashes.
+* Character movement.
+* Screen shake.
+* Cinematic camera movement.
+* Complete Battle Result Screen.
+* Battle rewards.
+* Adventure progression.
+* New playable Riders.
+* New villain asset generation.
+
+Do not begin Phase 04.3.4 automatically.
+
+⸻
+
+66. ACCEPTANCE CRITERIA
+
+Phase 04.3.3 is complete when:
+
+1. A valid battle initializes correctly.
+2. BATTLE START appears once.
+3. Combat begins after the opening sequence.
+4. One central simulation clock exists.
+5. Every living unit has individual action timing.
+6. Action timing uses Effective SPD.
+7. Initial actions wait for the full interval.
+8. Only one action executes at a time.
+9. READY units wait without accumulating extra actions.
+10. Scheduler ordering is deterministic.
+11. Front-first targeting works for both sides.
+12. Basic Attacks use existing skill definitions.
+13. Damage uses the actual centralized Damage Engine.
+14. Damage occurs exactly once per valid action.
+15. Basic Attack Duration is 600ms.
+16. Timer reset occurs after action completion.
+17. Other units continue waiting during an action.
+18. HP bars display authoritative Combat State.
+19. Defeated units become inactive immediately.
+20. Defeated battlefield units fade out.
+21. Defeated player portraits become grayscale.
+22. Pause and Resume work correctly.
+23. x1 and x2 speed work correctly.
+24. Auto OFF does not stop Basic Attacks.
+25. Victory and Defeat are detected correctly.
+26. Terminal battles stop processing.
+27. Session cleanup prevents stale events.
+28. Developer Combat Log remains bounded.
+29. Action Timing Inspector displays real data.
+30. Future Action Order selector is available.
+31. Existing Battle UI remains intact.
+32. Existing player data remains unchanged.
+33. No future-phase gameplay has been activated.
+34. The project remains stable and lightweight.
+
+⸻
+
+67. FINAL DEVELOPMENT REPORT
+
+After implementation, run available build, type-checking, and test commands.
+
+Provide a concise report containing:
+
+1. Modified files.
+2. Reused existing modules.
+3. Simulation Clock architecture.
+4. Combat timing configuration.
+5. Action State implementation.
+6. Action Scheduler implementation.
+7. Target Resolver implementation.
+8. Basic Attack Executor implementation.
+9. Damage Engine integration.
+10. HP bar integration.
+11. Defeated unit handling.
+12. Pause and Resume behavior.
+13. Battle speed behavior.
+14. Background suspension.
+15. Battle outcome detection.
+16. Session cleanup.
+17. Developer Combat Log.
+18. Action Timing Inspector.
+19. Future Action Order selector.
+20. Automated test results.
+21. Build results.
+22. Missing dependencies.
+23. Temporary test fixtures.
+24. Provisional balancing constants.
+25. Remaining limitations.
+
+Provide screenshots of the running Battle Screen and Action Timing Inspector if supported.
+
+Clearly distinguish implemented behavior from planned future behavior.
+
+Do not claim successful testing or compilation unless verified.
+
+⸻
+
+FINAL DEVELOPMENT PRIORITIES
+
+1. Preserve project stability.
+2. Preserve existing player saves.
+3. Reuse the actual Combat State.
+4. Reuse the actual Damage Engine.
+5. Establish one central simulation clock.
+6. Implement individual SPD-based Action Timers.
+7. Implement reliable sequential action execution.
+8. Prevent duplicate damage application.
+9. Implement front-first Basic Attacks.
+10. Implement accurate HP and defeated states.
+11. Implement Pause and x1/x2 speed.
+12. Establish terminal battle detection.
+13. Prepare real combat data for the future HSR Action Order UI.
+14. Preserve Battlefield Standard V1.0.
+15. Keep future gameplay systems outside this phase.
+
+Continue the existing PIXEL RIDER HEROES project.
+
+Do not rebuild the game.
+
+Do not begin the next phase.
+
+END OF PHASE 04.3.3 MASTER PROMPT.

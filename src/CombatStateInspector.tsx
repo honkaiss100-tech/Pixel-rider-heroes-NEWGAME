@@ -3,25 +3,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   getAllCombatUnits,
-  selectActionOrder,
+  getCombatUnitById,
+  getUnitRemainingWaitMs,
   selectNormalTarget,
 } from './combatState';
-import type { CombatSession, CombatUnit } from './combatState';
+import type { CombatEventRecord, CombatSession, CombatUnit } from './combatState';
+import { selectActionOrderEntries } from './combat/simulation';
+import type { CombatSimulationDriver } from './combat/simulation';
 import { BATTLE_LAYER_Z_INDEX } from './battleData';
 import DamageLabModal from './DamageLabModal';
 
 export interface CombatStateInspectorProps {
   session: CombatSession;
+  driver?: CombatSimulationDriver | null;
   onSetUnitHpRatio: (battleUnitId: string, ratio: number) => void;
   onReinitialize: () => void;
 }
 
-function formatSec(value: number): string {
+type InspectorTab = 'timing' | 'log';
+
+function formatSec(value: number, decimals = 2): string {
   if (!Number.isFinite(value)) return '—';
-  return `${value.toFixed(2)}s`;
+  return `${value.toFixed(decimals)}s`;
+}
+
+function formatMsAsSec(ms: number | null | undefined, decimals = 2): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+  return `${(ms / 1000).toFixed(decimals)}s`;
 }
 
 function SkillAvailabilityBadges({ unit }: { unit: CombatUnit }) {
@@ -29,7 +40,10 @@ function SkillAvailabilityBadges({ unit }: { unit: CombatUnit }) {
     {
       key: 'B',
       available: unit.skills.basicAttack.available,
-      title: unit.skills.basicAttack.definition?.skillName ?? unit.skills.basicAttack.missingReason ?? 'Missing',
+      title:
+        unit.skills.basicAttack.definition?.skillName ??
+        unit.skills.basicAttack.missingReason ??
+        (unit.isTemporaryFixture ? 'Dev Enemy Basic Fixture' : 'Missing'),
     },
     {
       key: 'A',
@@ -65,236 +79,360 @@ function SkillAvailabilityBadges({ unit }: { unit: CombatUnit }) {
   );
 }
 
+function formatLogDetail(event: CombatEventRecord, session: CombatSession): string {
+  if (event.damageResult) {
+    const d = event.damageResult;
+    const actor = getCombatUnitById(session, d.attackerBattleUnitId);
+    const target = getCombatUnitById(session, d.targetBattleUnitId);
+    const flags = [
+      d.isCritical ? 'CRIT' : null,
+      d.isBlocked ? 'BLK' : null,
+      d.shieldAbsorbed > 0 ? `SHD-${d.shieldAbsorbed}` : null,
+      d.targetDefeated ? 'KO' : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return `${actor?.slotId ?? '?'}→${target?.slotId ?? '?'} ${d.calculatedDamage}dmg (HP-${d.actualHpLoss})${flags ? ` [${flags}]` : ''}`;
+  }
+
+  if (event.message) {
+    return event.message;
+  }
+
+  const actor = event.actorBattleUnitId
+    ? getCombatUnitById(session, event.actorBattleUnitId)
+    : null;
+  const target = event.targetBattleUnitId
+    ? getCombatUnitById(session, event.targetBattleUnitId)
+    : null;
+  if (actor && target) return `${actor.slotId} ${actor.displayName} → ${target.slotId} ${target.displayName}`;
+  if (actor) return `${actor.slotId} ${actor.displayName}`;
+  return '';
+}
+
 /**
- * Developer-ONLY Combat State Inspector (Phase 04.3.1 + 04.3.2 Damage Lab).
+ * Developer-ONLY Combat State, Action Timing Inspector & Bounded Combat Log
+ * (Phase 04.3.1 + 04.3.2 Damage Lab + 04.3.3 Simulation Clock).
  * Strictly gated by `import.meta.env.DEV && debugMode` in BattleScreen.
- * Never mutates permanent player saves or triggers combat execution.
+ * Subscribes directly to driver ticks so the Battlefield itself never rerenders at 20Hz.
  */
 export const CombatStateInspector = memo(function CombatStateInspector({
   session,
+  driver = null,
   onSetUnitHpRatio,
   onReinitialize,
 }: CombatStateInspectorProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<InspectorTab>('timing');
   const [damageLabOpen, setDamageLabOpen] = useState(false);
+  const [liveSession, setLiveSession] = useState<CombatSession>(session);
 
-  const actionOrder = useMemo(() => selectActionOrder(session), [session]);
+  useEffect(() => {
+    setLiveSession(session);
+  }, [session]);
+
+  useEffect(() => {
+    if (!driver || collapsed) return;
+    setLiveSession(driver.getSession());
+    return driver.subscribe((next) => {
+      setLiveSession(next);
+    });
+  }, [driver, collapsed]);
+
+  const current = liveSession;
+
+  const actionOrder = useMemo(() => selectActionOrderEntries(current), [current]);
   const playerTarget = useMemo(
-    () => selectNormalTarget(session, 'player'),
-    [session]
+    () => selectNormalTarget(current, 'player'),
+    [current]
   );
   const enemyTarget = useMemo(
-    () => selectNormalTarget(session, 'enemy'),
-    [session]
+    () => selectNormalTarget(current, 'enemy'),
+    [current]
   );
-  const allUnits = useMemo(() => getAllCombatUnits(session), [session]);
+  const allUnits = useMemo(() => getAllCombatUnits(current), [current]);
+  const activeAction = current.activeAction;
+  const lockOwnerUnit = activeAction
+    ? getCombatUnitById(current, activeAction.actorBattleUnitId)
+    : null;
+  const lockedTargetUnit = activeAction
+    ? getCombatUnitById(current, activeAction.targetBattleUnitId)
+    : null;
+
+  const reversedLog = useMemo(
+    () => [...current.events].reverse(),
+    [current.events]
+  );
 
   return (
     <>
-    <aside
-      className={`combat-inspector ${collapsed ? 'combat-inspector-collapsed' : ''}`}
-      style={{ zIndex: BATTLE_LAYER_Z_INDEX.debugOverlay + 1 }}
-      aria-label="Developer Combat State Inspector"
-    >
-      <div className="combat-inspector-header">
-        <span className="font-pixel text-[8px] tracking-wider text-[#D4B477]">
-          DEV COMBAT INSPECTOR
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setDamageLabOpen(true)}
-            className="combat-inspector-btn border-[#D4B477] text-[#D4B477]"
-            title="Open Phase 04.3.2 Developer Damage Lab"
-          >
-            DAMAGE LAB
-          </button>
-          <button
-            type="button"
-            onClick={onReinitialize}
-            className="combat-inspector-btn"
-            title="Reinitialize temporary combat session"
-          >
-            REINIT
-          </button>
-          <button
-            type="button"
-            onClick={() => setCollapsed((prev) => !prev)}
-            className="combat-inspector-btn"
-          >
-            {collapsed ? 'SHOW' : 'HIDE'}
-          </button>
+      <aside
+        className={`combat-inspector ${collapsed ? 'combat-inspector-collapsed' : ''}`}
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.debugOverlay + 1 }}
+        aria-label="Developer Combat State Inspector"
+      >
+        <div className="combat-inspector-header">
+          <span className="font-pixel text-[8px] tracking-wider text-[#D4B477]">
+            DEV COMBAT INSPECTOR
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setDamageLabOpen(true)}
+              className="combat-inspector-btn border-[#D4B477] text-[#D4B477]"
+              title="Open Phase 04.3.2 Developer Damage Lab"
+            >
+              DAMAGE LAB
+            </button>
+            <button
+              type="button"
+              onClick={onReinitialize}
+              className="combat-inspector-btn"
+              title="Reinitialize temporary combat session"
+            >
+              REINIT
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed((prev) => !prev)}
+              className="combat-inspector-btn"
+            >
+              {collapsed ? 'SHOW' : 'HIDE'}
+            </button>
+          </div>
         </div>
-      </div>
 
-      {!collapsed && (
-        <div className="combat-inspector-body">
-          {/* SESSION INFO */}
-          <div className="combat-inspector-section">
-            <div className="combat-inspector-section-title">SESSION</div>
-            <div className="combat-inspector-kv-grid">
-              <span>ID</span>
-              <span className="truncate font-mono text-[#E8E9ED]" title={session.sessionId}>
-                {session.sessionId}
-              </span>
-              <span>Stage</span>
-              <span className="truncate text-[#E8E9ED]">
-                {session.stageId}
-              </span>
-              <span>Wave</span>
-              <span className="tabular-nums text-[#E8E9ED]">
-                {session.waveCurrent}/{session.waveTotal}
-              </span>
-              <span>Status</span>
-              <span className="text-[#45D9FF]">
-                {session.status}
-                {session.isDevFixtureSession ? ' (DEV FIXTURE)' : ''}
-              </span>
-              <span>Units</span>
-              <span className="tabular-nums text-[#E8E9ED]">
-                P:{session.playerUnits.length} / E:{session.enemyUnits.length}
-              </span>
-              <span>Speed / Pause</span>
-              <span className="tabular-nums text-[#E8E9ED]">
-                ×{session.battleSpeed} · {session.isPaused ? 'PAUSED' : 'ACTIVE'}
-              </span>
-              <span>Sim Time</span>
-              <span className="tabular-nums text-[#E8E9ED]">
-                {formatSec(session.elapsedSimulationTime)}
-              </span>
-              <span>Action</span>
-              <span className="text-[#E8E9ED]">
-                {session.actionController.currentAction?.actionId ?? 'null'} (lock:{String(session.actionController.isActionLocked)})
-              </span>
-              <span>Target (P→E)</span>
-              <span className="text-[#E8E9ED]">
-                {playerTarget ? `${playerTarget.slotId} ${playerTarget.displayName}` : 'NONE'}
-              </span>
-              <span>Target (E→P)</span>
-              <span className="text-[#E8E9ED]">
-                {enemyTarget ? `${enemyTarget.slotId} ${enemyTarget.displayName}` : 'NONE'}
-              </span>
+        {!collapsed && (
+          <>
+            <div className="combat-inspector-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'timing'}
+                onClick={() => setActiveTab('timing')}
+                className={`combat-inspector-tab ${activeTab === 'timing' ? 'is-active' : ''}`}
+              >
+                TIMING ({allUnits.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'log'}
+                onClick={() => setActiveTab('log')}
+                className={`combat-inspector-tab ${activeTab === 'log' ? 'is-active' : ''}`}
+              >
+                LOG ({current.events.length}/100)
+              </button>
             </div>
-          </div>
 
-          {/* ACTION ORDER (READ-ONLY SELECTOR) */}
-          <div className="combat-inspector-section">
-            <div className="combat-inspector-section-title">
-              ACTION ORDER DATA ({actionOrder.length})
-            </div>
-            {actionOrder.length === 0 ? (
-              <div className="text-[9px] text-[#9299A6]">No eligible units</div>
-            ) : (
-              <ol className="combat-inspector-order-list">
-                {actionOrder.map((entry, idx) => (
-                  <li
-                    key={entry.battleUnitId}
-                    className={`combat-inspector-order-item ${
-                      entry.side === 'player' ? 'is-player' : 'is-enemy'
-                    }`}
-                  >
-                    <span className="tabular-nums text-[#9299A6]">{idx + 1}.</span>
-                    <span className="truncate font-semibold text-[#E8E9ED]">
-                      {entry.slotId} {entry.displayName}
-                    </span>
-                    <span className="ml-auto tabular-nums text-[#D4B477]">
-                      {formatSec(entry.remainingSeconds)}
-                      {entry.isCurrentAction ? ' ★' : ''}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-
-          {/* UNITS */}
-          <div className="combat-inspector-section">
-            <div className="combat-inspector-section-title">
-              COMBAT UNITS ({allUnits.length})
-            </div>
-            <div className="flex flex-col gap-1.5">
-              {allUnits.map((unit) => (
-                <div
-                  key={unit.battleUnitId}
-                  className={`combat-inspector-unit ${
-                    unit.lifeState === 'defeated' ? 'is-defeated' : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`font-semibold ${
-                        unit.side === 'player' ? 'text-[#45D9FF]' : 'text-[#F06A6A]'
-                      }`}
-                    >
-                      {unit.slotId} · {unit.displayName}
-                    </span>
-                    <span className="text-[8px] uppercase text-[#9299A6]">
-                      {unit.position} · {unit.lifeState}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[8px] text-[#9299A6]" title={unit.battleUnitId}>
-                    {unit.battleUnitId}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[9px] text-[#E8E9ED]">
-                    <span>Lv.{unit.level}</span>
-                    {unit.formName && <span className="text-[#9299A6]">{unit.formName}</span>}
-                    <span className="tabular-nums font-semibold">
-                      HP {unit.currentHp}/{unit.maxHp}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2 tabular-nums text-[8.5px] text-[#9299A6]">
-                    <span>ATK {unit.effectiveStats.attack}</span>
-                    <span>DEF {unit.effectiveStats.defense}</span>
-                    <span>SPD {unit.effectiveStats.speed}</span>
-                    <span>CR {unit.effectiveStats.criticalRate}%</span>
-                    <span>CD {unit.effectiveStats.criticalDamage}%</span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-1 text-[8.5px] text-[#D4B477]">
-                    <span className="tabular-nums">
-                      Int {formatSec(unit.actionTimer.intervalSeconds)} · Rem {formatSec(unit.actionTimer.remainingSeconds)}
-                    </span>
-                    <SkillAvailabilityBadges unit={unit} />
-                  </div>
-                  <div className="mt-1 flex gap-1">
-                    {[1, 0.5, 0.2, 0].map((ratio) => (
-                      <button
-                        key={ratio}
-                        type="button"
-                        onClick={() => onSetUnitHpRatio(unit.battleUnitId, ratio)}
-                        className="combat-inspector-hp-btn"
-                      >
-                        {Math.round(ratio * 100)}%
-                      </button>
-                    ))}
-                  </div>
+            <div className="combat-inspector-body">
+              {/* GLOBAL SESSION & CLOCK INFO */}
+              <div className="combat-inspector-section">
+                <div className="combat-inspector-section-title">SESSION & CLOCK</div>
+                <div className="combat-inspector-kv-grid">
+                  <span>Phase / Status</span>
+                  <span className="text-[#45D9FF]">
+                    {current.phase.toUpperCase()} / {current.status}
+                    {current.isDevFixtureSession ? ' (DEV)' : ''}
+                  </span>
+                  <span>Sim Time</span>
+                  <span className="tabular-nums text-[#E8E9ED]">
+                    {formatMsAsSec(current.simulationTimeMs, 3)}
+                    {current.phase === 'opening'
+                      ? ` (Open ${formatMsAsSec(current.openingRemainingMs, 2)})`
+                      : ''}
+                  </span>
+                  <span>Speed / Pause</span>
+                  <span className="tabular-nums text-[#E8E9ED]">
+                    ×{current.battleSpeed} · {current.isPaused ? 'PAUSED' : 'ACTIVE'}
+                  </span>
+                  <span>Action Lock</span>
+                  <span className="truncate text-[#E8E9ED]">
+                    {lockOwnerUnit
+                      ? `${lockOwnerUnit.slotId} ${lockOwnerUnit.displayName} [${activeAction?.phase}]`
+                      : 'FREE'}
+                  </span>
+                  <span>Locked Target</span>
+                  <span className="truncate text-[#E8E9ED]">
+                    {lockedTargetUnit
+                      ? `${lockedTargetUnit.slotId} ${lockedTargetUnit.displayName}`
+                      : '—'}
+                  </span>
+                  <span>Next Target</span>
+                  <span className="truncate text-[#E8E9ED]">
+                    P→{playerTarget?.slotId ?? '—'} · E→{enemyTarget?.slotId ?? '—'}
+                  </span>
+                  <span>Outcome</span>
+                  <span className="uppercase text-[#D4B477]">
+                    {current.battleOutcome ?? 'ONGOING'}
+                  </span>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {session.diagnostics.length > 0 && (
-            <div className="combat-inspector-section">
-              <div className="combat-inspector-section-title">
-                DIAGNOSTICS ({session.diagnostics.length})
               </div>
-              <ul className="space-y-0.5 text-[8.5px] text-[#EAB308]">
-                {session.diagnostics.slice(0, 8).map((d, idx) => (
-                  <li key={`${d.code}_${idx}`}>
-                    [{d.severity.toUpperCase()}] {d.message}
-                  </li>
-                ))}
-              </ul>
+
+              {activeTab === 'timing' ? (
+                <>
+                  {/* FUTURE HSR ACTION ORDER SELECTOR (READ-ONLY) */}
+                  <div className="combat-inspector-section">
+                    <div className="combat-inspector-section-title">
+                      ACTION ORDER SELECTOR ({actionOrder.length})
+                    </div>
+                    {actionOrder.length === 0 ? (
+                      <div className="text-[9px] text-[#9299A6]">No eligible units</div>
+                    ) : (
+                      <ol className="combat-inspector-order-list">
+                        {actionOrder.map((entry, idx) => (
+                          <li
+                            key={entry.battleUnitId}
+                            className={`combat-inspector-order-item ${
+                              entry.side === 'player' ? 'is-player' : 'is-enemy'
+                            }`}
+                          >
+                            <span className="tabular-nums text-[#9299A6]">{idx + 1}.</span>
+                            <span className="truncate font-semibold text-[#E8E9ED]">
+                              {entry.slotId} {entry.displayName}
+                            </span>
+                            <span className="ml-auto tabular-nums text-[8px] text-[#9299A6]">
+                              {entry.actionState.toUpperCase()}
+                            </span>
+                            <span className="tabular-nums text-[#D4B477]">
+                              {entry.isExecuting
+                                ? 'EXEC ★'
+                                : formatMsAsSec(entry.remainingWaitMs, 2)}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+
+                  {/* PER-UNIT ACTION TIMING INSPECTOR */}
+                  <div className="combat-inspector-section">
+                    <div className="combat-inspector-section-title">
+                      UNIT TIMING ({allUnits.length})
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      {allUnits.map((unit) => {
+                        const remWaitMs = getUnitRemainingWaitMs(unit, current.simulationTimeMs);
+                        return (
+                          <div
+                            key={unit.battleUnitId}
+                            className={`combat-inspector-unit ${
+                              unit.lifeState === 'defeated' ? 'is-defeated' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`font-semibold ${
+                                  unit.side === 'player' ? 'text-[#45D9FF]' : 'text-[#F06A6A]'
+                                }`}
+                              >
+                                {unit.slotId} · {unit.displayName}
+                              </span>
+                              <span className="text-[8px] uppercase text-[#9299A6]">
+                                {unit.position} · {unit.lifeState}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 truncate font-mono text-[7.5px] text-[#9299A6]"
+                              title={unit.battleUnitId}
+                            >
+                              {unit.battleUnitId}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[8.5px] text-[#E8E9ED]">
+                              <span className="tabular-nums font-semibold">
+                                HP {unit.currentHp}/{unit.maxHp}
+                              </span>
+                              <span className="tabular-nums text-[#D4B477]">
+                                {unit.actionTiming.actionState.toUpperCase()}
+                              </span>
+                              <span className="tabular-nums text-[#9299A6]">
+                                Acts:{unit.actionTiming.completedActionCount}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap gap-x-2 tabular-nums text-[8px] text-[#9299A6]">
+                              <span>SPD {unit.effectiveStats.speed}</span>
+                              <span>Int {formatMsAsSec(unit.actionTiming.actionIntervalMs, 2)}</span>
+                              <span>Wait {formatMsAsSec(remWaitMs, 2)}</span>
+                              <span>Rdy {formatMsAsSec(unit.actionTiming.readySinceMs, 2)}</span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-1 text-[8px] text-[#9299A6]">
+                              <span className="tabular-nums">
+                                ATK {unit.effectiveStats.attack} · DEF {unit.effectiveStats.defense}
+                              </span>
+                              <SkillAvailabilityBadges unit={unit} />
+                            </div>
+                            <div className="mt-1 flex gap-1">
+                              {[1, 0.5, 0.2, 0].map((ratio) => (
+                                <button
+                                  key={ratio}
+                                  type="button"
+                                  onClick={() => onSetUnitHpRatio(unit.battleUnitId, ratio)}
+                                  className="combat-inspector-hp-btn"
+                                >
+                                  {Math.round(ratio * 100)}%
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="combat-inspector-section">
+                  <div className="combat-inspector-section-title">
+                    COMBAT LOG ({current.events.length} / 100 MAX)
+                  </div>
+                  {reversedLog.length === 0 ? (
+                    <div className="text-[9px] text-[#9299A6]">No events recorded yet.</div>
+                  ) : (
+                    <ul className="combat-log-list">
+                      {reversedLog.map((evt) => (
+                        <li
+                          key={evt.eventId}
+                          className={`combat-log-entry is-${evt.type.toLowerCase()}`}
+                        >
+                          <span className="tabular-nums text-[#9299A6]">
+                            {formatSec(evt.timestampSeconds, 3)}
+                          </span>
+                          <span className="font-mono font-semibold text-[#D4B477]">
+                            {evt.type}
+                          </span>
+                          <span className="truncate text-[#E8E9ED]" title={formatLogDetail(evt, current)}>
+                            {formatLogDetail(evt, current)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {current.diagnostics.length > 0 && (
+                <div className="combat-inspector-section">
+                  <div className="combat-inspector-section-title">
+                    DIAGNOSTICS ({current.diagnostics.length})
+                  </div>
+                  <ul className="space-y-0.5 text-[8.5px] text-[#EAB308]">
+                    {current.diagnostics.slice(-8).map((d, idx) => (
+                      <li key={`${d.code}_${idx}`}>
+                        [{d.severity.toUpperCase()}] {d.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
+      </aside>
+      {damageLabOpen && (
+        <DamageLabModal
+          sourceSession={current}
+          onClose={() => setDamageLabOpen(false)}
+        />
       )}
-    </aside>
-    {damageLabOpen && (
-      <DamageLabModal
-        sourceSession={session}
-        onClose={() => setDamageLabOpen(false)}
-      />
-    )}
     </>
   );
 });
