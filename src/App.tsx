@@ -9,10 +9,23 @@ import HomeScreen from './HomeScreen';
 import HeroesScreen, { DEFAULT_ARCHIVE_STATE } from './HeroesScreen';
 import type { ArchiveState } from './HeroesScreen';
 import RiderDetailsScreen from './RiderDetailsScreen';
+import BattleSpriteLabScreen from './BattleSpriteLabScreen';
+import BattleScreen from './BattleScreen';
+import TeamFormationScreen from './TeamFormationScreen';
 import { STARTER_RIDER_ID, loadPlayerRoster } from './riderDatabase';
 import type { PlayerRosterSaveData } from './riderDatabase';
+import {
+  loadTeamFormationState,
+  saveTeamFormationState,
+} from './teamFormation';
+import type {
+  AutoSaveStatus,
+  BattleEntrySnapshot,
+  TeamFormationMode,
+  TeamFormationState,
+} from './teamFormation';
 
-type Screen = 'title' | 'home' | 'heroes' | 'details';
+type Screen = 'title' | 'home' | 'heroes' | 'details' | 'spritelab' | 'team' | 'battle';
 
 interface CoverFrame {
   width: number;
@@ -225,9 +238,29 @@ function RotateDeviceOverlay() {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('title');
+  const [screen, setScreen] = useState<Screen>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const devParam = params.get('dev');
+      if (devParam === 'sprites') {
+        return 'spritelab';
+      }
+      if (devParam === 'battle') {
+        return 'battle';
+      }
+    }
+    return 'title';
+  });
   const [previousScreen, setPreviousScreen] = useState<Screen>('home');
   const [roster] = useState<PlayerRosterSaveData>(loadPlayerRoster);
+  const [teamState, setTeamState] = useState<TeamFormationState>(() =>
+    loadTeamFormationState(loadPlayerRoster())
+  );
+  const [teamMode, setTeamMode] = useState<TeamFormationMode>('home');
+  const [teamSaveStatus, setTeamSaveStatus] = useState<AutoSaveStatus>('idle');
+  const [teamSaveError, setTeamSaveError] = useState<string | null>(null);
+  const [activeBattleSnapshot, setActiveBattleSnapshot] =
+    useState<BattleEntrySnapshot | null>(null);
   const [archiveState, setArchiveState] = useState<ArchiveState>(DEFAULT_ARCHIVE_STATE);
   const [isStartActivating, setIsStartActivating] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
@@ -336,6 +369,101 @@ export default function App() {
     }
     setScreen('home');
   }, []);
+
+  const handleOpenSpriteLab = useCallback(() => {
+    if (transitionLockRef.current || screen === 'spritelab') {
+      return;
+    }
+    setPreviousScreen(screen);
+    setScreen('spritelab');
+  }, [screen]);
+
+  const handleCloseSpriteLab = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen(previousScreen === 'spritelab' ? 'home' : previousScreen);
+  }, [previousScreen]);
+
+  const persistTeamState = useCallback((next: TeamFormationState) => {
+    setTeamSaveStatus('saving');
+    setTeamSaveError(null);
+    const result = saveTeamFormationState(next);
+    if (result.ok) {
+      setTeamSaveStatus('saved');
+    } else {
+      setTeamSaveStatus('error');
+      setTeamSaveError(result.error ?? 'Failed to save team.');
+    }
+  }, []);
+
+  const handleUpdateTeamState = useCallback(
+    (next: TeamFormationState) => {
+      setTeamState(next);
+      persistTeamState(next);
+    },
+    [persistTeamState]
+  );
+
+  const handleRetrySaveTeam = useCallback(() => {
+    persistTeamState(teamState);
+  }, [persistTeamState, teamState]);
+
+  const handleOpenTeamHome = useCallback(() => {
+    if (transitionLockRef.current || screen === 'team') {
+      return;
+    }
+    setTeamMode('home');
+    setPreviousScreen(screen);
+    hasNavigatedRef.current = true;
+    setScreen('team');
+  }, [screen]);
+
+  const handleOpenPreBattle = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setTeamMode('prebattle');
+    setPreviousScreen(screen);
+    hasNavigatedRef.current = true;
+    setScreen('team');
+  }, [screen]);
+
+  const handleCloseTeam = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen('home');
+  }, []);
+
+  const handleStartBattleWithSnapshot = useCallback(
+    (snapshot: BattleEntrySnapshot) => {
+      if (transitionLockRef.current) {
+        return;
+      }
+      setActiveBattleSnapshot(snapshot);
+      setPreviousScreen('team');
+      hasNavigatedRef.current = true;
+      setScreen('battle');
+    },
+    []
+  );
+
+  const handleOpenBattlePreview = useCallback(() => {
+    if (transitionLockRef.current || screen === 'battle') {
+      return;
+    }
+    setActiveBattleSnapshot(null);
+    setPreviousScreen(screen);
+    setScreen('battle');
+  }, [screen]);
+
+  const handleCloseBattlePreview = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen(previousScreen === 'battle' ? 'home' : previousScreen);
+  }, [previousScreen]);
 
   const handleReturnToTitle = useCallback(() => {
     if (transitionLockRef.current || screen === 'title') {
@@ -678,6 +806,8 @@ export default function App() {
           archiveState={archiveState}
           onUpdateArchiveState={handleUpdateArchiveState}
           onOpenRiderDetails={handleOpenRiderDetails}
+          onOpenSpriteLab={import.meta.env.DEV ? handleOpenSpriteLab : undefined}
+          onOpenBattlePreview={import.meta.env.DEV ? handleOpenBattlePreview : undefined}
           onBack={handleArchiveBack}
           onHome={handleNavigateHome}
           onReturnToTitle={handleReturnToTitle}
@@ -693,11 +823,32 @@ export default function App() {
           onHome={handleNavigateHome}
           onReturnToTitle={handleReturnToTitle}
         />
+      ) : screen === 'spritelab' ? (
+        <BattleSpriteLabScreen onClose={handleCloseSpriteLab} />
+      ) : screen === 'team' ? (
+        <TeamFormationScreen
+          mode={teamMode}
+          roster={roster}
+          teamState={teamState}
+          saveStatus={teamSaveStatus}
+          saveError={teamSaveError}
+          onUpdateTeamState={handleUpdateTeamState}
+          onRetrySave={handleRetrySaveTeam}
+          onBack={handleCloseTeam}
+          onStartBattle={handleStartBattleWithSnapshot}
+        />
+      ) : screen === 'battle' ? (
+        <BattleScreen
+          battleSnapshot={activeBattleSnapshot}
+          onExit={handleCloseBattlePreview}
+        />
       ) : (
         <HomeScreen
           isPortrait={isPortrait}
           onReturnToTitle={handleReturnToTitle}
           onOpenHeroes={handleOpenHeroes}
+          onOpenTeam={handleOpenTeamHome}
+          onOpenPreBattle={handleOpenPreBattle}
         />
       )}
 

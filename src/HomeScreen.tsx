@@ -27,6 +27,8 @@ interface HomeScreenProps {
   isPortrait: boolean;
   onReturnToTitle: () => void;
   onOpenHeroes: () => void;
+  onOpenTeam?: () => void;
+  onOpenPreBattle?: () => void;
 }
 
 type ActiveModal =
@@ -208,6 +210,8 @@ export default function HomeScreen({
   isPortrait,
   onReturnToTitle,
   onOpenHeroes,
+  onOpenTeam,
+  onOpenPreBattle,
 }: HomeScreenProps) {
   const { lang, setLang } = useLanguage();
   const t = UI_STRINGS[lang];
@@ -278,6 +282,14 @@ export default function HomeScreen({
         onOpenHeroes();
         return;
       }
+      if (id === 'TEAM' && onOpenTeam) {
+        onOpenTeam();
+        return;
+      }
+      if (id === 'ADVENTURE' && onOpenPreBattle) {
+        onOpenPreBattle();
+        return;
+      }
       setModal({
         kind: 'notice',
         title: label.toUpperCase(),
@@ -285,7 +297,7 @@ export default function HomeScreen({
         bodyTh: `เมนู ${label} เตรียมไว้สำหรับเฟสถัดไป ยังไม่เปิดใช้งานใน Phase 03.2`,
       });
     },
-    [onOpenHeroes]
+    [onOpenHeroes, onOpenPreBattle, onOpenTeam]
   );
 
   const handleNotice = useCallback((title: string, bodyEn: string, bodyTh: string) => {

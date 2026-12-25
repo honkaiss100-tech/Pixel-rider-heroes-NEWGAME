@@ -1,0 +1,1339 @@
+PIXEL RIDER HEROES
+
+PHASE 04.2 — TEAM FORMATION & PRESET MANAGEMENT SYSTEM
+
+01. DEVELOPMENT OBJECTIVE
+
+Continue developing the existing PIXEL RIDER HEROES project.
+
+Implement a complete Team Formation System that connects the existing Rider Collection, player ownership data, Hybrid Form System, and Battle Screen.
+
+Allow players to create, customize, automatically save, and deploy their own Rider teams.
+
+This phase must replace the hardcoded player battle formation with a data-driven team selection system.
+
+Approved specifications:
+
+* Hybrid Team Formation UI.
+* Non-Chibi Full Art character presentation.
+* Static Battle Chibi formation preview.
+* Five independent Team Presets.
+* Minimum one Rider per battle.
+* Maximum three Riders per battle.
+* Unrestricted class composition.
+* Unrestricted elemental composition.
+* Automatic team saving.
+* No duplicate Rider identities within the same team.
+* Access from Home and pre-battle stage preparation.
+* Existing Triangle Formation.
+* No character animations.
+
+Do not implement actual combat simulation.
+
+⸻
+
+02. EXISTING PROJECT PROTECTION
+
+Before implementation, inspect the existing project architecture and available components.
+
+Review:
+
+* Rider database.
+* Player ownership database.
+* Rider Collection.
+* Character Details.
+* Hybrid Form System.
+* Skill database.
+* Existing save system.
+* Home Screen navigation.
+* Battle Screen.
+* Battlefield Standard V1.0.
+* Premium Metallic Pixel HP Bar.
+* Seven Knights Re:BIRTH-inspired Battle Control.
+* Existing responsive landscape layout.
+
+Reuse existing components, data sources, assets, and navigation architecture.
+
+Do not rebuild the game.
+
+Preserve all existing Rider IDs, Skill IDs, character statistics, rarity assignments, elemental assignments, class assignments, and progression data.
+
+Do not introduce a duplicate Rider database.
+
+Do not reset existing player save data.
+
+⸻
+
+03. TEAM FORMATION VISUAL IDENTITY
+
+Use the established PIXEL RIDER HEROES Dark Premium Pixel RPG design language.
+
+Reference design tokens:
+
+* Main background: #0C0E12.
+* Panel background: #181C24.
+* Panel border: #303642.
+* Premium gold accent: #D4B477.
+* Primary text: #E8E9ED.
+* Secondary text: muted metallic gray.
+
+Visual direction:
+
+* Premium HD Pixel Art.
+* Angular stepped pixel borders.
+* Restrained metallic decoration.
+* Clear visual hierarchy.
+* Compact RPG interface.
+* Readable typography.
+* Cinematic character presentation.
+
+Use Chaos Zero Nightmare as functional inspiration for Full Art presentation and Seven Knights Re:BIRTH as functional inspiration for team management.
+
+Maintain an original PIXEL RIDER HEROES visual identity.
+
+Do not directly reproduce another game’s interface.
+
+Avoid generic dashboard styling, excessive rounded cards, oversized buttons, unnecessary gradients, and heavy visual effects.
+
+⸻
+
+04. HYBRID TEAM FORMATION LAYOUT
+
+Implement a landscape-only Hybrid Team Formation screen.
+
+The interface must contain five primary areas.
+
+AREA A — TOP NAVIGATION
+
+* Back button.
+* TEAM FORMATION title.
+* Five Team Preset selectors.
+* Current preset identification.
+* Optional preset rename control.
+
+AREA B — MAIN CHARACTER PRESENTATION
+
+* Three selectable character slots.
+* Large Non-Chibi Full Art artwork.
+* Position labels.
+* Character name.
+* Current Form.
+* Rarity.
+* Element.
+* Class.
+* Actual player-owned character level.
+* Remove control.
+* Form selection control when applicable.
+
+AREA C — FORMATION PREVIEW
+
+* Static Battle Chibi sprites.
+* Actual triangle formation positions.
+* Ground anchors.
+* Contact shadows.
+* Perspective scaling.
+* Position selection indicators.
+* Team composition summary.
+
+AREA D — RIDER COLLECTION
+
+* Compact Rider portrait cards.
+* Owned character selection.
+* Element filtering.
+* Class filtering.
+* Rarity filtering.
+* Selected character indicators.
+* Duplicate identity restrictions.
+
+AREA E — ACTION CONTROLS
+
+* Clear Team.
+* Auto Save status.
+* Back or Done when accessed from Home.
+* Start Battle when accessed from stage preparation.
+
+Use the available landscape screen space efficiently.
+
+Avoid requiring full-page vertical scrolling.
+
+The Rider Collection region may scroll independently when necessary.
+
+⸻
+
+05. NON-CHIBI FULL ART PRESENTATION
+
+Display existing Non-Chibi Full Art assets in the three main character slots.
+
+The artwork should remain the primary visual focus.
+
+Requirements:
+
+* Preserve original character proportions.
+* Preserve authentic armor colors.
+* Use existing transparent artwork when available.
+* Use aspect-ratio-preserving rendering.
+* Keep the complete character silhouette visible where practical.
+* Avoid unnecessary cropping.
+* Avoid excessive decorative framing.
+* Use subtle element-based background accents.
+
+Display actual character information from the existing database and player ownership records.
+
+Do not invent levels, rarity, statistics, or Form names.
+
+Reuse existing rarity emblems and visual assets.
+
+Do not generate new Full Art artwork during this phase.
+
+Do not use Battle Chibi sprites as the main Full Art presentation.
+
+All character artwork must remain static.
+
+⸻
+
+06. TEAM SLOT ARCHITECTURE
+
+Every Team Preset contains exactly three logical position slots.
+
+Slot P1:
+
+* Front.
+* Reference X: 0.39.
+* Reference Y: 0.71.
+* Reference scale: 100%.
+
+Slot P2:
+
+* Rear Upper.
+* Reference X: 0.27.
+* Reference Y: 0.63.
+* Reference scale: 90%.
+
+Slot P3:
+
+* Rear Lower.
+* Reference X: 0.20.
+* Reference Y: 0.79.
+* Reference scale: 105%.
+
+These reference coordinates originate from Battlefield Standard V1.0.
+
+Reuse the existing battlefield formation configuration as the authoritative source.
+
+Do not create conflicting duplicate formation coordinates.
+
+Each slot may contain one valid owned Rider selection or remain empty.
+
+The player may freely assign any class or element to any position.
+
+Do not implement position-based statistical bonuses.
+
+⸻
+
+07. EMPTY SLOT DESIGN
+
+Empty team slots must display:
+
+* Dark metallic pixel frame.
+* Subtle Rider silhouette.
+* Plus icon.
+* Position label.
+* SELECT RIDER instruction.
+
+Empty slots must not display:
+
+* Fake character information.
+* Fake rarity.
+* Fake character levels.
+* Fake skill icons.
+* Fake HP bars.
+
+Selecting an empty slot activates that position for Rider selection.
+
+Maintain consistent slot dimensions regardless of whether the slot is occupied.
+
+⸻
+
+08. RIDER SELECTION INTERACTION
+
+Use a simple tap-based selection system suitable for touchscreens and desktop input.
+
+Interaction flow:
+
+1. Select a team position.
+2. Select a valid owned Rider from the collection.
+3. Assign the Rider to the selected position.
+4. Update Full Art presentation.
+5. Update Battle Chibi formation preview.
+6. Update team composition summary.
+7. Automatically save the valid team configuration.
+
+Use a gold pixel selection border for the active position.
+
+Clearly identify Riders already assigned to the current team.
+
+When replacing an occupied position with a different eligible Rider, remove the previous member from that position and assign the new Rider.
+
+Do not remove the previous Rider from the player’s collection.
+
+Do not require drag-and-drop interaction.
+
+Optional drag-and-drop may be considered in a future phase.
+
+⸻
+
+09. POSITION SWAPPING
+
+Allow players to freely rearrange assigned team members.
+
+If a Rider already assigned to another position is selected:
+
+* Move that Rider to the currently selected position.
+* If the destination position contains another Rider, swap both members.
+* If the destination position is empty, leave the original position empty.
+
+Preserve each member’s selected Form during the swap.
+
+Update both Full Art presentation and Battle Chibi preview immediately.
+
+Save the completed swap as one valid transaction.
+
+Do not temporarily create duplicate team members.
+
+Do not automatically rearrange the remaining team members.
+
+⸻
+
+10. RIDER IDENTITY VALIDATION — CRITICAL REQUIREMENT
+
+Prevent multiple versions of the same Rider identity from occupying the same team.
+
+Validation must operate on canonical Rider Identity rather than only collectible Rider ID.
+
+Examples:
+
+Allowed:
+
+* Kuuga Mighty Form + Agito Ground Form.
+* Kuuga + Faiz + Blade.
+* Agito + Ryuki + Blade.
+
+Not allowed:
+
+* Kuuga Mighty Form + Kuuga Dragon Form.
+* Kuuga Mighty Form + Kuuga Ultimate Form.
+* Faiz Base Form + Faiz Axel Form.
+
+This restriction applies even when two Forms are independently collectible variants with different Rider IDs.
+
+Reuse existing canonical identity metadata when available.
+
+If necessary, introduce a backward-compatible identity mapping using a stable field such as riderIdentityId.
+
+Do not change existing collectible Rider IDs.
+
+Do not infer Rider identity solely from display names.
+
+When selecting a different Form or variant belonging to an identity already assigned elsewhere:
+
+* Prevent duplicate placement.
+* Explain the restriction clearly.
+* Allow the player to replace the existing version through an explicit action.
+* Do not silently remove or replace unrelated team members.
+
+The same Rider identity may appear in different Team Presets.
+
+The restriction applies only within an individual team.
+
+⸻
+
+11. PLAYER OWNERSHIP VALIDATION
+
+Only Riders actually owned by the player may be assigned to a team.
+
+Read ownership information from the existing player data source.
+
+Do not treat all database entries as owned.
+
+Unowned Riders may be displayed in a locked state if consistent with the existing Rider Collection.
+
+Locked Rider cards must not be selectable for team assignment.
+
+Do not:
+
+* Grant ownership automatically.
+* Unlock Forms automatically.
+* Create fake ownership records.
+* Change existing player progression.
+* Modify summon results.
+* Create new playable Riders.
+
+If no valid owned Riders exist, display an appropriate empty state and disable Start Battle.
+
+⸻
+
+12. HYBRID FORM SYSTEM INTEGRATION
+
+Integrate the existing Hybrid Form System.
+
+SHARED FORMS
+
+* Use existing parent ownership.
+* Use existing shared progression.
+* Allow only Forms that are actually unlocked.
+* Resolve the selected Form’s artwork.
+* Resolve Form-specific elemental overrides.
+* Resolve Form-specific class overrides.
+* Resolve Form-specific statistics and skill overrides.
+
+INDEPENDENT VARIANTS
+
+* Use their own collectible Rider IDs.
+* Use their own ownership and progression.
+* Resolve their own artwork and skills.
+* Apply the canonical Rider Identity restriction.
+
+LOCKED FORMS
+
+* May be displayed in the Form selector.
+* Must remain unavailable for assignment.
+* Must not be unlocked through Team Formation.
+
+Changing a selected Form must update the character presentation and formation preview immediately.
+
+Do not implement a new Form unlocking system.
+
+Do not modify existing Form progression rules.
+
+⸻
+
+13. FIVE INDEPENDENT TEAM PRESETS
+
+Implement exactly five Team Presets.
+
+Default display names:
+
+* Team 01.
+* Team 02.
+* Team 03.
+* Team 04.
+* Team 05.
+
+Each preset must maintain independent:
+
+* Preset ID.
+* Display name.
+* Three logical position slots.
+* Assigned Rider references.
+* Selected Form references.
+
+Players must be able to switch between presets instantly.
+
+Changing one preset must not modify another preset.
+
+Allow the same owned Rider to be assigned to multiple presets.
+
+Do not create five copies of the player’s character data.
+
+All presets must reference the existing ownership and progression records.
+
+Preserve the most recently selected preset across sessions.
+
+⸻
+
+14. TEAM PRESET RENAMING
+
+Allow players to rename each preset.
+
+Example names:
+
+* Main Team.
+* Boss Team.
+* Farming Team.
+* Fire Team.
+* Support Team.
+
+Use a lightweight rename dialog.
+
+Requirements:
+
+* Trim unnecessary whitespace.
+* Reject empty names or restore the default name.
+* Apply a reasonable character limit, suggested 20 characters.
+* Support existing game language and text rendering.
+* Automatically save valid name changes.
+
+Do not introduce a complex preset management submenu.
+
+⸻
+
+15. AUTOMATIC SAVE SYSTEM
+
+Implement Auto Save using the existing player save architecture.
+
+Automatically save after:
+
+* Assigning a Rider.
+* Removing a Rider.
+* Swapping positions.
+* Changing an assigned Form.
+* Renaming a preset.
+* Clearing a team.
+* Changing the active preset.
+
+Save only after a valid operation has been completed.
+
+Do not save temporary invalid intermediate states.
+
+Display a compact status indicator:
+
+* Saving.
+* Auto Saved.
+* Save Failed, when applicable.
+
+Do not display Auto Saved unless the save operation succeeds.
+
+If saving fails:
+
+* Preserve the current editable team state.
+* Inform the player.
+* Allow retry through the existing save mechanism.
+* Avoid silently discarding changes.
+
+Do not create an unnecessary Manual Save button.
+
+Do not introduce a separate save database.
+
+⸻
+
+16. SAVE DATA STRUCTURE
+
+Use a lightweight, backward-compatible structure integrated with existing save data.
+
+Suggested conceptual structure:
+
+type TeamPosition =
+  | "front"
+  | "rearUpper"
+  | "rearLower";
+type TeamMemberReference = {
+  riderId: string;
+  formId?: string;
+};
+type TeamPreset = {
+  id: string;
+  name: string;
+  slots: Record<
+    TeamPosition,
+    TeamMemberReference | null
+  >;
+};
+type TeamFormationState = {
+  activePresetId: string;
+  presets: TeamPreset[];
+};
+
+This structure is a conceptual reference.
+
+Adapt it to the existing project architecture rather than creating unnecessary parallel models.
+
+Store references instead of duplicating:
+
+* Character statistics.
+* Character artwork.
+* Character levels.
+* Character skills.
+* Ownership records.
+* Equipment data.
+* Progression data.
+
+Resolve the latest character data from the authoritative database when needed.
+
+⸻
+
+17. EXISTING SAVE MIGRATION
+
+Introduce Team Formation data without damaging existing player saves.
+
+When loading an older save without Team Presets:
+
+* Initialize five valid preset records.
+* Preserve all existing ownership and progression.
+* Reuse an existing saved team if available and valid.
+* Leave remaining presets empty.
+
+Do not automatically grant Kuuga, Agito, Ryuki, or any other Rider merely because they were used in the Phase 04.1 demonstration.
+
+If no valid previous team exists, initialize empty presets.
+
+The player must be able to select eligible owned Riders manually.
+
+Keep migration idempotent.
+
+Do not recreate or overwrite existing presets every time the game loads.
+
+Handle missing or outdated Rider references safely.
+
+⸻
+
+18. RIDER COLLECTION SELECTION PANEL
+
+Reuse the existing Rider Collection data and visual assets.
+
+Create a compact selection panel suitable for Team Formation.
+
+Each Rider card should display:
+
+* Non-Chibi portrait.
+* Rider name.
+* Rarity frame or emblem.
+* Element icon.
+* Class indicator.
+* Actual owned character level.
+* Current team assignment indicator.
+* Locked indicator when applicable.
+
+Use existing rarity designs:
+
+* SECRET.
+* UR.
+* SSR.
+* SR.
+* R.
+
+Do not create new SECRET Riders.
+
+Do not change existing rarity assignments.
+
+Keep portrait cards smaller than the main Full Art character presentation.
+
+Use horizontal scrolling or a compact independently scrollable grid depending on available landscape space.
+
+⸻
+
+19. COLLECTION FILTERS AND SORTING
+
+Reuse existing Rider Collection filtering logic where possible.
+
+Support filters for:
+
+ELEMENT
+
+* All.
+* Fire.
+* Water.
+* Wind.
+* Light.
+* Dark.
+
+CLASS
+
+* All.
+* DPS.
+* Tank.
+* Support.
+
+RARITY
+
+* All.
+* Existing rarity tiers.
+
+OWNERSHIP
+
+* Owned.
+* All, if supported by the existing collection.
+
+Suggested default filter:
+
+* Owned Riders.
+
+Support existing sorting options where appropriate.
+
+Filtering must not remove already assigned team members.
+
+Changing filters must not modify saved team data.
+
+Preserve the selected position while browsing the collection.
+
+Avoid creating an oversized filter panel.
+
+⸻
+
+20. STATIC BATTLE CHIBI FORMATION PREVIEW
+
+Implement a compact formation preview on the right side of the Team Formation screen.
+
+Use the existing Battle Chibi assets.
+
+The preview must represent the actual battlefield formation:
+
+* P1 Front.
+* P2 Rear Upper.
+* P3 Rear Lower.
+
+Reuse:
+
+* Ground anchor metadata.
+* Contact shadow component.
+* Perspective scaling.
+* Depth-based render order.
+* Existing Battle Sprite rendering architecture.
+
+Use a simple dark battlefield floor or lightweight formation background.
+
+Display position markers for empty slots.
+
+Selecting a position in the preview must select the corresponding Full Art slot.
+
+Selecting a Full Art slot must highlight the corresponding preview position.
+
+The preview must update immediately after any valid team change.
+
+Do not implement:
+
+* Idle animation.
+* Attack animation.
+* Character movement.
+* Camera animation.
+* Environmental animation.
+* Particle effects.
+
+Do not create a second combat engine for the preview.
+
+⸻
+
+21. MISSING ASSET HANDLING
+
+Some Riders or Forms may not yet have complete Battle Chibi or skill icon assets.
+
+Handle missing assets gracefully.
+
+If Full Art is missing:
+
+* Use the existing approved placeholder or silhouette.
+
+If Battle Chibi is missing:
+
+* Use a neutral Battle Chibi placeholder.
+* Preserve the correct ground anchor and approximate character scale.
+
+If a portrait is missing:
+
+* Use a compact portrait placeholder.
+
+If a skill icon is missing:
+
+* Use the existing missing-skill placeholder.
+* Do not invent a new skill or its effects.
+
+Missing artwork alone should not corrupt or remove a valid owned team member.
+
+Do not regenerate all Rider assets.
+
+Do not use unrelated character artwork as a replacement.
+
+Report missing assets in the development report.
+
+⸻
+
+22. TEAM COMPOSITION SUMMARY
+
+Display a compact summary beside or below the formation preview.
+
+Include:
+
+* Number of assigned Riders.
+* Number of DPS Riders.
+* Number of Tank Riders.
+* Number of Support Riders.
+* Assigned elemental composition.
+
+Examples:
+
+* 3/3 Riders.
+* 2 DPS / 1 Tank / 0 Support.
+* Fire ×2 / Light ×1.
+
+Do not display a fabricated Team Power value.
+
+Do not introduce a new Team Power calculation formula.
+
+Do not introduce class synergy bonuses.
+
+Do not introduce elemental synergy bonuses.
+
+Team composition information is descriptive only.
+
+⸻
+
+23. TEAM SIZE VALIDATION
+
+Allow teams containing:
+
+* Zero Riders while editing.
+* One Rider.
+* Two Riders.
+* Three Riders.
+
+A team must contain at least one valid owned Rider to enter the Battle Screen.
+
+A team must never contain more than three Riders.
+
+Disable Start Battle when:
+
+* All slots are empty.
+* An assigned member is invalid.
+* An assigned Rider is no longer owned.
+* An assigned Form is unavailable.
+* Duplicate Rider identities are present.
+* Required battle data cannot be resolved.
+
+Provide a concise explanation when entry is unavailable.
+
+Do not require the player to fill every position.
+
+Do not require a Tank.
+
+Do not require a Support.
+
+Do not require elemental diversity.
+
+⸻
+
+24. REMOVE RIDER AND CLEAR TEAM
+
+Allow players to remove individual Riders from their assigned positions.
+
+Removing a Rider must:
+
+* Clear only the selected position.
+* Preserve the remaining positions.
+* Update Full Art presentation.
+* Update formation preview.
+* Update team composition.
+* Automatically save the valid result.
+
+Provide a Clear Team action.
+
+Before clearing all members, display a confirmation dialog.
+
+Suggested message:
+
+“Clear all Riders from this team?”
+
+Actions:
+
+* Cancel.
+* Confirm.
+
+Clearing a team must not:
+
+* Delete the preset.
+* Delete owned Riders.
+* Reset character progression.
+* Affect other Team Presets.
+
+An empty preset remains valid for editing but cannot enter battle.
+
+⸻
+
+25. HOME SCREEN INTEGRATION
+
+Provide access to Team Formation from the existing Home Screen.
+
+Reuse an existing Team or Formation navigation entry if available.
+
+If no suitable entry exists, add a compact TEAM navigation option consistent with the current Home UI.
+
+Do not redesign the Home Screen.
+
+When accessed from Home:
+
+* Load the most recently selected preset.
+* Allow complete team editing.
+* Automatically save changes.
+* Provide Back or Done navigation.
+* Return to Home without starting a battle.
+
+Do not automatically launch a stage from Home Team Formation.
+
+⸻
+
+26. PRE-BATTLE ENTRY INTEGRATION
+
+Prepare Team Formation to be accessible before entering a stage.
+
+Expected future navigation:
+
+Stage Selection → Team Formation → Battle Screen.
+
+If the complete Stage Selection system does not yet exist:
+
+* Do not implement the full Adventure system.
+* Reuse the existing Stage 1-1 Burning Church battle entry.
+* Provide a minimal pre-battle navigation context.
+* Preserve the selected stage reference.
+* Allow the player to configure a team before entering the existing Battle Screen.
+
+When accessed in pre-battle mode, display Start Battle.
+
+When accessed in Home management mode, display Back or Done instead.
+
+Reuse one Team Formation screen with context-dependent actions.
+
+Do not duplicate the entire interface.
+
+⸻
+
+27. BATTLE DEPLOYMENT DATA
+
+When the player selects Start Battle:
+
+1. Resolve the active Team Preset.
+2. Validate all assigned Rider references.
+3. Validate ownership.
+4. Validate selected Forms.
+5. Validate canonical Rider identities.
+6. Validate team size.
+7. Resolve the latest character data.
+8. Create a battle-entry team snapshot.
+9. Pass the snapshot to the existing Battle Screen.
+
+The battle-entry snapshot should contain or reference the necessary information:
+
+* Rider ID.
+* Rider Identity.
+* Selected Form.
+* Formation position.
+* Current level.
+* Resolved character statistics.
+* Element.
+* Class.
+* Battle Chibi asset.
+* Full Art portrait asset.
+* Active Skill reference.
+* Ultimate Skill reference.
+* Basic Attack reference.
+* Passive Skill reference.
+
+Use existing data models and skill resolution logic.
+
+Do not invent missing statistics or skill definitions.
+
+The battle-entry snapshot must remain independent of later Team Preset edits.
+
+Do not implement actual combat state progression.
+
+⸻
+
+28. BATTLEFIELD STANDARD V1.0 PRESERVATION
+
+Preserve the approved Phase 04.1.1 battlefield.
+
+Maintain:
+
+* Burning Church battle environment.
+* Existing cinematic camera.
+* Medium character scale.
+* Ground Anchor System.
+* Contact shadows.
+* Perspective scaling.
+* Depth-based render order.
+* Triangle Formation.
+* Premium Metallic Pixel HP Bars.
+* Pixel Element Icons.
+* Existing Developer Debug Mode.
+
+Replace only the hardcoded player team source.
+
+The battlefield must dynamically render the selected team.
+
+Do not rebuild the battle environment.
+
+Do not modify the existing enemy formation unnecessarily.
+
+Enemy placeholders may remain until dedicated Villain Rider assets are developed.
+
+⸻
+
+29. PARTIAL TEAM BATTLE RENDERING
+
+Support one, two, or three player Riders.
+
+If the selected preset contains one Rider:
+
+* Render only that Rider.
+* Preserve the assigned formation position.
+* Render only its corresponding Battle Control unit.
+
+If the selected preset contains two Riders:
+
+* Render only those two Riders.
+* Preserve their assigned positions.
+* Render only their corresponding Battle Control units.
+
+If the selected preset contains three Riders:
+
+* Render all three Riders in their assigned positions.
+
+Do not automatically move Riders into empty positions.
+
+Do not force a single Rider into the Front position.
+
+Do not render empty battlefield slots as characters.
+
+Do not create fake HP Bars for empty positions.
+
+Do not create fake Battle Control units.
+
+The player must retain complete control over formation placement.
+
+⸻
+
+30. SEVEN KNIGHTS RE:BIRTH BATTLE CONTROL PROTECTION
+
+The existing compact Battle Control layout is approved.
+
+Preserve:
+
+* Bottom-right placement.
+* Non-Chibi Full Art portraits.
+* Active Skill icon beside each portrait.
+* Ultimate Skill icon beside each portrait.
+* Compact Premium Metallic Pixel HP Bar.
+* Reservation count.
+* Reservation reset control.
+* Bottom-left Auto Battle control.
+* Bottom-left Battle Speed control.
+
+The Battle Control must now resolve its displayed information from the selected battle-entry team.
+
+For each deployed Rider, display the correct:
+
+* Portrait.
+* Active Skill icon.
+* Ultimate Skill icon.
+* HP Bar.
+* Existing reservation interaction.
+
+For teams with fewer than three Riders:
+
+* Render only the occupied control units.
+* Keep the existing compact unit dimensions.
+* Keep the group anchored to the bottom-right.
+* Preserve consistent position ordering.
+* Do not stretch the remaining units.
+
+Do not create a full-width bottom panel.
+
+Do not enlarge portraits or skill icons.
+
+Do not change the approved reservation interaction.
+
+Do not introduce Priority Queue or Loop Queue.
+
+Do not introduce Energy, AP, or card-based mechanics.
+
+Actual skill execution remains outside this phase.
+
+⸻
+
+31. BATTLE SESSION SAFETY
+
+Keep Team Preset data separate from temporary battle presentation data.
+
+Do not write demonstration battle HP values back into player progression.
+
+Do not modify saved team members during a battle session.
+
+Initialize the existing visual battle preview using resolved team data.
+
+If actual combat initialization is not yet available, use clearly identified demonstration presentation values without persisting them.
+
+Clear temporary reservation selections when starting a new battle session.
+
+Do not carry reservations from a previous team into a different team.
+
+Returning from the Battle Screen must not delete or reset the saved Team Preset.
+
+⸻
+
+32. RESPONSIVE LANDSCAPE DESIGN
+
+The game remains landscape-only.
+
+Test representative viewport sizes:
+
+* 844 × 390.
+* 1180 × 820.
+* 1366 × 768.
+* 1920 × 1080.
+
+Verify:
+
+* Five preset selectors remain accessible.
+* Full Art remains readable.
+* Formation preview remains visible.
+* Rider Collection remains usable.
+* Touch targets remain accessible.
+* Character information does not overlap.
+* Start Battle remains accessible.
+* Back navigation remains accessible.
+* Device safe areas are respected.
+* No unwanted full-page scrolling occurs.
+
+On smaller landscape screens:
+
+* Reduce nonessential decorative spacing.
+* Use compact metadata.
+* Allow independent collection scrolling.
+* Preserve the three logical character slots.
+* Keep the formation preview accessible.
+
+Do not create a separate portrait-mode interface.
+
+⸻
+
+33. PERFORMANCE REQUIREMENTS
+
+Project stability is a critical priority.
+
+Use:
+
+* Existing image assets.
+* Existing data sources.
+* Reusable UI components.
+* Lightweight static rendering.
+* Efficient team validation.
+* Minimal save operations.
+* Existing responsive utilities.
+
+Avoid:
+
+* New game engine dependencies.
+* Duplicate databases.
+* Large Base64 assets.
+* Continuous rendering loops.
+* Dynamic lighting.
+* Particle effects.
+* Heavy SVG filters.
+* Unnecessary animations.
+* Repeated full database processing.
+* Excessive component duplication.
+
+Only load or render the assets required for the visible interface where practical.
+
+Do not generate artwork for all remaining Riders during this phase.
+
+⸻
+
+34. STRICT DEVELOPMENT BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Actual combat simulation.
+* Basic Attack execution.
+* Active Skill execution.
+* Ultimate execution.
+* Passive Skill execution.
+* Damage calculations.
+* Real combat HP changes.
+* Actual cooldown timers.
+* Skill reservation execution.
+* Enemy AI.
+* Auto Battle AI.
+* Attack animations.
+* Idle animations.
+* Ultimate animations.
+* Formation bonuses.
+* Elemental synergy bonuses.
+* Team Power formulas.
+* Battle rewards.
+* Victory or defeat logic.
+* Complete Adventure or Stage Selection systems.
+* New playable Riders.
+* New character progression systems.
+* New Form unlocking systems.
+
+Do not begin Phase 04.3.
+
+Do not change existing character statistics or skill balance.
+
+⸻
+
+35. ACCEPTANCE CRITERIA
+
+Phase 04.2 is complete when:
+
+1. Team Formation opens successfully.
+2. The Hybrid UI displays existing Full Art and Battle Chibi assets.
+3. Five independent Team Presets are available.
+4. Players can select valid owned Riders.
+5. Players can assign Riders to all three positions.
+6. Players can swap positions.
+7. Players can remove individual members.
+8. Players can clear a team with confirmation.
+9. Players can rename presets.
+10. Auto Save works correctly.
+11. Saved presets survive application reload.
+12. Unowned Riders cannot be assigned.
+13. Locked Forms cannot be assigned.
+14. Duplicate Rider identities are prevented.
+15. The same Rider can be used across different presets.
+16. One-Rider teams can enter the Battle Screen.
+17. Two-Rider teams can enter the Battle Screen.
+18. Three-Rider teams can enter the Battle Screen.
+19. Empty teams cannot enter battle.
+20. Selected formation positions are preserved.
+21. Full Art presentation updates correctly.
+22. Static formation preview updates correctly.
+23. Battle Chibi sprites match the deployed team.
+24. Battle Control portraits match the deployed team.
+25. Skill icons match the deployed Riders and Forms.
+26. Empty positions do not create fake characters or controls.
+27. Home navigation remains functional.
+28. Pre-battle entry is functional.
+29. Battlefield Standard V1.0 remains intact.
+30. Existing Phase 03 systems remain unaffected.
+31. No actual combat simulation has been introduced.
+32. The project remains stable and lightweight.
+
+⸻
+
+36. VALIDATION TEST CASES
+
+Perform the following tests where supported by the development environment.
+
+TEST A — SINGLE RIDER
+
+* Assign one owned Rider to Rear Lower.
+* Enter the Battle Screen.
+* Verify that the Rider remains in Rear Lower.
+* Verify that only one Battle Control unit appears.
+
+TEST B — TWO RIDERS
+
+* Assign two different Rider identities.
+* Leave one position empty.
+* Verify both selected positions remain unchanged.
+
+TEST C — FULL TEAM
+
+* Assign three valid owned Riders.
+* Verify all three sprites, portraits, and skill icon sets.
+
+TEST D — POSITION SWAP
+
+* Swap two assigned Riders.
+* Verify their Forms and references remain intact.
+* Verify the saved positions update correctly.
+
+TEST E — DUPLICATE IDENTITY
+
+* Attempt to assign two Forms or variants of the same Rider identity.
+* Verify the invalid operation is prevented.
+* Verify the original valid team remains intact.
+
+TEST F — OWNERSHIP RESTRICTION
+
+* Attempt to assign an unowned Rider.
+* Verify assignment is prevented.
+
+TEST G — PRESET INDEPENDENCE
+
+* Configure Team 01.
+* Configure Team 02 differently.
+* Switch between both.
+* Verify neither preset overwrites the other.
+
+TEST H — PERSISTENCE
+
+* Configure a team.
+* Reload the application.
+* Verify saved members, positions, Forms, and preset name.
+
+TEST I — EMPTY TEAM
+
+* Clear all members.
+* Verify Start Battle is disabled.
+
+TEST J — MISSING ASSETS
+
+* Test an eligible Rider with an unavailable Battle Chibi asset.
+* Verify safe placeholder behavior without a crash.
+
+TEST K — SAVE MIGRATION
+
+* Load an older compatible save without Team Formation data.
+* Verify five presets initialize without losing existing ownership or progression.
+
+TEST L — EXISTING BATTLE UI
+
+* Enter battle with different valid teams.
+* Verify the compact Seven Knights Re:BIRTH-style Battle Control remains intact.
+* Verify Premium Metallic Pixel HP Bars and formation rendering remain functional.
+
+Use available owned Riders and Forms for testing.
+
+If a required Form or ownership scenario does not exist, use an isolated test fixture rather than altering production player data.
+
+⸻
+
+37. FINAL DEVELOPMENT REPORT
+
+After implementation:
+
+* Run available project build commands.
+* Check for runtime errors.
+* Check for broken asset references.
+* Verify save compatibility.
+* Verify Home navigation.
+* Verify pre-battle navigation.
+* Verify responsive landscape layouts.
+* Verify existing Battle Screen functionality.
+
+Provide a concise development report containing:
+
+* Modified files.
+* Reused components.
+* New Team Formation components.
+* Team Preset data structure.
+* Save integration and migration.
+* Rider Identity validation.
+* Hybrid Form integration.
+* Ownership validation.
+* Battle Screen integration.
+* Missing assets.
+* Test results.
+* Build results.
+* Remaining limitations.
+
+Provide screenshots if the development environment supports screenshot capture.
+
+Do not claim that any test passed unless it was actually performed.
+
+Stop after completing Phase 04.2.
+
+Wait for further instructions before starting Phase 04.3.
+
+⸻
+
+FINAL DEVELOPMENT PRIORITIES
+
+1. Preserve existing project stability.
+2. Implement the approved Hybrid Team Formation UI.
+3. Implement five independent Team Presets.
+4. Implement reliable Auto Save.
+5. Enforce canonical Rider Identity restrictions.
+6. Support one to three Riders.
+7. Preserve player-selected formation positions.
+8. Integrate the existing Hybrid Form System.
+9. Replace the hardcoded battle team with selected team data.
+10. Preserve Battlefield Standard V1.0.
+11. Preserve the compact Seven Knights Re:BIRTH-style Battle Control.
+
+Continue the existing project.
+
+Do not rebuild the game.
+
+END OF PHASE 04.2 MASTER PROMPT.

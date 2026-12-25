@@ -113,13 +113,58 @@ export interface RiderSkillReferences {
   readonly passiveSkill: string | null;
 }
 
+export type BattleAnimationState =
+  | 'idle'
+  | 'run'
+  | 'basicAttack'
+  | 'activeSkill'
+  | 'ultimate'
+  | 'hit'
+  | 'guard'
+  | 'defeat'
+  | 'victory';
+
+export type BattleFacingDirection = 'right' | 'left';
+
+export interface BattleSpriteBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BattleSpriteMetadata {
+  readonly assetPath: string;
+  readonly width: number;
+  readonly height: number;
+  readonly nativeReferenceWidth: number;
+  readonly nativeReferenceHeight: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly baselineY: number;
+  readonly contentBounds: BattleSpriteBounds;
+  readonly facing: BattleFacingDirection;
+  readonly view: 'three-quarter';
+  readonly style: 'battle-chibi';
+  readonly frameCount: number;
+  readonly animated: boolean;
+  readonly mirrorAllowed: boolean;
+  readonly sourceNotes: string;
+}
+
+export type BattleSpriteAnimationMap = Readonly<
+  Partial<Record<BattleAnimationState, BattleSpriteMetadata>>
+>;
+
 export interface RiderAssetReferences {
   /** Transparent non-chibi Full Art PNG/WebP for Home Lobby & Character Details */
   readonly fullArt: string | null;
   /** Consistent portrait card art for Collection, Selection, Team Formation */
   readonly portrait: string | null;
-  /** Transparent Chibi Pixel Art sprite sheet reserved for future Combat */
+  /** Transparent Chibi Pixel Art battle idle sprite path reserved for future Combat */
   readonly battleSprite: string | null;
+  /** Extensible per-animation Battle Chibi sprite metadata (only 'idle' active in Phase 03.4.2-B) */
+  readonly battleSprites?: BattleSpriteAnimationMap;
   /** Optional skill icon references keyed by skill slot */
   readonly skillIcons: Readonly<Record<string, string | null>>;
   /** Iconic series location background asset path */
@@ -574,6 +619,7 @@ function createRider(seed: {
       fullArt: seed.assets?.fullArt ?? null,
       portrait: seed.assets?.portrait ?? null,
       battleSprite: seed.assets?.battleSprite ?? null,
+      battleSprites: seed.assets?.battleSprites,
       skillIcons: seed.assets?.skillIcons ?? {},
       lobbyBackground: seed.assets?.lobbyBackground ?? null,
       fullArtWidth: seed.assets?.fullArtWidth ?? null,
@@ -585,6 +631,160 @@ function createRider(seed: {
     isStarterRider: seed.isStarterRider ?? false,
   };
 }
+
+// =============================================================================
+// BATTLE CHIBI SPRITE STANDARD & BATCH 01 METADATA (PHASE 03.4.2-B)
+// =============================================================================
+
+export const BATTLE_ANIMATION_STATES: readonly BattleAnimationState[] = [
+  'idle',
+  'run',
+  'basicAttack',
+  'activeSkill',
+  'ultimate',
+  'hit',
+  'guard',
+  'defeat',
+  'victory',
+];
+
+/**
+ * Shared scale standard for all humanoid Riders (playable, rival, villain, boss).
+ * Tank class, rarity tier, HP, ATK, and boss difficulty must NOT auto-scale sprites larger.
+ */
+export const BATTLE_SPRITE_SCALE_POLICY = {
+  nativeReferenceWidth: 128,
+  nativeReferenceHeight: 128,
+  nativeBaselineY: 116,
+  exportWidth: 512,
+  exportHeight: 512,
+  exportBaselineY: 464,
+  anchorX: 0.5,
+  anchorY: 0.90625,
+  defaultFacing: 'right' as BattleFacingDirection,
+  uniformHumanoidScale: true,
+  bossAutoScaleEnabled: false,
+  tankAutoScaleEnabled: false,
+} as const;
+
+export const BATCH_01_BATTLE_RIDER_IDS = [
+  'heisei_01_kuuga',
+  'heisei_02_agito',
+  'heisei_03_ryuki',
+  'heisei_04_faiz',
+  'heisei_05_blade',
+] as const;
+
+/**
+ * Verified Phase 03.4.2-B Battle Chibi idle sprite metadata.
+ * Source assets were verified 1024x1024 RGBA PNGs with non-uniform HD pixel detail
+ * (avg horizontal color runs 1.24px-2.80px). Retained at 512x512 lossless RGBA PNG
+ * to preserve armor, compound eye, belt, and weapon clarity without destructive downscaling.
+ */
+export const HEISEI_BATCH_01_BATTLE_SPRITES: Readonly<
+  Record<(typeof BATCH_01_BATTLE_RIDER_IDS)[number], BattleSpriteAnimationMap>
+> = {
+  heisei_01_kuuga: {
+    idle: {
+      assetPath: '/assets/riders/kuuga/mighty/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 142, y: 62, width: 252, height: 403 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: true,
+      sourceNotes: 'Master reference. Processed from 1024x1024 RGBA PNG (scale 0.4452, eye->foot 322px).',
+    },
+  },
+  heisei_02_agito: {
+    idle: {
+      assetPath: '/assets/riders/agito/ground/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 129, y: 37, width: 271, height: 428 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: true,
+      sourceNotes: 'Processed from 1024x1024 RGBA PNG (scale 0.4507, horn clearance 37px top).',
+    },
+  },
+  heisei_03_ryuki: {
+    idle: {
+      assetPath: '/assets/riders/ryuki/base/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 110, y: 70, width: 312, height: 395 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric Dragvisor/Drag Saber; dedicated left-facing variant recommended later.',
+    },
+  },
+  heisei_04_faiz: {
+    idle: {
+      assetPath: '/assets/riders/faiz/base/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 32, y: 66, width: 348, height: 399 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric Faiz Edge & Driver belt; weapon clearance 32px left.',
+    },
+  },
+  heisei_05_blade: {
+    idle: {
+      assetPath: '/assets/riders/blade/base/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 134, y: 57, width: 274, height: 408 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric Blay Rouzer; dedicated left-facing variant recommended later.',
+    },
+  },
+};
 
 // =============================================================================
 // AUTHORITATIVE 20 HEISEI KAMEN RIDERS DATABASE
@@ -623,6 +823,8 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
     assets: {
       fullArt: '/assets/kuuga_mighty_transparent.png',
       portrait: '/assets/kuuga_mighty_transparent.png',
+      battleSprite: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_01_kuuga.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_01_kuuga,
       lobbyBackground: '/src/assets/images/kuuga_burning_church_bg_1798126402455.jpg',
       fullArtWidth: 690,
       fullArtHeight: 1118,
@@ -653,6 +855,13 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       healingBonus: 0,
     },
     skills: BATCH_01_SKILL_IDS.agito,
+    assets: {
+      fullArt: '/assets/agito_ground_transparent.png',
+      battleSprite: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_02_agito.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_02_agito,
+      fullArtWidth: 619,
+      fullArtHeight: 1171,
+    },
     locationId: 'shoichis-house',
     locationName: "Shoichi's House",
   }),
@@ -681,6 +890,13 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       healingBonus: 0,
     },
     skills: BATCH_01_SKILL_IDS.ryuki,
+    assets: {
+      fullArt: '/assets/ryuki_base_transparent.png',
+      battleSprite: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_03_ryuki.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_03_ryuki,
+      fullArtWidth: 579,
+      fullArtHeight: 1344,
+    },
     locationId: 'mirror-world',
     locationName: 'Mirror World',
   }),
@@ -709,6 +925,13 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       healingBonus: 0,
     },
     skills: BATCH_01_SKILL_IDS.faiz,
+    assets: {
+      fullArt: '/assets/faiz_base_transparent.png',
+      battleSprite: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_04_faiz.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_04_faiz,
+      fullArtWidth: 603,
+      fullArtHeight: 1343,
+    },
     locationId: 'kikuchi-cleaning',
     locationName: 'Kikuchi Cleaning',
   }),
@@ -737,6 +960,13 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       healingBonus: 0,
     },
     skills: BATCH_01_SKILL_IDS.blade,
+    assets: {
+      fullArt: '/assets/blade_base_transparent.png',
+      battleSprite: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_05_blade.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_01_BATTLE_SPRITES.heisei_05_blade,
+      fullArtWidth: 698,
+      fullArtHeight: 1171,
+    },
     locationId: 'board-laboratory',
     locationName: 'BOARD Laboratory',
   }),
@@ -1109,6 +1339,52 @@ export function resolveEffectiveFormTraits(
     fullArt: form.assetReferences?.fullArt ?? parentRider.assets.fullArt,
     portrait: form.assetReferences?.portrait ?? parentRider.assets.portrait,
   };
+}
+
+/**
+ * Resolves the Battle Chibi sprite metadata for a given Rider ID, optional Form ID,
+ * and requested animation state. Hybrid Form System compatible:
+ *  - UNLOCKABLE_FORM / BASE_FORM check form.assetReferences?.battleSprites first,
+ *    then inherit parent Rider battleSprites.
+ *  - INDEPENDENT_VARIANT resolves against its linked independentRiderId record.
+ * Only 'idle' is available in Phase 03.4.2-B; other states return null unless
+ * allowIdleFallback is explicitly requested (e.g. developer preview).
+ */
+export function resolveRiderBattleSprite(
+  riderId: string,
+  formId?: string | null,
+  state: BattleAnimationState = 'idle',
+  options?: { allowIdleFallback?: boolean }
+): BattleSpriteMetadata | null {
+  const rider = getRiderById(riderId);
+  if (!rider) {
+    return null;
+  }
+
+  const form = formId
+    ? RIDER_FORMS.find((f) => f.formId === formId && f.parentRiderId === rider.id) ?? null
+    : getRiderBaseForm(rider.id) ?? null;
+
+  const sourceRider =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? RIDER_BY_ID[form.independentRiderId]
+      : rider;
+
+  const formSprites = form?.assetReferences?.battleSprites;
+  const riderSprites = sourceRider.assets.battleSprites;
+
+  const direct = formSprites?.[state] ?? riderSprites?.[state] ?? null;
+  if (direct) {
+    return direct;
+  }
+
+  if (options?.allowIdleFallback && state !== 'idle') {
+    return formSprites?.idle ?? riderSprites?.idle ?? null;
+  }
+
+  return null;
 }
 
 /**

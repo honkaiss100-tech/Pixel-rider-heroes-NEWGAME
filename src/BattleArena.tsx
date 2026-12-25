@@ -1,0 +1,642 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { memo, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import { RIDER_BY_ID, RIDER_FORMS, getRiderBaseForm, resolveEffectiveFormTraits } from './riderDatabase';
+import type { ElementId } from './riderDatabase';
+import type { TeamFormationSlot } from './skillDatabase';
+import { BattleSprite } from './BattleSprite';
+import { PremiumPixelHPBar } from './PremiumPixelHPBar';
+import {
+  BATTLE_LAYER_Z_INDEX,
+  DEFAULT_FORMATION_SLOTS,
+  ENEMY_SLOT_ORDER,
+  PLAYER_SLOT_ORDER,
+  projectFloorPoint,
+  resolveGroundAnchor,
+} from './battleData';
+import type {
+  BattleBackgroundRect,
+  BattleCameraMode,
+  BattleEnemyPlaceholder,
+  BattleFloorRegion,
+  BattleSide,
+  BattleSlotId,
+  OverheadStatusSlotData,
+} from './battleData';
+
+// =============================================================================
+// LAYER 1–2: DEDICATED BURNING CHURCH BATTLE BACKGROUND & CAMERA
+// =============================================================================
+
+export interface BattleBackgroundProps {
+  backgroundAsset: string;
+  stageName: string;
+  bgRect: BattleBackgroundRect;
+}
+
+/**
+ * Dedicated static Burning Church HD pixel-art battle environment.
+ * Positioned using the exact computed bgRect so floor coordinates stay locked
+ * to the visible stone tiles across all landscape viewports.
+ * Zero animations, zero particles, zero dynamic lighting.
+ */
+export const BattleBackground = memo(function BattleBackground({
+  backgroundAsset,
+  stageName,
+  bgRect,
+}: BattleBackgroundProps) {
+  const [bgFailed, setBgFailed] = useState(false);
+
+  return (
+    <div className="battle-bg-layers" aria-hidden="true">
+      {/* Layer 1: Background Architecture & Stone Battlefield Floor */}
+      <div
+        className="battle-layer"
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.backgroundArchitecture }}
+      >
+        {!bgFailed ? (
+          <img
+            src={backgroundAsset}
+            alt={stageName}
+            draggable={false}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setBgFailed(true)}
+            className="pixel-art battle-bg-img-locked"
+            style={{
+              left: `${bgRect.left}px`,
+              top: `${bgRect.top}px`,
+              width: `${bgRect.width}px`,
+              height: `${bgRect.height}px`,
+            }}
+          />
+        ) : (
+          <div className="battle-bg-fallback" />
+        )}
+      </div>
+
+      {/* Layer 2: Subtle static atmospheric framing keeping characters visually dominant */}
+      <div
+        className="battle-layer battle-mid-scrim"
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.battlefieldFloor }}
+      />
+    </div>
+  );
+});
+
+export interface BattleCameraProps {
+  /** Only 'DEFAULT' is active in Phase 04.1.1; future modes remain inactive. */
+  mode?: BattleCameraMode;
+  children: ReactNode;
+}
+
+/**
+ * Fixed cinematic side-facing battle camera wrapper (CZN-inspired).
+ */
+export function BattleCamera({ mode = 'DEFAULT', children }: BattleCameraProps) {
+  return (
+    <div
+      className="battle-camera"
+      data-camera-mode={mode}
+      data-camera-active="DEFAULT"
+    >
+      {children}
+    </div>
+  );
+}
+
+// =============================================================================
+// OVERHEAD CHARACTER HUD (PREMIUM METALLIC PIXEL HP BAR + ELEMENT ICON)
+// =============================================================================
+
+export interface CharacterOverheadHUDProps {
+  label: string;
+  side: BattleSide;
+  hpPercent: number;
+  element?: ElementId | null;
+  buffs?: readonly OverheadStatusSlotData[];
+  debuffs?: readonly OverheadStatusSlotData[];
+  isTargeted?: boolean;
+  isBoss?: boolean;
+}
+
+export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
+  label,
+  side,
+  hpPercent,
+  element = null,
+  buffs = [],
+  debuffs = [],
+  isTargeted = false,
+  isBoss = false,
+}: CharacterOverheadHUDProps) {
+  const combinedStatuses =
+    buffs.length > 0 || debuffs.length > 0 ? [...buffs, ...debuffs] : [];
+
+  return (
+    <div
+      className={`battle-overhead-hud ${isTargeted ? 'battle-overhead-targeted' : ''}`}
+      data-side={side}
+      data-boss={isBoss ? 'true' : undefined}
+    >
+      <PremiumPixelHPBar
+        label={label}
+        hpPercentage={hpPercent}
+        element={side === 'PLAYER' ? element : null}
+        isEnemy={side === 'ENEMY'}
+        statusEffects={combinedStatuses}
+        displayVariant="overhead"
+      />
+    </div>
+  );
+});
+
+// =============================================================================
+// REFINED NEUTRAL ENEMY RIDER SILHOUETTE (TEMPORARY — NOT IN RIDER_DATABASE)
+// =============================================================================
+
+function EnemyRiderSilhouette({
+  enemy,
+  canvasPx,
+}: {
+  enemy: BattleEnemyPlaceholder;
+  canvasPx: number;
+}) {
+  // Exact 128x128 reference space aligned to footY = 116 (0.90625)
+  const hornHeight =
+    enemy.silhouetteVariant === 'front'
+      ? 15
+      : enemy.silhouetteVariant === 'upper'
+        ? 11
+        : 9;
+
+  return (
+    <div
+      className="relative shrink-0 select-none"
+      style={{ width: `${canvasPx}px`, height: `${canvasPx}px` }}
+      data-enemy-placeholder={enemy.tempId}
+      data-facing="left"
+      role="img"
+      aria-label={`${enemy.displayLabel} (temporary enemy silhouette)`}
+    >
+      <div className="h-full w-full" style={{ transform: 'scaleX(-1)' }}>
+        <svg
+          viewBox="0 0 128 128"
+          className="block h-full w-full"
+          aria-hidden="true"
+        >
+          {/* Crisp dark armored silhouette with contoured Chibi proportions (~3.25 heads) */}
+          <g shapeRendering="geometricPrecision">
+            {/* Back cape / scarf hint */}
+            <path
+              d="M48 48 L30 62 L35 66 L44 58 L38 72 L46 68 L52 54 Z"
+              fill="#17141C"
+              stroke="#08090D"
+              strokeWidth="1.5"
+            />
+            {/* Back horn & front horn */}
+            <path
+              d={`M54 ${26 - hornHeight + 9} L47 ${26 - hornHeight} L51 30 Z`}
+              fill="#232833"
+              stroke="#08090D"
+              strokeWidth="1.5"
+            />
+            <path
+              d={`M70 ${26 - hornHeight + 10} L79 ${26 - hornHeight - 1} L74 31 Z`}
+              fill="#2B303D"
+              stroke="#08090D"
+              strokeWidth="1.5"
+            />
+            {/* Back leg & grounded boot (y = 116) */}
+            <path
+              d="M48 80 L41 99 L35 111 L33 116 L51 116 L52 108 L57 93 L59 80 Z"
+              fill="#14171F"
+              stroke="#08090D"
+              strokeWidth="1.8"
+            />
+            <path d="M40 94 L53 95 L50 113 L36 113 Z" fill="#1F242F" />
+            {/* Front leg & grounded boot (y = 116) */}
+            <path
+              d="M68 80 L76 99 L81 111 L85 116 L66 116 L64 109 L62 94 L61 80 Z"
+              fill="#191D26"
+              stroke="#08090D"
+              strokeWidth="1.8"
+            />
+            <path d="M64 94 L77 94 L80 112 L66 112 Z" fill="#272D3A" />
+            {/* Boot toe highlights */}
+            <rect x="35" y="112" width="14" height="3" fill="#2F3544" />
+            <rect x="68" y="112" width="15" height="3" fill="#353B4B" />
+            {/* Rear arm */}
+            <path
+              d="M46 53 L38 66 L41 75 L47 73 L46 65 L52 57 Z"
+              fill="#151820"
+              stroke="#08090D"
+              strokeWidth="1.6"
+            />
+            {/* Waist & torso armor */}
+            <path
+              d="M49 52 L79 52 L76 78 L52 78 Z"
+              fill="#181C24"
+              stroke="#08090D"
+              strokeWidth="1.8"
+            />
+            {/* Chest plate contour */}
+            <path
+              d="M50 53 L64 56 L78 53 L75 68 L64 70 L53 68 Z"
+              fill="#242936"
+              stroke="#08090D"
+              strokeWidth="1.4"
+            />
+            <path d="M64 56 L76 54 L73 65 L64 67 Z" fill="#2E3443" opacity="0.8" />
+            {/* Shoulder pauldrons */}
+            <path
+              d="M43 52 Q47 46 56 50 L54 61 L42 60 Z"
+              fill="#222733"
+              stroke="#08090D"
+              strokeWidth="1.6"
+            />
+            <path
+              d="M72 50 Q82 46 86 52 L87 60 L74 61 Z"
+              fill="#292F3E"
+              stroke="#08090D"
+              strokeWidth="1.6"
+            />
+            {/* Rider Belt */}
+            <rect x="50" y="74" width="28" height="7" fill="#232833" stroke="#08090D" strokeWidth="1.4" />
+            <rect x="59" y="73" width="11" height="9" fill="#0F1218" stroke="#08090D" strokeWidth="1.2" />
+            <rect x="61" y="75" width="7" height="5" fill={enemy.accentColor} opacity="0.72" />
+            {/* Forward raised fighting arm */}
+            <path
+              d="M78 55 L89 65 L93 58 L98 61 L91 74 L81 67 L75 59 Z"
+              fill="#232834"
+              stroke="#08090D"
+              strokeWidth="1.6"
+            />
+            <circle cx="94" cy="59" r="3.5" fill="#1C2029" stroke="#08090D" strokeWidth="1.4" />
+            {/* Helmet dome (heroic Chibi head proportion) */}
+            <path
+              d="M46 34 C46 21 55 15 65 15 C76 15 84 22 84 35 C84 46 76 53 64 53 C53 53 46 46 46 34 Z"
+              fill="#191D26"
+              stroke="#08090D"
+              strokeWidth="2"
+            />
+            {/* Helmet ridge / crest */}
+            <path
+              d="M63 15 L69 16 L71 38 L64 42 L61 36 Z"
+              fill="#282E3B"
+            />
+            {/* Subtle compound visor eyes */}
+            <path
+              d="M52 33 Q57 29 63 34 Q61 42 54 41 Q51 39 52 33 Z"
+              fill={enemy.accentColor}
+              opacity="0.7"
+              stroke="#08090D"
+              strokeWidth="1.2"
+            />
+            <path
+              d="M68 33 Q76 28 82 32 Q82 40 74 42 Q69 41 68 33 Z"
+              fill={enemy.accentColor}
+              opacity="0.86"
+              stroke="#08090D"
+              strokeWidth="1.2"
+            />
+            {/* Chin / crusher guard */}
+            <path
+              d="M54 43 L66 44 L76 42 L74 51 L65 53 L56 50 Z"
+              fill="#232833"
+              stroke="#08090D"
+              strokeWidth="1.4"
+            />
+            <line x1="59" y1="47" x2="72" y2="47" stroke="#0C0E12" strokeWidth="1.4" />
+            {/* Forehead gem */}
+            <rect x="64" y="24" width="3" height="4" fill={enemy.accentColor} opacity="0.65" />
+          </g>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// LAYER 3–5: CONTACT SHADOWS, DEPTH-SORTED FORMATION & OVERHEAD HP BARS
+// =============================================================================
+
+interface RenderUnitEntry {
+  readonly key: string;
+  readonly slotId: BattleSlotId;
+  readonly side: BattleSide;
+  readonly role: string;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly normX: number;
+  readonly normY: number;
+  readonly renderDepth: number;
+  readonly perspectiveScale: number;
+  readonly canvasPx: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly headTopY: number;
+  readonly shadowWidthPx: number;
+  readonly shadowHeightPx: number;
+  readonly label: string;
+  readonly hpPercent: number;
+  readonly element: ElementId | null;
+  readonly riderId?: string;
+  readonly formId?: string | null;
+  readonly facing: 'left' | 'right';
+  readonly enemy?: BattleEnemyPlaceholder;
+}
+
+export interface BattleFormationProps {
+  teamSlots: readonly TeamFormationSlot[];
+  enemies: readonly BattleEnemyPlaceholder[];
+  baseCanvasSize: number;
+  bgRect: BattleBackgroundRect;
+  floorRegion: BattleFloorRegion;
+  selectedSlotId?: BattleSlotId | null;
+  debugMode?: boolean;
+}
+
+/**
+ * Separates Contact Shadows, Depth-Sorted Characters, and Overhead HP Bars
+ * into distinct layers so shadows ground every foot, front units cleanly
+ * overlap rear units by ground-anchor Y, and HP bars remain readable above sprites.
+ */
+export const BattleFormation = memo(function BattleFormation({
+  teamSlots,
+  enemies,
+  baseCanvasSize,
+  bgRect,
+  floorRegion,
+  selectedSlotId = null,
+  debugMode = false,
+}: BattleFormationProps) {
+  const units = useMemo<RenderUnitEntry[]>(() => {
+    const playerBySlot = new Map<string, TeamFormationSlot>();
+    for (const slot of teamSlots) {
+      playerBySlot.set(slot.teamSlotId, slot);
+    }
+
+    const enemyBySlot = new Map<string, BattleEnemyPlaceholder>();
+    for (const enemy of enemies) {
+      enemyBySlot.set(enemy.slotId, enemy);
+    }
+
+    const list: RenderUnitEntry[] = [];
+
+    // Player Riders
+    for (const slotId of PLAYER_SLOT_ORDER) {
+      const placement = DEFAULT_FORMATION_SLOTS[slotId];
+      const slot = playerBySlot.get(slotId);
+      const rider = slot?.riderId ? RIDER_BY_ID[slot.riderId] : undefined;
+      if (!slot || !slot.riderId || !rider) continue;
+
+      const anchor = resolveGroundAnchor(rider.id, placement.facing);
+      const point = projectFloorPoint(placement.x, placement.y, bgRect);
+      const canvasPx = Math.round(baseCanvasSize * placement.perspectiveScale);
+      const shadowWidthPx = Math.round(canvasPx * Math.max(0.46, anchor.stanceWidth * 1.12));
+      const shadowHeightPx = Math.max(8, Math.round(shadowWidthPx * 0.17));
+
+      const activeForm =
+        (slot.formId
+          ? RIDER_FORMS.find((f) => f.formId === slot.formId && f.parentRiderId === rider.id)
+          : undefined) ?? getRiderBaseForm(rider.id);
+      const effectiveElement = activeForm
+        ? resolveEffectiveFormTraits(rider, activeForm).element
+        : rider.element;
+
+      list.push({
+        key: slotId,
+        slotId,
+        side: 'PLAYER',
+        role: placement.role,
+        screenX: point.x,
+        screenY: point.y,
+        normX: placement.x,
+        normY: placement.y,
+        renderDepth: placement.renderDepth,
+        perspectiveScale: placement.perspectiveScale,
+        canvasPx,
+        anchorX: anchor.anchorX,
+        anchorY: anchor.anchorY,
+        headTopY: anchor.headTopY,
+        shadowWidthPx,
+        shadowHeightPx,
+        label: rider.name,
+        hpPercent: placement.demoHpPercent,
+        element: effectiveElement,
+        riderId: rider.id,
+        formId: activeForm?.formId ?? slot.formId ?? null,
+        facing: placement.facing,
+      });
+    }
+
+    // Neutral Enemy Silhouettes
+    for (const slotId of ENEMY_SLOT_ORDER) {
+      const placement = DEFAULT_FORMATION_SLOTS[slotId];
+      const enemy = enemyBySlot.get(slotId);
+      if (!enemy) continue;
+
+      const anchor = resolveGroundAnchor(null, placement.facing);
+      const point = projectFloorPoint(placement.x, placement.y, bgRect);
+      const canvasPx = Math.round(baseCanvasSize * placement.perspectiveScale);
+      const shadowWidthPx = Math.round(canvasPx * 0.52);
+      const shadowHeightPx = Math.max(8, Math.round(shadowWidthPx * 0.17));
+
+      list.push({
+        key: slotId,
+        slotId,
+        side: 'ENEMY',
+        role: placement.role,
+        screenX: point.x,
+        screenY: point.y,
+        normX: placement.x,
+        normY: placement.y,
+        renderDepth: placement.renderDepth,
+        perspectiveScale: placement.perspectiveScale,
+        canvasPx,
+        anchorX: anchor.anchorX,
+        anchorY: anchor.anchorY,
+        headTopY: 0.08,
+        shadowWidthPx,
+        shadowHeightPx,
+        label: enemy.displayLabel,
+        hpPercent: enemy.demoHpPercent,
+        element: null, // Do not invent elements for enemy placeholders
+        facing: placement.facing,
+        enemy,
+      });
+    }
+
+    // Depth sort strictly by ground-contact depth (never rarity, class, or ID)
+    return list.sort((a, b) => a.renderDepth - b.renderDepth || a.screenY - b.screenY);
+  }, [baseCanvasSize, bgRect, enemies, teamSlots]);
+
+  const floorTopLeft = projectFloorPoint(floorRegion.leftX, floorRegion.topY, bgRect);
+  const floorBottomRight = projectFloorPoint(floorRegion.rightX, floorRegion.bottomY, bgRect);
+
+  return (
+    <>
+      {/* Layer 3: Reusable Static Contact Shadows anchored directly under feet */}
+      <div
+        className="battle-layer battle-shadows-layer"
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.contactShadows }}
+        aria-hidden="true"
+      >
+        {units.map((unit) => (
+          <span
+            key={`shadow_${unit.key}`}
+            className={`battle-contact-shadow ${
+              unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
+            }`}
+            style={{
+              left: `${unit.screenX}px`,
+              top: `${unit.screenY}px`,
+              width: `${unit.shadowWidthPx}px`,
+              height: `${unit.shadowHeightPx}px`,
+            }}
+          />
+        ))}
+      </div>
+
+      {/* Layer 4: Depth-Sorted Character Sprites */}
+      <div
+        className="battle-layer battle-formation-layer"
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.characterSprites }}
+        aria-label="Battlefield 3v3 formation"
+      >
+        {units.map((unit, idx) => (
+          <div
+            key={unit.key}
+            className="battle-unit-anchor"
+            data-slot-id={unit.slotId}
+            data-role={unit.role}
+            data-render-depth={unit.renderDepth}
+            data-perspective-scale={unit.perspectiveScale}
+            style={{
+              left: `${unit.screenX}px`,
+              top: `${unit.screenY}px`,
+              zIndex: idx + 1,
+              width: `${unit.canvasPx}px`,
+              height: `${unit.canvasPx}px`,
+              transform: `translate(-${unit.anchorX * 100}%, -${unit.anchorY * 100}%)`,
+            }}
+          >
+            {unit.side === 'PLAYER' && unit.riderId ? (
+              <BattleSprite
+                riderId={unit.riderId}
+                formId={unit.formId ?? null}
+                animationState="idle"
+                facing={unit.facing}
+                baseSize={unit.canvasPx}
+                scale={1}
+                className="battle-unit-sprite"
+              />
+            ) : unit.enemy ? (
+              <EnemyRiderSilhouette enemy={unit.enemy} canvasPx={unit.canvasPx} />
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      {/* Layer 5: Overhead HP Bars & Element Icons (always readable above sprites) */}
+      <div
+        className="battle-layer battle-overhead-layer"
+        style={{ zIndex: BATTLE_LAYER_Z_INDEX.overheadHud }}
+        aria-label="Character overhead health bars"
+      >
+        {units.map((unit) => {
+          // Exact head-top clearance derived from measured sprite bounds & scale
+          const visibleHeightAboveFoot = (unit.anchorY - unit.headTopY) * unit.canvasPx;
+          const clearancePx = Math.max(6, Math.round(unit.canvasPx * 0.032));
+          const hpBottomY = unit.screenY - visibleHeightAboveFoot - clearancePx;
+
+          return (
+            <div
+              key={`hud_${unit.key}`}
+              className="battle-overhead-anchor"
+              data-hud-slot={unit.slotId}
+              style={{
+                left: `${unit.screenX}px`,
+                top: `${hpBottomY}px`,
+                zIndex: Math.round(unit.renderDepth),
+              }}
+            >
+              <CharacterOverheadHUD
+                label={unit.label}
+                side={unit.side}
+                hpPercent={unit.hpPercent}
+                element={unit.element}
+                isTargeted={selectedSlotId === unit.slotId}
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Optional Developer-Only Visual Debug Overlay (strictly disabled by default) */}
+      {debugMode && (
+        <div
+          className="battle-layer battle-debug-layer"
+          style={{ zIndex: BATTLE_LAYER_Z_INDEX.debugOverlay }}
+          aria-hidden="true"
+        >
+          {/* Valid battlefield floor region */}
+          <div
+            className="battle-debug-floor"
+            style={{
+              left: `${floorTopLeft.x}px`,
+              top: `${floorTopLeft.y}px`,
+              width: `${floorBottomRight.x - floorTopLeft.x}px`,
+              height: `${floorBottomRight.y - floorTopLeft.y}px`,
+            }}
+          >
+            <span className="battle-debug-tag">
+              FLOOR ({floorRegion.leftX}..{floorRegion.rightX}, {floorRegion.topY}..{floorRegion.bottomY})
+            </span>
+          </div>
+
+          {/* HUD Exclusion zone indicators */}
+          <div className="battle-debug-hud-top">
+            <span className="battle-debug-tag">TOP HUD ZONE</span>
+          </div>
+          <div className="battle-debug-hud-control">
+            <span className="battle-debug-tag">BATTLE CONTROL ZONE</span>
+          </div>
+
+          {/* Per-unit bounding boxes, foot anchors, depth, and scale */}
+          {units.map((unit) => (
+            <div key={`dbg_${unit.key}`}>
+              <div
+                className="battle-debug-bbox"
+                style={{
+                  left: `${unit.screenX - unit.anchorX * unit.canvasPx}px`,
+                  top: `${unit.screenY - unit.anchorY * unit.canvasPx}px`,
+                  width: `${unit.canvasPx}px`,
+                  height: `${unit.canvasPx}px`,
+                }}
+              />
+              <div
+                className="battle-debug-anchor"
+                style={{
+                  left: `${unit.screenX}px`,
+                  top: `${unit.screenY}px`,
+                }}
+              >
+                <span className="battle-debug-cross-h" />
+                <span className="battle-debug-cross-v" />
+                <span className="battle-debug-meta">
+                  {unit.slotId} · ({unit.normX.toFixed(2)},{unit.normY.toFixed(2)}) · z{unit.renderDepth} · {Math.round(unit.perspectiveScale * 100)}%
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+});

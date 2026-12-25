@@ -249,6 +249,8 @@ export interface HeroesScreenProps {
   archiveState: ArchiveState;
   onUpdateArchiveState: (patch: Partial<ArchiveState>) => void;
   onOpenRiderDetails: (riderId: string) => void;
+  onOpenSpriteLab?: () => void;
+  onOpenBattlePreview?: () => void;
   onBack: () => void;
   onHome: () => void;
   onReturnToTitle: () => void;
@@ -260,6 +262,8 @@ export default function HeroesScreen({
   archiveState,
   onUpdateArchiveState,
   onOpenRiderDetails,
+  onOpenSpriteLab,
+  onOpenBattlePreview,
   onBack,
   onHome,
   onReturnToTitle,
@@ -724,6 +728,34 @@ export default function HeroesScreen({
           >
             <span>Title Screen</span>
           </button>
+          {onOpenSpriteLab && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenSpriteLab();
+              }}
+              className="archive-menu-item"
+            >
+              <span>Battle Sprite Lab</span>
+              <span className="text-[10px] text-[#45D9FF]">DEV</span>
+            </button>
+          )}
+          {onOpenBattlePreview && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenBattlePreview();
+              }}
+              className="archive-menu-item"
+            >
+              <span>Battle Scene Preview</span>
+              <span className="text-[10px] text-[#D4B477]">DEV</span>
+            </button>
+          )}
         </div>
       )}
 
