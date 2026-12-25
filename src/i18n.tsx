@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { ElementId, RiderClassId } from './riderDatabase';
+import type { RiderAttribute, RiderClassId } from './riderDatabase';
 import type {
   PassiveTriggerType,
   SkillEffectType,
@@ -177,10 +177,61 @@ export const SKILL_DESCRIPTION_TH: Readonly<Record<string, string>> = {
     'โจมตีศัตรู 1 ตัว สร้างความเสียหายพื้นฐาน 400% ATK และเพิ่มตัวคูณความเสียหายอีก 40% ATK ต่อ Rouse Stack ที่มีอยู่ สูงสุด 600% ATK เมื่อสะสมครบ 5 Stack หลังจากโจมตีสำเร็จจะใช้ Rouse Stack ทั้งหมด โดยสามารถใช้ท่าไม้ตายได้แม้ไม่มี Stack',
   skill_heisei_05_blade_base_passive:
     'ทุกครั้งที่ใช้ Basic Attack หรือ Active Skill โจมตีสำเร็จ จะได้รับ Rouse Stack จำนวน 1 หน่วย สะสมได้สูงสุด 5 หน่วย โดยการโจมตีหลาย Hit จะได้รับเพียง 1 Stack ต่อการใช้ความสามารถ และ Stack จะคงอยู่จนกว่าจะถูกใช้หรือจบการต่อสู้',
+
+  // 06. Hibiki — Base Form
+  skill_heisei_06_hibiki_base_basic:
+    'โจมตีศัตรู 1 ตัวด้วยอาวุธ Ongekibou สร้างความเสียหาย 100% ATK',
+  skill_heisei_06_hibiki_base_active:
+    'ปล่อยคลื่นเสียงชำระล้าง ฟื้นฟู HP ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Hibiki) เท่ากับ 15% ของ Max HP ของ Hibiki ต่อเป้าหมาย ไม่เกิน Max HP และไม่ชุบชีวิตผู้ที่พ่ายแพ้',
+  skill_heisei_06_hibiki_base_ultimate:
+    'โจมตีศัตรูทั้งหมดด้วยคลื่นเสียงสร้างความเสียหาย 200% ATK ต่อเป้าหมาย และเพิ่ม DEF ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Hibiki) 25% เป็นเวลา 10 วินาที',
+  skill_heisei_06_hibiki_base_passive:
+    'เพิ่มโบนัสการฟื้นฟู (Healing Bonus) ของ Hibiki ขึ้น 20 จุดเปอร์เซ็นต์ตลอดการต่อสู้ขณะที่สกิลติดตัวทำงาน (ไม่ทับซ้อนซ้ำ)',
+
+  // 07. Kabuto — Rider Form
+  skill_heisei_07_kabuto_base_basic:
+    'ต่อยศัตรู 1 ตัวอย่างรุนแรง สร้างความเสียหาย 100% ATK',
+  skill_heisei_07_kabuto_base_active:
+    'เคลื่อนที่ความเร็วสูงโจมตีศัตรู 1 ตัว สร้างความเสียหาย 220% ATK และเพิ่ม SPD ของ Kabuto ขึ้น 40% เป็นเวลา 8 วินาที',
+  skill_heisei_07_kabuto_base_ultimate:
+    'ใช้ท่า Rider Kick โจมตีศัตรู 1 ตัว สร้างความเสียหาย 480% ATK และเร่งความพร้อมการโจมตีปกติครั้งถัดไปของ Kabuto ขึ้น 30% ของรอบแอคชั่น',
+  skill_heisei_07_kabuto_base_passive:
+    'สร้างความเสียหายโดยตรงเพิ่มขึ้น 20% แก่ศัตรูที่มี Effective SPD ต่ำกว่า Kabuto (ไม่นับกรณี SPD เท่ากัน และไม่มีผลต่อ DoT)',
+
+  // 08. Den-O — Sword Form
+  skill_heisei_08_den_o_base_basic:
+    'ฟันศัตรู 1 ตัวด้วย DenGasher โหมดดาบ สร้างความเสียหาย 100% ATK',
+  skill_heisei_08_den_o_base_active:
+    'ปลุกกำลังใจทีม เพิ่ม ATK ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Den-O) 25% เป็นเวลา 10 วินาที (ไม่สร้างความเสียหาย)',
+  skill_heisei_08_den_o_base_ultimate:
+    'ฟันศัตรู 1 ตัว สร้างความเสียหาย 400% ATK จากนั้นเพิ่ม CRIT Rate ให้สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Den-O) 20 จุดเปอร์เซ็นต์ เป็นเวลา 10 วินาที',
+  skill_heisei_08_den_o_base_passive:
+    'ออร่าทีม: เพิ่มความเสียหายที่สมาชิกทีมที่ยังมีชีวิตทุกคน (รวม Den-O) สร้างได้ 10% ตราบใดที่ Den-O ยังมีชีวิต',
+
+  // 09. Kiva — Kiva Form
+  skill_heisei_09_kiva_base_basic:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 100% ATK และอาจกระตุ้น Fangire Blood',
+  skill_heisei_09_kiva_base_active:
+    'โจมตีศัตรู 1 ตัว สร้างความเสียหาย 230% ATK และพยายามทำให้เป้าหมายที่รอดชีวิตติด Bleeding 2 Stack เป็นเวลา 10 วินาที (โอกาสพื้นฐาน 100%)',
+  skill_heisei_09_kiva_base_ultimate:
+    'สร้างความเสียหาย 420% ATK แก่ศัตรู 1 ตัว และแรงขึ้น 8% ต่อ Bleeding Stack บนเป้าหมาย (สูงสุด +40% / 588% ATK ที่ 5 Stack) โดยไม่ใช้หรือล้าง Bleeding',
+  skill_heisei_09_kiva_base_passive:
+    'การโจมตีปกติที่สำเร็จต่อศัตรูที่รอดชีวิตมีโอกาสพื้นฐาน 50% ทำให้ติด Bleeding 1 Stack เป็นเวลา 10 วินาที (สูงสุด 1 ครั้งต่อการโจมตีปกติ)',
+
+  // 10. Decade — Base Form
+  skill_heisei_10_decade_base_basic:
+    'ฟันศัตรู 1 ตัวด้วย Ride Booker โหมดดาบ สร้างความเสียหาย 100% ATK ตามธาตุที่กำหนดของ Decade (COSMIC) ไม่ได้รับ Rider Card',
+  skill_heisei_10_decade_base_active:
+    'ฟันข้ามมิติสร้างความเสียหาย 280% ATK โดยใช้ธาตุที่ได้เปรียบต่อเป้าหมายที่ล็อคไว้ (1.20×) และได้รับ Rider Card 1 ใบเมื่อโจมตีสำเร็จ (Decade ยังคงเป็น COSMIC)',
+  skill_heisei_10_decade_base_ultimate:
+    'สร้างความเสียหาย 550% ATK แก่ศัตรู 1 ตัว ไม่สนใจ DEF 30% โดยใช้ธาตุ COSMIC แต่ละ Rider Card เพิ่มความเสียหาย 10% (สูงสุด +30% / 715% ATK ที่ 3 ใบ) และใช้ Card ทั้งหมดเมื่อจบการโจมตี',
+  skill_heisei_10_decade_base_passive:
+    'สะสม Rider Card 1 ใบ (สูงสุด 3 ใบ) เมื่อใช้ Attack Ride: Dimension Slash สำเร็จ เพิ่มพลังให้ Final Attack Ride: Decade ใบละ 10% และใช้ทั้งหมดเมื่อท่าไม้ตายทำงาน',
 };
 
 export const STATUS_DESC_TH: Readonly<Partial<Record<StatusId, string>>> = {
   BURN: 'สร้างความเสียหายต่อเนื่อง 20% ของ ATK ผู้ใช้ทุก 2 วินาที เป็นเวลา 6 วินาที (ค่าชั่วคราว) การติดซ้ำจะรีเฟรชเวลาและแทนที่ผู้สร้างสถานะเดิม',
+  BLEED: 'สร้างความเสียหายต่อเนื่อง 15% ของ ATK ผู้สร้างต่อ Stack ทุก 2 วินาที เป็นเวลา 10 วินาที (สูงสุด 5 Stack) ไม่ติดคริติคอล ไม่ถูกบล็อก คำนวณ DEF และไม่คิดธาตุแพ้ทาง การติดซ้ำจะรีเฟรชเวลาและคงค่า ATK ของแต่ละ Stack',
   SHOCK: 'ลด SPD ของเป้าหมายลง 15% เป็นเวลา 5 วินาที (ค่าชั่วคราว) การติดซ้ำจะรีเฟรชเวลา',
   TAUNT: 'บังคับให้การโจมตีเป้าหมายเดี่ยวของศัตรูหันมาที่ผู้ใช้ Taunt เป็นเวลา 5 วินาที (ไม่มีผลกับการโจมตีหมู่)',
   SHIELD: 'ดูดซับความเสียหายที่ได้รับตามค่าโล่คงเหลือ รองรับการตั้งระยะเวลาและผู้สร้างสถานะ',
@@ -213,17 +264,21 @@ export const SKILL_TARGET_LABELS_TH: Readonly<Record<SkillTargetType, string>> =
 
 export const PASSIVE_TRIGGER_LABELS_TH: Readonly<Record<PassiveTriggerType, string>> = {
   BATTLE_START: 'เริ่มการต่อสู้',
+  WHILE_SOURCE_ALIVE: 'ตราบใดที่ผู้ใช้ยังมีชีวิต',
   BEFORE_BASIC_ATTACK: 'ก่อนโจมตีปกติ',
   AFTER_BASIC_ATTACK: 'หลังโจมตีปกติ',
   BEFORE_SKILL_USE: 'ก่อนใช้สกิล',
   AFTER_SKILL_USE: 'หลังใช้สกิล',
   AFTER_ULTIMATE_USE: 'หลังใช้ท่าไม้ตาย',
+  ON_CONDITIONAL_DAMAGE_EVAL: 'เมื่อคำนวณโบนัสตามเงื่อนไข',
   ON_DAMAGE_DEALT: 'เมื่อใช้ความสามารถโจมตีสำเร็จ',
   ON_DAMAGE_RECEIVED: 'เมื่อได้รับความเสียหาย',
   ON_CRITICAL_HIT: 'เมื่อโจมตีติดคริติคอล',
   ON_ALLY_DAMAGE_RECEIVED: 'เมื่อพันธมิตรได้รับความเสียหาย',
   ON_HP_THRESHOLD: 'เมื่อ HP ถึงเกณฑ์ที่กำหนด',
   ON_ENEMY_DEFEAT: 'เมื่อกำจัดศัตรูได้',
+  ON_SOURCE_DEFEAT: 'เมื่อผู้ใช้พ่ายแพ้',
+  ON_BATTLE_END: 'เมื่อจบการต่อสู้',
   ON_STATUS_EFFECT_APPLIED: 'เมื่อติดสถานะ',
   ON_HEALING_RECEIVED: 'เมื่อได้รับการฟื้นฟู',
 };
@@ -240,15 +295,23 @@ export const SKILL_EFFECT_LABELS_TH: Readonly<Record<SkillEffectType, string>> =
   MODIFY_STAT: 'ปรับค่าสถานะ',
   CONDITIONAL_EFFECT: 'โบนัสตามเงื่อนไข',
   ADDITIONAL_ATTACK: 'โจมตีเพิ่มเติม',
+  ACTION_ADVANCE: 'เร่งรอบแอคชั่น',
+  TEAM_AURA: 'ออร่าทีม',
+  RESOURCE_GAIN: 'ได้รับทรัพยากร',
+  RESOURCE_CONSUME: 'ใช้ทรัพยากร',
 };
 
-export const ELEMENT_LABELS_TH: Readonly<Record<ElementId, string>> = {
-  FIRE: 'ไฟ',
-  WATER: 'น้ำ',
-  WIND: 'ลม',
-  LIGHT: 'แสง',
-  DARK: 'มืด',
+export const ATTRIBUTE_LABELS_TH: Readonly<Record<RiderAttribute, string>> = {
+  FORCE: 'พลัง',
+  TECH: 'เทค',
+  NATURE: 'ธรรมชาติ',
+  COSMIC: 'จักรวาล',
+  MYSTIC: 'เร้นลับ',
 };
+
+/** @deprecated Use ATTRIBUTE_LABELS_TH */
+export const ELEMENT_LABELS_TH: Readonly<Record<RiderAttribute, string>> =
+  ATTRIBUTE_LABELS_TH;
 
 export const CLASS_LABELS_TH: Readonly<Record<RiderClassId, string>> = {
   DPS: 'โจมตี (DPS)',

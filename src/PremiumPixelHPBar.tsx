@@ -4,9 +4,9 @@
  */
 
 import { memo } from 'react';
-import type { ElementId } from './riderDatabase';
+import type { ElementId, RiderAttribute } from './riderDatabase';
 import type { OverheadStatusSlotData } from './battleData';
-import { PixelElementIcon } from './RiderCard';
+import { AttributeIcon } from './AttributeIcon';
 
 export type PixelHPBarVariant = 'overhead' | 'compact';
 
@@ -16,7 +16,9 @@ export interface PremiumPixelHPBarProps {
   maxHP?: number;
   /** Pre-clamped demonstration or computed health percentage (0..100). */
   hpPercentage?: number;
-  /** Rider element from centralized RIDER_DATABASE (omitted for neutral enemies). */
+  /** Official Phase 03.4.2-C Attribute from battle-entry snapshot (omitted for neutral enemies). */
+  attribute?: RiderAttribute | null;
+  /** Compatibility alias for `attribute`. */
   element?: ElementId | null;
   /** True for enemy health bars (always crimson red fill when > 0%). */
   isEnemy?: boolean;
@@ -97,18 +99,19 @@ function computeDisplayPercent(
 }
 
 /**
- * Compact dark metallic stepped pixel socket housing an existing Element icon.
- * Strictly renders nothing when element is null/undefined (neutral enemy placeholders).
+ * Compact dark metallic stepped pixel socket housing the Attribute emblem.
+ * Strictly renders nothing when attribute is null/undefined (neutral enemy placeholders).
  */
-function PixelElementSocket({ element }: { element: ElementId }) {
+function PixelAttributeSocket({ attribute }: { attribute: RiderAttribute }) {
   return (
     <span
       className="hp-element-socket"
-      data-element={element}
+      data-attribute={attribute}
+      data-element={attribute}
       aria-hidden="true"
     >
       <span className="hp-element-socket-inner">
-        <PixelElementIcon element={element} className="hp-element-glyph" />
+        <AttributeIcon attribute={attribute} size="xs" className="hp-element-glyph" />
       </span>
     </span>
   );
@@ -131,6 +134,7 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
   currentHP,
   maxHP,
   hpPercentage,
+  attribute = null,
   element = null,
   isEnemy = false,
   shieldAmount = 0,
@@ -139,6 +143,7 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
   displayVariant = 'overhead',
   label = 'Unit',
 }: PremiumPixelHPBarProps) {
+  const resolvedAttribute = attribute ?? element;
   const percent = computeDisplayPercent(currentHP, maxHP, hpPercentage);
   const colors = resolveHealthFillColors(percent, isEnemy);
 
@@ -205,7 +210,7 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
       )}
 
       <div className="hp-overhead-row">
-        {element && <PixelElementSocket element={element} />}
+        {resolvedAttribute && <PixelAttributeSocket attribute={resolvedAttribute} />}
 
         {/* Stepped Metallic Pixel Frame (Approved Design B) */}
         <div

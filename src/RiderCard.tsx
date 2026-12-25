@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react';
-import { ELEMENTS, RIDER_CLASSES } from './riderDatabase';
+import { ATTRIBUTES, RIDER_CLASSES } from './riderDatabase';
 import type {
   ElementId,
   PlayerRiderRecord,
@@ -12,9 +12,13 @@ import type {
   RiderClassId,
   RiderDefinition,
 } from './riderDatabase';
+import { AttributeIcon } from './AttributeIcon';
 import { RarityFrame } from './RarityFrame';
 
-/** Original crisp 16x16 pixel art Element icons (zero emoji) */
+/**
+ * Compatibility wrapper delegating to the centralized Phase 03.4.2-C
+ * metallic pixel-art AttributeIcon component.
+ */
 export function PixelElementIcon({
   element,
   className = 'h-4 w-4',
@@ -22,73 +26,7 @@ export function PixelElementIcon({
   element: ElementId;
   className?: string;
 }) {
-  const color = ELEMENTS[element].color;
-  switch (element) {
-    case 'FIRE':
-      return (
-        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="1" width="2" height="2" fill="#FFF0B2" />
-          <rect x="6" y="3" width="4" height="2" fill="#F97316" />
-          <rect x="4" y="5" width="8" height="4" fill={color} />
-          <rect x="3" y="7" width="10" height="5" fill={color} />
-          <rect x="5" y="12" width="6" height="2" fill="#991B1B" />
-          <rect x="6" y="8" width="4" height="4" fill="#FACC15" />
-          <rect x="7" y="9" width="2" height="3" fill="#FFF0B2" />
-        </svg>
-      );
-    case 'WATER':
-      return (
-        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="1" width="2" height="2" fill="#BFDBFE" />
-          <rect x="6" y="3" width="4" height="2" fill="#60A5FA" />
-          <rect x="4" y="5" width="8" height="4" fill={color} />
-          <rect x="3" y="8" width="10" height="4" fill={color} />
-          <rect x="5" y="12" width="6" height="2" fill="#1D4ED8" />
-          <rect x="5" y="7" width="2" height="3" fill="#DBEAFE" />
-        </svg>
-      );
-    case 'WIND':
-      return (
-        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="2" y="4" width="9" height="2" fill={color} />
-          <rect x="10" y="2" width="3" height="2" fill="#86EFAC" />
-          <rect x="12" y="3" width="2" height="2" fill={color} />
-          <rect x="1" y="7" width="12" height="2" fill="#86EFAC" />
-          <rect x="12" y="8" width="2" height="2" fill={color} />
-          <rect x="3" y="10" width="8" height="2" fill={color} />
-          <rect x="9" y="12" width="3" height="2" fill="#15803D" />
-        </svg>
-      );
-    case 'LIGHT':
-      return (
-        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="1" width="2" height="3" fill="#FEF08A" />
-          <rect x="7" y="12" width="2" height="3" fill={color} />
-          <rect x="1" y="7" width="3" height="2" fill="#FEF08A" />
-          <rect x="12" y="7" width="3" height="2" fill={color} />
-          <rect x="3" y="3" width="2" height="2" fill={color} />
-          <rect x="11" y="3" width="2" height="2" fill={color} />
-          <rect x="3" y="11" width="2" height="2" fill={color} />
-          <rect x="11" y="11" width="2" height="2" fill={color} />
-          <rect x="5" y="5" width="6" height="6" fill={color} />
-          <rect x="6" y="6" width="4" height="4" fill="#FEF9C3" />
-        </svg>
-      );
-    case 'DARK':
-      return (
-        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="6" y="2" width="5" height="2" fill="#E9D5FF" />
-          <rect x="4" y="4" width="4" height="2" fill={color} />
-          <rect x="3" y="6" width="3" height="4" fill={color} />
-          <rect x="4" y="10" width="4" height="2" fill="#7E22CE" />
-          <rect x="6" y="12" width="5" height="2" fill="#7E22CE" />
-          <rect x="10" y="11" width="3" height="2" fill={color} />
-          <rect x="11" y="9" width="2" height="2" fill={color} />
-          <rect x="10" y="3" width="2" height="2" fill="#E9D5FF" />
-          <rect x="11" y="5" width="2" height="2" fill="#D8B4FE" />
-        </svg>
-      );
-  }
+  return <AttributeIcon attribute={element} size="sm" className={className} />;
 }
 
 /** Original crisp 16x16 pixel art Class icons (zero emoji) */
@@ -228,7 +166,7 @@ export function RiderCard({
 
   const isOwned = playerRecord?.ownershipStatus === 'OWNED';
   const actualLevel = isOwned && playerRecord ? playerRecord.level : null;
-  const elementMeta = ELEMENTS[rider.element];
+  const elementMeta = ATTRIBUTES[rider.attribute];
   const classMeta = RIDER_CLASSES[rider.class];
 
   // Use dedicated collection portrait first, falling back to fullArt for Kuuga; never cross-Rider fallback
@@ -287,13 +225,13 @@ export function RiderCard({
           {/* Contrast scrim behind bottom name & level */}
           <div className="rider-card-scrim" aria-hidden="true" />
 
-          {/* Layer 05: Top-left Element Icon (secondary accent) */}
+          {/* Layer 05: Top-left Attribute Emblem (secondary semantic accent) */}
           <span
             className="rider-card-icon-badge rider-card-icon-left"
             title={elementMeta.displayName}
             style={{ borderColor: `${elementMeta.color}AA` }}
           >
-            <PixelElementIcon element={rider.element} className="h-3.5 w-3.5" />
+            <AttributeIcon attribute={rider.attribute} size="sm" />
           </span>
 
           {/* Layer 06: Top-right Class Icon */}

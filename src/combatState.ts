@@ -43,6 +43,7 @@ import {
 import type {
   ElementId,
   PlayerRosterSaveData,
+  RiderAttribute,
   RiderClassId,
   RiderFormDefinition,
   RiderStats,
@@ -287,7 +288,9 @@ export interface CombatUnit {
   readonly position: CombatPosition;
   readonly slotId: BattleSlotId;
   readonly level: number;
-  /** Null for neutral placeholder enemies without assigned elements. */
+  /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
+  readonly attribute?: RiderAttribute | null;
+  /** Compatibility alias synchronized with `attribute`. */
   readonly element: ElementId | null;
   readonly classId: RiderClassId | 'UNKNOWN';
   /** Snapshot of resolved stats when entering the battle. */
@@ -463,6 +466,8 @@ export interface EnemyEncounterDefinition {
   readonly slotId: Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>;
   readonly position: CombatPosition;
   readonly level: number;
+  /** Optional Phase 03.4.2-C Attribute override (null for neutral placeholder enemies). */
+  readonly attribute?: RiderAttribute | null;
   readonly element: ElementId | null;
   readonly classId: RiderClassId;
   readonly baseStats: CombatStats;
@@ -1388,7 +1393,8 @@ export function initializeCombatSessionFromSnapshot(
     const effectiveTraits = resolvedForm
       ? resolveEffectiveFormTraits(rider, resolvedForm)
       : {
-          element: rider.element,
+          attribute: rider.attribute,
+          element: rider.attribute,
           riderClass: rider.class,
           fullArt: rider.assets.fullArt,
           portrait: rider.assets.portrait,
@@ -1499,7 +1505,8 @@ export function initializeCombatSessionFromSnapshot(
       position: getCombatPositionForSlot(slotId),
       slotId,
       level: Number.isFinite(member.level) && member.level >= 1 ? member.level : 1,
-      element: effectiveTraits.element,
+      attribute: effectiveTraits.attribute,
+      element: effectiveTraits.attribute,
       classId: effectiveTraits.riderClass,
       baseStats,
       effectiveStats,
@@ -1644,7 +1651,8 @@ export function initializeCombatSessionFromSnapshot(
         position: getCombatPositionForSlot(enemy.slotId),
         slotId: enemy.slotId,
         level: enemy.level,
-        element: enemy.element,
+        attribute: enemy.attribute !== undefined ? enemy.attribute : enemy.element,
+        element: enemy.attribute !== undefined ? enemy.attribute : enemy.element,
         classId: enemy.classId,
         baseStats,
         effectiveStats,
@@ -1733,7 +1741,8 @@ export function createDevPrototypeSnapshot(): BattleEntrySnapshot {
     const effective = form
       ? resolveEffectiveFormTraits(rider, form)
       : {
-          element: rider.element,
+          attribute: rider.attribute,
+          element: rider.attribute,
           riderClass: rider.class,
           fullArt: rider.assets.fullArt,
           portrait: rider.assets.portrait,
@@ -1750,7 +1759,8 @@ export function createDevPrototypeSnapshot(): BattleEntrySnapshot {
       formName: form?.formName ?? rider.baseForm,
       level: 1,
       resolvedStats: resolveFormStats(rider, form),
-      element: effective.element,
+      attribute: effective.attribute,
+      element: effective.attribute,
       riderClass: effective.riderClass,
       battleSpriteAsset: sprite?.assetPath ?? null,
       fullArtAsset: effective.fullArt ?? null,

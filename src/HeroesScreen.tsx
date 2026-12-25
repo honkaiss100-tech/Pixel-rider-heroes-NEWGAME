@@ -5,32 +5,34 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ATTRIBUTES,
+  ATTRIBUTE_ORDER,
   CLASS_ORDER,
-  ELEMENTS,
-  ELEMENT_ORDER,
   RARITY_ORDER,
   RIDER_CLASSES,
   RIDER_DATABASE,
   getRaritySortPriority,
+  migrateAttributeFilter,
 } from './riderDatabase';
 import type {
-  ElementId,
   PlayerRosterSaveData,
   RarityId,
+  RiderAttribute,
   RiderClassId,
   RiderDefinition,
 } from './riderDatabase';
 import { loadHomePreferences } from './homeData';
-import { PixelClassIcon, PixelElementIcon, RiderCard } from './RiderCard';
+import { AttributeIcon } from './AttributeIcon';
+import { PixelClassIcon, RiderCard } from './RiderCard';
 import {
+  ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
-  ELEMENT_LABELS_TH,
   LanguageToggle,
   UI_STRINGS,
   useLanguage,
 } from './i18n';
 
-export type ElementFilter = 'ALL' | ElementId;
+export type ElementFilter = 'ALL' | RiderAttribute;
 export type ClassFilter = 'ALL' | RiderClassId;
 export type OwnershipFilter = 'ALL' | 'OWNED' | 'UNOWNED';
 export type RarityFilter = 'ALL' | RarityId;
@@ -77,9 +79,9 @@ export const DEV_PREVIEW_RARITY_MAP: Readonly<Record<string, RarityId>> = {
   heisei_05_blade: 'R',
   heisei_06_hibiki: 'SR',
   heisei_07_kabuto: 'SSR',
-  heisei_08_den_o: 'SR',
-  heisei_09_kiva: 'UR',
-  heisei_10_decade: 'SECRET',
+  heisei_08_den_o: 'SSR',
+  heisei_09_kiva: 'SR',
+  heisei_10_decade: 'UR',
   heisei_11_w: 'SSR',
   heisei_12_ooo: 'SR',
   heisei_13_fourze: 'R',
@@ -123,8 +125,9 @@ export function filterAndSortRiders(
   roster: PlayerRosterSaveData,
   state: ArchiveState
 ): RiderDefinition[] {
+  const activeAttrFilter = migrateAttributeFilter(state.elementFilter);
   const filtered = riders.filter((rider) => {
-    if (state.elementFilter !== 'ALL' && rider.element !== state.elementFilter) {
+    if (activeAttrFilter !== 'ALL' && rider.attribute !== activeAttrFilter) {
       return false;
     }
     if (state.classFilter !== 'ALL' && rider.class !== state.classFilter) {
@@ -759,39 +762,41 @@ export default function HeroesScreen({
         </div>
       )}
 
-      {/* 2. MAIN WORKSPACE: LEFT VERTICAL ELEMENT RAIL + RIGHT RIDER GRID */}
+      {/* 2. MAIN WORKSPACE: LEFT VERTICAL ATTRIBUTE RAIL + RIGHT RIDER GRID */}
       <div className="archive-body">
-        {/* Compact Vertical Element Filter Bar */}
-        <aside className="archive-element-rail" aria-label="Filter by Element">
+        {/* Compact Vertical Attribute Filter Bar */}
+        <aside className="archive-element-rail" aria-label="Filter by Attribute">
           <button
             type="button"
             onClick={() => onUpdateArchiveState({ elementFilter: 'ALL' })}
-            aria-pressed={archiveState.elementFilter === 'ALL'}
+            aria-pressed={migrateAttributeFilter(archiveState.elementFilter) === 'ALL'}
             className={`archive-elem-btn ${
-              archiveState.elementFilter === 'ALL' ? 'archive-elem-btn-active' : ''
+              migrateAttributeFilter(archiveState.elementFilter) === 'ALL'
+                ? 'archive-elem-btn-active'
+                : ''
             }`}
-            title="All Elements"
+            title="All Attributes"
           >
             <span className="font-pixel text-[8px] tracking-wider">ALL</span>
           </button>
 
-          {ELEMENT_ORDER.map((el) => {
-            const meta = ELEMENTS[el];
-            const isActive = archiveState.elementFilter === el;
+          {ATTRIBUTE_ORDER.map((attr) => {
+            const meta = ATTRIBUTES[attr];
+            const isActive = migrateAttributeFilter(archiveState.elementFilter) === attr;
             return (
               <button
-                key={el}
+                key={attr}
                 type="button"
-                onClick={() => onUpdateArchiveState({ elementFilter: el })}
+                onClick={() => onUpdateArchiveState({ elementFilter: attr })}
                 aria-pressed={isActive}
                 aria-label={meta.displayName}
                 title={meta.displayName}
                 className={`archive-elem-btn ${isActive ? 'archive-elem-btn-active' : ''}`}
                 style={isActive ? { borderColor: meta.color } : undefined}
               >
-                <PixelElementIcon element={el} className="h-5 w-5" />
+                <AttributeIcon attribute={attr} size="md" />
                 <span className="archive-elem-label">
-                  {lang === 'th' ? ELEMENT_LABELS_TH[el] : meta.displayName}
+                  {lang === 'th' ? ATTRIBUTE_LABELS_TH[attr] : meta.displayName}
                 </span>
               </button>
             );
@@ -820,13 +825,17 @@ export default function HeroesScreen({
                   : ''}{' '}
                 {t.ridersCount}
               </span>
-              {archiveState.elementFilter !== 'ALL' && (
+              {migrateAttributeFilter(archiveState.elementFilter) !== 'ALL' && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span>
-                    {lang === 'th'
-                      ? ELEMENT_LABELS_TH[archiveState.elementFilter]
-                      : ELEMENTS[archiveState.elementFilter].displayName}
+                    {(() => {
+                      const activeAttr = migrateAttributeFilter(archiveState.elementFilter);
+                      if (activeAttr === 'ALL') return '';
+                      return lang === 'th'
+                        ? ATTRIBUTE_LABELS_TH[activeAttr]
+                        : ATTRIBUTES[activeAttr].displayName;
+                    })()}
                   </span>
                 </>
               )}
@@ -906,7 +915,7 @@ export default function HeroesScreen({
             <div className="archive-empty-state" role="status">
               <div className="font-pixel text-xs text-[#D4B477]">NO RIDERS FOUND</div>
               <p className="mt-2 max-w-sm text-xs leading-relaxed text-[#9299A6]">
-                No Heisei Riders match the active Element, Class, Ownership, or Rarity filters.
+                No Heisei Riders match the active Attribute, Class, Ownership, or Rarity filters.
               </p>
               <button
                 type="button"

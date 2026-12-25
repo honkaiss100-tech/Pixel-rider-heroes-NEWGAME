@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
-  ELEMENTS,
+  ATTRIBUTES,
   RIDER_BY_ID,
   getRiderBaseForm,
   resolveRiderSkills,
@@ -185,7 +185,7 @@ export default function SkillReservationModal({
   const inspectedElement = useMemo(() => {
     if (!inspectedSkill) return '#D4B477';
     const r = RIDER_BY_ID[inspectedSkill.riderId];
-    return r ? ELEMENTS[r.element].color : '#D4B477';
+    return r ? ATTRIBUTES[r.attribute].color : '#D4B477';
   }, [inspectedSkill]);
 
   return (
@@ -281,7 +281,7 @@ export default function SkillReservationModal({
             const resolvedSkills = rider ? resolveRiderSkills(rider, activeForm) : null;
             const activeSkill = resolvedSkills?.activeSkill ?? null;
             const ultimateSkill = resolvedSkills?.ultimateSkill ?? null;
-            const elemColor = rider ? ELEMENTS[rider.element].color : '#303642';
+            const elemColor = rider ? ATTRIBUTES[rider.attribute].color : '#303642';
             const portraitSrc = rider ? rider.assets.portrait ?? rider.assets.fullArt : null;
             const showPortrait = Boolean(portraitSrc && rider && !imgFailures[rider.id]);
 

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ADVANCED_STAT_DESCRIPTIONS,
-  ELEMENTS,
+  ATTRIBUTES,
   RARITIES,
   RIDER_BY_ID,
   RIDER_CLASSES,
@@ -21,7 +21,7 @@ import {
   resolveRiderSkills,
 } from './riderDatabase';
 import type {
-  ElementId,
+  RiderAttribute,
   PlayerRosterSaveData,
   RarityId,
   RiderDefinition,
@@ -29,6 +29,7 @@ import type {
   RiderStats,
 } from './riderDatabase';
 import {
+  COMBAT_RESOURCES,
   DEFAULT_MAX_SKILL_RESERVATIONS,
   MAX_TEAM_SIZE,
   PASSIVE_TRIGGER_LABELS,
@@ -47,11 +48,12 @@ import type {
 import { SkillIcon, StatusIcon } from './SkillIcon';
 import SkillReservationModal from './SkillReservationModal';
 import { RarityFrame } from './RarityFrame';
-import { PixelClassIcon, PixelElementIcon, PixelLockIcon } from './RiderCard';
+import { AttributeIcon } from './AttributeIcon';
+import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import { resolveDisplayRarity } from './HeroesScreen';
 import {
+  ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
-  ELEMENT_LABELS_TH,
   LanguageToggle,
   PASSIVE_TRIGGER_LABELS_TH,
   SKILL_DESCRIPTION_TH,
@@ -81,12 +83,12 @@ const MANAGEMENT_TABS: readonly { id: DetailsTabId; label: string; shortLabel: s
 ];
 
 /** Resolves category accent color matching Phase 03.4.1 visual specs */
-function getSkillSlotAccent(slotKey: SkillSlotKey, elementColor: string): string {
+function getSkillSlotAccent(slotKey: SkillSlotKey, attributeColor: string): string {
   switch (slotKey) {
     case 'basicAttack':
       return '#9299A6';
     case 'activeSkill':
-      return elementColor;
+      return attributeColor;
     case 'ultimateSkill':
       return '#D4B477';
     case 'passiveSkill':
@@ -94,11 +96,11 @@ function getSkillSlotAccent(slotKey: SkillSlotKey, elementColor: string): string
   }
 }
 
-/** Static Element backdrop accents (strictly non-animated, predominantly dark charcoal) */
-const STATIC_ELEMENT_BACKDROP: Readonly<
-  Record<ElementId, { accent: string; dark: string; pixels: readonly { x: string; y: string; s: number; o: number }[] }>
+/** Static Attribute backdrop accents (strictly non-animated, predominantly dark charcoal) */
+const STATIC_ATTRIBUTE_BACKDROP: Readonly<
+  Record<RiderAttribute, { accent: string; dark: string; pixels: readonly { x: string; y: string; s: number; o: number }[] }>
 > = {
-  FIRE: {
+  FORCE: {
     accent: '#EF4444',
     dark: '#321417',
     pixels: [
@@ -110,7 +112,7 @@ const STATIC_ELEMENT_BACKDROP: Readonly<
       { x: '82%', y: '44%', s: 4, o: 0.3 },
     ],
   },
-  WATER: {
+  TECH: {
     accent: '#3B82F6',
     dark: '#101F39',
     pixels: [
@@ -122,7 +124,7 @@ const STATIC_ELEMENT_BACKDROP: Readonly<
       { x: '16%', y: '48%', s: 3, o: 0.28 },
     ],
   },
-  WIND: {
+  NATURE: {
     accent: '#22C55E',
     dark: '#102B20',
     pixels: [
@@ -134,7 +136,7 @@ const STATIC_ELEMENT_BACKDROP: Readonly<
       { x: '70%', y: '24%', s: 3, o: 0.3 },
     ],
   },
-  LIGHT: {
+  COSMIC: {
     accent: '#EAB308',
     dark: '#302918',
     pixels: [
@@ -146,7 +148,7 @@ const STATIC_ELEMENT_BACKDROP: Readonly<
       { x: '68%', y: '46%', s: 2, o: 0.32 },
     ],
   },
-  DARK: {
+  MYSTIC: {
     accent: '#A855F7',
     dark: '#251535',
     pixels: [
@@ -243,12 +245,12 @@ function PixelNavGlyph({ kind }: { kind: 'back' | 'archive' | 'home' | 'menu' | 
 /** Static neutral full-body pixel-art Rider silhouette for missing Full Art */
 function FullBodySilhouette({
   rider,
-  element,
+  attribute,
 }: {
   rider: RiderDefinition;
-  element: ElementId;
+  attribute: RiderAttribute;
 }) {
-  const color = ELEMENTS[element].color;
+  const color = ATTRIBUTES[attribute].color;
   return (
     <div className="flex h-full w-full flex-col items-center justify-center px-4 text-center">
       <svg
@@ -265,7 +267,7 @@ function FullBodySilhouette({
         <rect x="23" y="10" width="18" height="4" fill="#28303D" />
         <rect x="20" y="14" width="24" height="16" fill="#202631" />
         <rect x="22" y="30" width="20" height="5" fill="#171C24" />
-        {/* Compound eyes faint element accent */}
+        {/* Compound eyes faint attribute accent */}
         <rect x="23" y="19" width="7" height="7" fill={color} opacity="0.48" />
         <rect x="34" y="19" width="7" height="7" fill={color} opacity="0.48" />
         <rect x="25" y="21" width="2" height="2" fill="#E8E9ED" opacity="0.3" />
@@ -356,7 +358,7 @@ function SelectorPortraitItem({
               <div className="flex h-full w-full flex-col items-center justify-center bg-[#151922] px-0.5 text-center">
                 <span
                   className="mb-0.5 h-1.5 w-3"
-                  style={{ backgroundColor: ELEMENTS[rider.element].color, opacity: 0.6 }}
+                  style={{ backgroundColor: ATTRIBUTES[rider.attribute].color, opacity: 0.6 }}
                   aria-hidden="true"
                 />
                 <span className="font-pixel text-[6px] leading-tight text-[#9299A6]">
@@ -502,15 +504,16 @@ export default function RiderDetailsScreen({
       return resolveEffectiveFormTraits(rider, activePreviewForm);
     }
     return {
-      element: rider.element,
+      attribute: rider.attribute,
+      element: rider.attribute,
       riderClass: rider.class,
       fullArt: rider.assets.fullArt,
       portrait: rider.assets.portrait,
     };
   }, [activePreviewForm, rider]);
 
-  const backdrop = STATIC_ELEMENT_BACKDROP[effectiveTraits.element];
-  const elementMeta = ELEMENTS[effectiveTraits.element];
+  const backdrop = STATIC_ATTRIBUTE_BACKDROP[effectiveTraits.attribute];
+  const attributeMeta = ATTRIBUTES[effectiveTraits.attribute];
   const classMeta = RIDER_CLASSES[effectiveTraits.riderClass];
   const coreStats = useMemo(
     () => STAT_METADATA.filter((s) => s.category === 'CORE'),
@@ -527,7 +530,7 @@ export default function RiderDetailsScreen({
   const selectedSlotMeta =
     SKILL_SLOT_ORDER.find((s) => s.slotKey === selectedSkillSlot) ?? SKILL_SLOT_ORDER[0];
   const selectedSkill = resolvedSkills[selectedSkillSlot];
-  const selectedSkillAccent = getSkillSlotAccent(selectedSkillSlot, elementMeta.color);
+  const selectedSkillAccent = getSkillSlotAccent(selectedSkillSlot, attributeMeta.color);
   const selectedSkillLevel = playerRecord?.skillLevels?.[selectedSkillSlot];
 
   // Only load Full Art for the active Rider (never preload all 20)
@@ -702,7 +705,7 @@ export default function RiderDetailsScreen({
           </div>
         </nav>
 
-        {/* SECTION C — Static Non-Chibi Full Art Centerpiece over Static Element Backdrop */}
+        {/* SECTION C — Static Non-Chibi Full Art Centerpiece over Static Attribute Backdrop */}
         <div
           className="details-section-c"
           style={{
@@ -712,7 +715,7 @@ export default function RiderDetailsScreen({
           {/* Static crisp pixel grid accent */}
           <div className="details-static-grid" aria-hidden="true" />
 
-          {/* Static Element decorative pixels (zero animation) */}
+          {/* Static Attribute decorative pixels (zero animation) */}
           <div className="pointer-events-none absolute inset-0" aria-hidden="true">
             {backdrop.pixels.map((p, idx) => (
               <span
@@ -745,7 +748,7 @@ export default function RiderDetailsScreen({
                 }`}
               />
             ) : (
-              <FullBodySilhouette rider={rider} element={effectiveTraits.element} />
+              <FullBodySilhouette rider={rider} attribute={effectiveTraits.attribute} />
             )}
           </div>
 
@@ -824,14 +827,14 @@ export default function RiderDetailsScreen({
                   </div>
                 </div>
 
-                {/* Element, Class, Ownership quiet row */}
+                {/* Attribute, Class, Ownership quiet row */}
                 <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
                   <span
                     className="inline-flex items-center gap-1 font-medium"
-                    style={{ color: elementMeta.color }}
+                    style={{ color: attributeMeta.color }}
                   >
-                    <PixelElementIcon element={effectiveTraits.element} className="h-3.5 w-3.5" />
-                    {lang === 'th' ? ELEMENT_LABELS_TH[effectiveTraits.element] : elementMeta.displayName}
+                    <AttributeIcon attribute={effectiveTraits.attribute} size="xs" />
+                    {lang === 'th' ? ATTRIBUTE_LABELS_TH[effectiveTraits.attribute] : attributeMeta.displayName}
                   </span>
                   <span aria-hidden="true" className="text-[#303642]">
                     ·
@@ -967,7 +970,7 @@ export default function RiderDetailsScreen({
                   {SKILL_SLOT_ORDER.map((slot) => {
                     const isSelected = slot.slotKey === selectedSkillSlot;
                     const slotSkill = resolvedSkills[slot.slotKey];
-                    const accent = getSkillSlotAccent(slot.slotKey, elementMeta.color);
+                    const accent = getSkillSlotAccent(slot.slotKey, attributeMeta.color);
                     const slotLabel = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].label : slot.label;
                     const slotShort = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].shortLabel : slot.shortLabel;
                     return (
@@ -1194,6 +1197,30 @@ export default function RiderDetailsScreen({
                                   </span>
                                 )}
                                 {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
+                                      +{Math.round(eff.actionAdvanceFraction * 100)}% Advance
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#22C55E] tabular-nums">
+                                      +{eff.healingBonusPoints}% Healing
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints === 'number' && (
+                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                                      +{eff.damageDealtBonusPoints}% DMG Dealt
+                                    </span>
+                                  )}
+                                {!eff.scalingMultiplier &&
+                                  typeof eff.actionAdvanceFraction !== 'number' &&
+                                  typeof eff.healingBonusPoints !== 'number' &&
+                                  typeof eff.damageDealtBonusPoints !== 'number' &&
                                   typeof eff.flatValue === 'number' && (
                                     <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
                                       +{eff.flatValue}%
@@ -1206,14 +1233,28 @@ export default function RiderDetailsScreen({
                               typeof eff.durationSeconds === 'number' ||
                               Boolean(eff.durationLabel) ||
                               typeof eff.stackLimit === 'number' ||
+                              typeof eff.stackCountApplied === 'number' ||
                               typeof eff.bonusCritRatePoints === 'number' ||
                               typeof eff.defIgnorePercent === 'number' ||
                               typeof eff.perStackScalingMultiplier === 'number' ||
-                              eff.consumesStacks ? (
+                              typeof eff.perStackBonusFactor === 'number' ||
+                              eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' ||
+                              Boolean(eff.resourceId) ||
+                              eff.consumesStacks ||
+                              eff.doesNotConsumeTargetStatus ||
+                              eff.auraSourceBound ||
+                              eff.appliesAfterDamage ||
+                              eff.noExtraAction ? (
                                 <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-[#9299A6] tabular-nums">
                                   {typeof eff.activationProbability === 'number' &&
                                     eff.activationProbability < 100 && (
                                       <span>{t.baseChance}: {eff.activationProbability}%</span>
+                                    )}
+                                  {typeof eff.stackCountApplied === 'number' &&
+                                    eff.stackCountApplied > 1 && (
+                                      <span className="text-[#E8E9ED]">
+                                        Applies {eff.stackCountApplied} Stacks
+                                      </span>
                                     )}
                                   {typeof eff.bonusCritRatePoints === 'number' && (
                                     <span className="text-[#E8E9ED]">
@@ -1233,9 +1274,54 @@ export default function RiderDetailsScreen({
                                         : ''}
                                     </span>
                                   )}
-                                  {eff.consumesStacks && (
+                                  {typeof eff.perStackBonusFactor === 'number' && (
+                                    <span className="text-[#E8E9ED]">
+                                      +{Math.round(eff.perStackBonusFactor * 100)}%/
+                                      {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
+                                        ? 'Card'
+                                        : 'Stack'}
+                                      {typeof eff.maxConditionalStacks === 'number'
+                                        ? ` (max ${eff.maxConditionalStacks})`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' && (
+                                    <span className="text-[#45D9FF]">
+                                      Advantage vs Target (1.20×)
+                                    </span>
+                                  )}
+                                  {eff.resourceId && COMBAT_RESOURCES[eff.resourceId] && (
+                                    <span className="text-[#D4B477]">
+                                      {eff.effectType === 'RESOURCE_GAIN'
+                                        ? `+${eff.resourceAmount ?? 1} ${COMBAT_RESOURCES[eff.resourceId].displayName} (max ${COMBAT_RESOURCES[eff.resourceId].maxValue})`
+                                        : eff.effectType === 'RESOURCE_CONSUME'
+                                          ? `Consumes all ${COMBAT_RESOURCES[eff.resourceId].displayName} (usable at 0)`
+                                          : COMBAT_RESOURCES[eff.resourceId].displayName}
+                                    </span>
+                                  )}
+                                  {eff.consumesStacks && !eff.resourceId && (
                                     <span className="text-[#D4B477]">
                                       Consumes all {eff.stackMechanicName ?? 'Stacks'} (usable at 0)
+                                    </span>
+                                  )}
+                                  {eff.doesNotConsumeTargetStatus && (
+                                    <span className="text-[#9299A6]">
+                                      Keeps target stacks
+                                    </span>
+                                  )}
+                                  {eff.auraSourceBound && (
+                                    <span className="text-[#9299A6]">
+                                      Active while alive
+                                    </span>
+                                  )}
+                                  {eff.appliesAfterDamage && (
+                                    <span className="text-[#9299A6]">
+                                      After damage
+                                    </span>
+                                  )}
+                                  {eff.noExtraAction && (
+                                    <span className="text-[#9299A6]">
+                                      No extra action
                                     </span>
                                   )}
                                   {typeof eff.durationSeconds === 'number' && (
@@ -1342,10 +1428,10 @@ export default function RiderDetailsScreen({
                     <div className="mt-1 flex items-center gap-2 text-[11px] text-[#9299A6]">
                       <span
                         className="inline-flex items-center gap-1"
-                        style={{ color: ELEMENTS[rider.element].color }}
+                        style={{ color: ATTRIBUTES[rider.attribute].color }}
                       >
-                        <PixelElementIcon element={rider.element} className="h-3 w-3" />
-                        {lang === 'th' ? ELEMENT_LABELS_TH[rider.element] : ELEMENTS[rider.element].displayName}
+                        <AttributeIcon attribute={rider.attribute} size="xs" />
+                        {lang === 'th' ? ATTRIBUTE_LABELS_TH[rider.attribute] : ATTRIBUTES[rider.attribute].displayName}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1 text-[#E8E9ED]">

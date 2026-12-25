@@ -6,7 +6,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
-  ELEMENTS,
+  ATTRIBUTES,
   RIDER_BY_ID,
   RIDER_FORMS,
   getRiderBaseForm,
@@ -495,7 +495,7 @@ export const BattleControl = memo(function BattleControl({
               : undefined) ?? getRiderBaseForm(rider.id);
           const effective = activeForm
             ? resolveEffectiveFormTraits(rider, activeForm)
-            : { element: rider.element, fullArt: rider.assets.fullArt };
+            : { attribute: rider.attribute, element: rider.attribute, fullArt: rider.assets.fullArt };
           const fallbackSkills = resolveRiderSkills(rider, activeForm);
           const activeSkill = combatUnit
             ? combatUnit.skills.activeSkill.definition
@@ -503,7 +503,8 @@ export const BattleControl = memo(function BattleControl({
           const ultimateSkill = combatUnit
             ? combatUnit.skills.ultimateSkill.definition
             : fallbackSkills.ultimateSkill;
-          const elemColor = ELEMENTS[combatUnit?.element ?? effective.element].color;
+          const elemColor =
+            ATTRIBUTES[combatUnit?.attribute ?? combatUnit?.element ?? effective.attribute].color;
           const placement = DEFAULT_FORMATION_SLOTS[slot.teamSlotId as BattleSlotId];
           const isDefeated = combatUnit?.lifeState === 'defeated';
           const currentHP = combatUnit ? getUnitCurrentHp(combatUnit) : undefined;
@@ -623,7 +624,7 @@ export function SkillInformationOverlay({
     skill.skillType === 'ULTIMATE_SKILL'
       ? '#D4B477'
       : rider
-        ? ELEMENTS[rider.element].color
+        ? ATTRIBUTES[rider.attribute].color
         : '#D4B477';
 
   return (

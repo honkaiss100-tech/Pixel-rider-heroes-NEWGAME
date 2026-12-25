@@ -1,0 +1,1514 @@
+PIXEL RIDER HEROES
+
+MASTER DEVELOPMENT PROMPT
+
+PHASE 03.4.2-C — RIDER ATTRIBUTE REDESIGN & SYSTEM INTEGRATION
+
+Version: 1.0
+Development Type: Existing System Refactoring
+Priority: Data Integrity, Combat Compatibility, Visual Consistency, Performance
+
+⸻
+
+01. DEVELOPMENT OBJECTIVE
+
+Upgrade the existing Element System into a new ability-based Rider Attribute System.
+
+The new system must classify Kamen Riders according to their individual form abilities, combat characteristics, signature powers, and gameplay identity rather than relying exclusively on traditional natural elements.
+
+The five official Rider Attributes are:
+
+* FORCE
+* TECH
+* NATURE
+* COSMIC
+* MYSTIC
+
+This is a targeted system upgrade, not a complete game rebuild.
+
+Continue development within the existing PIXEL RIDER HEROES project.
+
+Preserve all previously implemented systems, player progression, assets, combat mechanics, UI layouts, and project architecture unless a specific change is required by this phase.
+
+⸻
+
+02. EXISTING PROJECT INSPECTION
+
+Before modifying any code:
+
+Inspect the actual existing project structure.
+
+Identify:
+
+* Centralized Rider Database
+* Existing Element definitions
+* Rider and Form data models
+* Skill Database
+* Player ownership data
+* Save and persistence systems
+* Heroes Collection
+* Character Details
+* Team Formation
+* Battle Initialization
+* Combat State
+* Damage Calculation Engine
+* Advanced Targeting System
+* Action Timer
+* Action Order UI
+* Battle HUD
+* Existing element-related assets
+* Developer testing tools
+
+Reuse existing architecture and naming conventions where appropriate.
+
+Do not assume that previously requested files or components exist without inspecting them.
+
+Do not create a second independent Rider Database, Damage Engine, or player progression system.
+
+If an expected system is missing, report it and implement only the minimum compatible foundation necessary for this phase.
+
+⸻
+
+03. ATTRIBUTE DESIGN PHILOSOPHY
+
+The new Attribute System must follow Ability-Based Classification.
+
+Classification priorities:
+
+1. Signature abilities of the selected Rider Form.
+2. Combat characteristics and finishing techniques.
+3. Nature of the form’s powers.
+4. Origin of the Rider’s transformation system.
+5. Overall gameplay identity.
+
+Suit color alone must never determine an Attribute.
+
+Attribute and Character Class are independent systems.
+
+For example:
+
+* FORCE can be DPS, Tank, or Support.
+* TECH can be DPS, Tank, or Support.
+* COSMIC does not automatically indicate a Support character.
+* MYSTIC does not automatically indicate an evil character.
+
+The approved Rider assignments in this document are authoritative.
+
+Do not automatically reclassify any Rider based on external lore or AI-generated interpretations.
+
+⸻
+
+04. OFFICIAL ATTRIBUTE DEFINITIONS
+
+04.1 FORCE
+
+Internal ID: FORCE
+
+Display Name: Force
+
+Primary Color: #EF4444
+
+Identity:
+
+* Direct offensive power
+* Physical combat
+* Destructive energy
+* Fire-based abilities
+* Powerful finishing attacks
+* Explosive combat techniques
+
+Visual Symbol:
+
+A stylized flame or destructive energy emblem.
+
+04.2 TECH
+
+Internal ID: TECH
+
+Display Name: Tech
+
+Primary Color: #3B82F6
+
+Identity:
+
+* Technology
+* Mechanical systems
+* Scientific equipment
+* Advanced weapon systems
+* Digital powers
+* Engineered combat abilities
+
+Visual Symbol:
+
+A microchip or advanced circuit emblem.
+
+04.3 NATURE
+
+Internal ID: NATURE
+
+Display Name: Nature
+
+Primary Color: #22C55E
+
+Identity:
+
+* Animal abilities
+* Plant-based powers
+* Insect characteristics
+* Wind-based abilities
+* Biological adaptation
+* Natural energy
+
+Visual Symbol:
+
+A stylized leaf with a distinct energy pattern.
+
+04.4 COSMIC
+
+Internal ID: COSMIC
+
+Display Name: Cosmic
+
+Primary Color: #EAB308
+
+Identity:
+
+* Space
+* Time
+* Dimensions
+* Evolution
+* Transcendent energy
+* Powers beyond ordinary physical limitations
+
+Visual Symbol:
+
+A central star surrounded by orbital rings.
+
+04.5 MYSTIC
+
+Internal ID: MYSTIC
+
+Display Name: Mystic
+
+Primary Color: #A855F7
+
+Identity:
+
+* Supernatural powers
+* Spiritual energy
+* Magical abilities
+* Mysterious forces
+* Curses
+* Extraordinary supernatural phenomena
+
+Visual Symbol:
+
+A mystical gemstone or arcane energy emblem.
+
+These descriptions establish visual and thematic identities.
+
+They must not automatically grant combat bonuses, passive effects, or additional abilities.
+
+⸻
+
+05. OFFICIAL RIDER ATTRIBUTE DATABASE
+
+The following assignments are FINAL for the 20 existing Heisei Riders and their designated base forms.
+
+Rider	Form	Attribute	Existing Class
+Kuuga	Mighty Form	FORCE	DPS
+Agito	Ground Form	COSMIC	Tank
+Ryuki	Base Form	FORCE	DPS
+Faiz	Base Form	TECH	DPS
+Blade	Base Form	TECH	DPS
+Hibiki	Base Form	MYSTIC	Support
+Kabuto	Rider Form	NATURE	DPS
+Den-O	Sword Form	FORCE	Support
+Kiva	Kiva Form	MYSTIC	DPS
+Decade	Base Form	COSMIC	DPS
+W	CycloneJoker	NATURE	Support
+OOO	TaToBa Combo	NATURE	DPS
+Fourze	Base States	TECH	Tank
+Wizard	Flame Style	FORCE	Support
+Gaim	Orange Arms	NATURE	Tank
+Drive	Type Speed	TECH	DPS
+Ghost	Ore Damashii	FORCE	Support
+Ex-Aid	Action Gamer Level 2	TECH	Support
+Build	RabbitTank Form	TECH	Tank
+Zi-O	Base Form	MYSTIC	Tank
+
+IMPORTANT:
+
+Den-O Sword Form must be FORCE.
+
+Fourze Base States must be TECH.
+
+Agito Ground Form must be COSMIC.
+
+Ghost Ore Damashii must be FORCE.
+
+Wizard Flame Style must be FORCE.
+
+Zi-O Base Form must be MYSTIC.
+
+Do not substitute previous draft assignments.
+
+Preserve existing Rider IDs, Form IDs, canonical identity IDs, and ownership references.
+
+⸻
+
+06. ATTRIBUTE DISTRIBUTION VALIDATION
+
+The final distribution must be:
+
+FORCE — 5 Riders:
+
+* Kuuga
+* Ryuki
+* Den-O
+* Wizard
+* Ghost
+
+TECH — 6 Riders:
+
+* Faiz
+* Blade
+* Fourze
+* Drive
+* Ex-Aid
+* Build
+
+NATURE — 4 Riders:
+
+* Kabuto
+* W
+* OOO
+* Gaim
+
+COSMIC — 2 Riders:
+
+* Agito
+* Decade
+
+MYSTIC — 3 Riders:
+
+* Hibiki
+* Kiva
+* Zi-O
+
+Total: 20 Riders.
+
+The distribution does not need to be equal.
+
+Do not redistribute characters to force numerical balance.
+
+⸻
+
+07. LEGACY ELEMENT MIGRATION
+
+Replace the old player-facing Element terminology with Attribute terminology.
+
+Legacy category compatibility mapping:
+
+* FIRE → FORCE
+* WATER → TECH
+* WIND → NATURE
+* LIGHT → COSMIC
+* DARK → MYSTIC
+
+CRITICAL:
+
+This mapping is only a compatibility mechanism for legacy category references.
+
+It must NOT be used as the final Rider assignment algorithm.
+
+The explicit 20-Rider assignment table in Section 05 takes precedence.
+
+For example:
+
+* Faiz changes from WIND to TECH.
+* Den-O changes from WATER to FORCE.
+* Fourze changes from LIGHT to TECH.
+* Ghost changes from DARK to FORCE.
+* Gaim changes from FIRE to NATURE.
+* Zi-O changes from DARK to MYSTIC.
+
+Perform a Rider-specific migration rather than a simple global category rename.
+
+Do not blindly migrate existing non-base forms or production enemies when their intended Attribute cannot be established.
+
+Flag unresolved records for review.
+
+Existing development-only enemy fixtures may use clearly documented test Attributes.
+
+⸻
+
+08. CENTRALIZED ATTRIBUTE REGISTRY
+
+Create or refactor a single authoritative Attribute Registry.
+
+Suggested conceptual structure:
+
+type RiderAttribute =
+  | "FORCE"
+  | "TECH"
+  | "NATURE"
+  | "COSMIC"
+  | "MYSTIC";
+interface AttributeDefinition {
+  id: RiderAttribute;
+  displayName: string;
+  color: string;
+  description: string;
+  iconAsset: string;
+  sortOrder: number;
+}
+
+Adapt this structure to the actual project architecture.
+
+Do not introduce TypeScript into a non-TypeScript project solely for this phase.
+
+The registry must provide:
+
+* Stable Attribute IDs
+* Display names
+* Primary colors
+* Icon references
+* Descriptions
+* Filter order
+* Validation utilities
+
+All screens must consume the same registry.
+
+Avoid duplicating Attribute colors, labels, and icon mappings throughout unrelated UI components.
+
+⸻
+
+09. ATTRIBUTE ADVANTAGE SYSTEM
+
+Preserve the previously approved combat advantage structure.
+
+Main Attribute Cycle
+
+FORCE defeats NATURE.
+
+NATURE defeats TECH.
+
+TECH defeats FORCE.
+
+Secondary Attribute Relationship
+
+COSMIC defeats MYSTIC.
+
+MYSTIC defeats COSMIC.
+
+Both secondary Attributes deal increased damage against each other.
+
+Damage Multipliers
+
+Advantage: 1.20
+
+Neutral: 1.00
+
+Disadvantage: 0.90
+
+Same Attribute: 1.00
+
+Cross-group interactions without an explicit advantage relationship: 1.00
+
+Do not introduce additional Attribute bonuses.
+
+Do not introduce Attribute resistance statistics.
+
+Do not introduce mono-Attribute team bonuses.
+
+⸻
+
+10. COMPLETE ATTRIBUTE ADVANTAGE MATRIX
+
+Rows represent the attacker.
+
+Columns represent the defender.
+
+Attacker / Defender	FORCE	TECH	NATURE	COSMIC	MYSTIC
+FORCE	1.00	0.90	1.20	1.00	1.00
+TECH	1.20	1.00	0.90	1.00	1.00
+NATURE	0.90	1.20	1.00	1.00	1.00
+COSMIC	1.00	1.00	1.00	1.00	1.20
+MYSTIC	1.00	1.00	1.00	1.20	1.00
+
+Implement this matrix as a centralized, deterministic combat configuration.
+
+The Damage Engine must reference this configuration rather than hardcoded conditions distributed throughout the codebase.
+
+Do not calculate the reverse disadvantage automatically for COSMIC and MYSTIC.
+
+Both directions must remain 1.20.
+
+⸻
+
+11. DAMAGE ENGINE INTEGRATION
+
+Integrate the new Attribute System into the existing Damage Calculation Engine developed during Phase 04.3.2.
+
+Replace or adapt the existing Element multiplier input with the resolved Attribute multiplier.
+
+Preserve the existing damage pipeline.
+
+Conceptual formula:
+
+Damage =
+Scaling Stat
+× Skill Multiplier
+× Defense Multiplier
+× Attribute Multiplier
+× Critical Multiplier
+× Block Multiplier
+× Damage Dealt Modifiers
+× Damage Received Modifiers
+
+Preserve:
+
+* Existing DEF formula
+* Defense penetration
+* Critical Rate
+* Critical Damage
+* Block Rate
+* Block reduction
+* Shield absorption
+* Multi-hit calculation
+* Overkill calculation
+* Damage modifier stacking
+* Existing rounding behavior
+* Existing deterministic RNG behavior
+
+Do not apply the Attribute multiplier twice.
+
+Do not change the base damage formula or rebalance Rider statistics.
+
+⸻
+
+12. DAMAGE TYPE COMPATIBILITY
+
+Direct Damage
+
+Use the resolved attacker and defender Attributes according to the approved matrix.
+
+Multi-Hit Damage
+
+Apply the existing Attribute rules to each eligible hit.
+
+Preserve independent Critical and Block calculations.
+
+Do not reroll targets merely because the Attribute system changed.
+
+Damage Over Time
+
+Preserve existing Damage Over Time rules.
+
+Attribute interaction must apply only when explicitly enabled by the existing status definition or damage request.
+
+Do not automatically apply Attribute advantage to Burn, Shock, or other status damage.
+
+True Damage
+
+True Damage must continue to bypass Attribute advantage.
+
+Preserve existing True Damage and Shield interaction rules.
+
+⸻
+
+13. HYBRID FORM ATTRIBUTE SYSTEM
+
+The existing Hybrid Form System must support individual Attribute assignments for each Rider Form.
+
+A Rider Form may:
+
+* Inherit the parent Rider’s Attribute.
+* Override the parent Rider’s Attribute.
+
+Suggested conceptual structure:
+
+interface RiderForm {
+  id: string;
+  riderId: string;
+  attributeOverride?: RiderAttribute;
+}
+
+Resolve the effective Attribute using the selected form’s override first.
+
+If no override exists, use the parent Rider’s default Attribute.
+
+Use a centralized resolver rather than duplicating this logic across screens.
+
+Preserve the existing distinction between:
+
+1. Unlockable Forms sharing parent Rider progression.
+2. Independent collectible variants with separate progression.
+
+Changing a Form’s Attribute must not change:
+
+* Rider ownership
+* Rider identity
+* Character level
+* EXP
+* Rarity
+* Equipment
+* Crest
+* Potential
+* Existing Form unlock state
+
+Preserve all existing progression-sharing rules.
+
+⸻
+
+14. FORM ATTRIBUTE EXAMPLES
+
+The following examples demonstrate architectural flexibility only.
+
+Wizard Flame Style:
+
+FORCE
+
+Wizard Water Style:
+
+Potential NATURE override.
+
+Wizard Hurricane Style:
+
+Potential NATURE override.
+
+Wizard Infinity Style:
+
+Potential MYSTIC override.
+
+These additional Form assignments are illustrative and are not approved production roster additions.
+
+Do not create, unlock, or grant additional Forms during this phase.
+
+Only implement the infrastructure required to support future Form-specific Attributes.
+
+⸻
+
+15. PREMIUM METALLIC PIXEL ART ICONS
+
+Create or integrate five reusable Attribute emblem assets.
+
+Art Direction:
+
+* Premium Metallic Pixel Art
+* Dark Fantasy Technology RPG
+* Authentic pixel-based construction
+* Angular stepped edges
+* Gunmetal frame
+* Metallic highlights
+* Strong central symbol
+* High readability at small sizes
+* Consistent visual weight
+* Transparent background
+
+All five emblems must share a consistent visual language.
+
+The proposed frame is a compact angular hexagonal metallic emblem.
+
+Each Attribute must have a unique internal symbol.
+
+FORCE:
+
+Red destructive flame.
+
+TECH:
+
+Blue circuit microchip.
+
+NATURE:
+
+Green energy leaf.
+
+COSMIC:
+
+Golden star with orbital rings.
+
+MYSTIC:
+
+Purple arcane gemstone.
+
+Do not distinguish Attributes using color alone.
+
+Do not place text, letters, numbers, rarity labels, or cooldown indicators inside the icon assets.
+
+Do not use generic emoji as final production assets.
+
+⸻
+
+16. ATTRIBUTE ASSET SPECIFICATIONS
+
+Preferred Asset Standard:
+
+* Native pixel canvas: 64 × 64 pixels
+* Export canvas: 256 × 256 pixels
+* Format: Transparent PNG
+* Scaling: Nearest Neighbor
+* Consistent center alignment
+* Consistent transparent padding
+* Consistent frame thickness
+* No baked background
+* No baked animation
+* No excessive bloom
+
+Suggested filenames:
+
+attribute_force.png
+attribute_tech.png
+attribute_nature.png
+attribute_cosmic.png
+attribute_mystic.png
+
+Suggested directory:
+
+assets/ui/attributes/
+
+Adapt the directory to the actual existing asset structure.
+
+If the development environment cannot generate authentic pixel-art PNG assets, use clearly identified lightweight temporary icons.
+
+Do not claim that final PNG assets were created when only placeholders or SVG prototypes exist.
+
+Do not embed large base64 images into source code.
+
+⸻
+
+17. REUSABLE ATTRIBUTE ICON COMPONENT
+
+Create or refactor a reusable Attribute Icon component.
+
+Suggested conceptual properties:
+
+interface AttributeIconProps {
+  attribute: RiderAttribute;
+  size?: "xs" | "sm" | "md" | "lg";
+  showLabel?: boolean;
+}
+
+Requirements:
+
+* Read assets from the centralized registry.
+* Preserve pixel-art sharpness.
+* Support accessible labels.
+* Support existing UI scaling.
+* Handle missing assets gracefully.
+* Avoid unnecessary rerenders.
+* Avoid runtime image processing.
+* Avoid continuous animation.
+
+Use the same component throughout the game where compatible.
+
+Do not create separate visual implementations for each screen.
+
+⸻
+
+18. HEROES COLLECTION INTEGRATION
+
+Update the Rider Archive and Heroes Collection.
+
+Replace the previous Element filters with:
+
+* ALL
+* FORCE
+* TECH
+* NATURE
+* COSMIC
+* MYSTIC
+
+Preserve:
+
+* Existing collection layout
+* Rarity frames
+* Ownership indicators
+* Class filters
+* Rarity filters
+* Sorting options
+* Character portraits
+* Locked Rider previews
+* Scroll position restoration
+
+Update each Rider card to display the correct Attribute emblem.
+
+The Attribute filter must use the canonical Rider or displayed Form Attribute according to the existing collection data model.
+
+Do not alter rarity frame colors based on Attribute.
+
+Rarity and Attribute must remain visually distinct.
+
+⸻
+
+19. CHARACTER DETAILS INTEGRATION
+
+Update the Character Details screen.
+
+Replace the Element label and icon with the new Attribute label and icon.
+
+Display the resolved Attribute of the currently selected Form.
+
+Preserve:
+
+* Full Art character display
+* Status tab
+* Skills tab
+* Equipment tab
+* Crest tab
+* Potential tab
+* Forms tab
+* Existing character navigation
+* Static character presentation
+
+Do not introduce new character animations.
+
+Do not redesign the Character Details layout.
+
+Do not generate new Rider artwork during this phase.
+
+⸻
+
+20. TEAM FORMATION INTEGRATION
+
+Update the existing Team Formation system.
+
+Display the correct Attribute for each selected Rider Form.
+
+Update any existing Element-based filters to use the new Attributes.
+
+Preserve:
+
+* Five Team Presets
+* Minimum one Rider
+* Maximum three Riders
+* Auto Save
+* Existing formation slots
+* Battle Chibi preview
+* Full Art team cards
+* Canonical Rider identity duplicate restrictions
+* Existing ownership restrictions
+* Existing Form selection behavior
+
+Do not introduce Attribute-based team restrictions.
+
+Do not add Attribute synergy bonuses.
+
+Do not modify saved team composition.
+
+⸻
+
+21. BATTLE INITIALIZATION INTEGRATION
+
+When initializing a Battle Session:
+
+Resolve the selected Rider Form’s effective Attribute.
+
+Store the resolved Attribute in the existing temporary Combat Unit state.
+
+Suggested conceptual field:
+
+attribute: RiderAttribute
+
+Adapt the existing Combat Unit model rather than replacing it.
+
+The Battle Session must continue to use a snapshot of the selected Rider and Form data.
+
+Do not modify persistent Rider progression from temporary combat state.
+
+Do not automatically change an active Battle Session’s Attribute because the player changes a Form outside that session.
+
+Preserve existing Combat Unit IDs and formation anchors.
+
+⸻
+
+22. BATTLE HUD INTEGRATION
+
+Update existing Attribute indicators in the Battle HUD.
+
+Replace legacy Element icons with the correct Attribute emblems.
+
+The new emblems must fit the existing HUD dimensions.
+
+Preserve:
+
+* Battlefield Standard V1.0
+* Existing player and enemy positions
+* Battle Chibi proportions
+* Metallic Pixel Art HP Bars
+* Full Art Battle Control portraits
+* Active Skill slots
+* Ultimate Skill slots
+* Auto Battle controls
+* Battle Speed controls
+* Skill Reservation controls
+* Stage and Wave indicators
+
+Do not enlarge the HUD unnecessarily.
+
+Do not add excessive decorative effects.
+
+Do not redesign the battlefield.
+
+⸻
+
+23. ACTION ORDER COMPATIBILITY
+
+Preserve the HSR-inspired Action Order UI developed during Phase 04.3.4.
+
+The Attribute redesign must not affect:
+
+* Action Value calculation
+* Action Timer
+* Effective SPD
+* Current Actor selection
+* Ready Unit ordering
+* Action Lock
+* Reordering animations
+* Pause behavior
+* Battle Speed behavior
+
+Do not add Attribute icons to Action Order cards.
+
+The Action Order UI must retain its previously approved compact design.
+
+⸻
+
+24. TARGETING SYSTEM COMPATIBILITY
+
+Preserve the Weighted Dynamic Targeting System.
+
+Existing position weights:
+
+* Front: 300
+* Rear Upper: 100
+* Rear Lower: 100
+
+Do not modify:
+
+* Target selection probabilities
+* Targeting RNG
+* Taunt priority
+* Focus Target priority
+* Target Mark behavior
+* Multi-target selection
+* Target locking
+* Existing targeting fallback rules
+
+Do not introduce automatic targeting of Attribute-advantaged enemies.
+
+Attribute-based targeting may be considered in a future phase but must not be implemented here.
+
+⸻
+
+25. SKILL DATABASE COMPATIBILITY
+
+Inspect existing Skill definitions for references to:
+
+* FIRE
+* WATER
+* WIND
+* LIGHT
+* DARK
+* Element
+* Element Advantage
+* Element Resistance
+
+Update Attribute-related metadata where appropriate.
+
+Preserve all approved Skill names, descriptions, coefficients, cooldowns, target rules, and status effects.
+
+Specifically preserve the approved Batch 01 abilities for:
+
+* Kuuga
+* Agito
+* Ryuki
+* Faiz
+* Blade
+
+Do not change a Skill’s visual identity merely because its Rider Attribute changes.
+
+Examples:
+
+Faiz remains associated with red Photon Blood visual effects despite being TECH.
+
+Blade retains lightning-based abilities despite being TECH.
+
+Wizard Flame Style retains fire-based abilities despite using the broader FORCE Attribute.
+
+Do not automatically rename fictional ability names containing words such as Light, Flame, or Darkness.
+
+For example, Agito’s Evolution of Light must retain its approved name.
+
+⸻
+
+26. STATUS EFFECT INDEPENDENCE
+
+Attributes and Status Effects are separate gameplay systems.
+
+FORCE does not automatically apply Burn.
+
+TECH does not automatically apply Shock.
+
+NATURE does not automatically apply Poison.
+
+COSMIC does not automatically manipulate Action Value.
+
+MYSTIC does not automatically apply Curse.
+
+Status Effects must remain defined by individual Skill effects.
+
+Preserve existing status definitions and metadata.
+
+Do not implement new status application, duration, or tick systems during this phase.
+
+⸻
+
+27. SAVE DATA MIGRATION
+
+Protect existing player data.
+
+Inspect the current save schema before implementing migration.
+
+If a migration is required:
+
+* Use the existing schema versioning mechanism.
+* Make the migration deterministic.
+* Make the migration idempotent.
+* Preserve all stable Rider and Form IDs.
+* Preserve player ownership.
+* Preserve Character Levels.
+* Preserve EXP.
+* Preserve Rarity.
+* Preserve Skill Levels.
+* Preserve Equipment references.
+* Preserve Crest and Potential data.
+* Preserve unlocked Forms.
+* Preserve saved Team Presets.
+* Preserve currencies and inventory.
+
+Do not grant new characters.
+
+Do not reset progression.
+
+Do not overwrite existing saves with default starter data.
+
+Do not create a new save system solely for this phase.
+
+If Attributes are derived from the centralized Rider Database, avoid storing redundant Attribute values in player ownership records.
+
+Where legacy filters are stored in preferences, migrate them using the compatibility mapping.
+
+Do not silently guess ambiguous gameplay-related Attribute assignments.
+
+⸻
+
+28. LEGACY TERMINOLOGY CLEANUP
+
+Replace outdated player-facing terminology:
+
+Element → Attribute
+
+Element Advantage → Attribute Advantage
+
+Element Disadvantage → Attribute Disadvantage
+
+Element Filter → Attribute Filter
+
+Element Icon → Attribute Emblem
+
+Element Type → Rider Attribute
+
+Preserve legacy internal aliases only where required for backward compatibility.
+
+Do not perform an unsafe global search-and-replace.
+
+Do not rename unrelated HTML elements, UI elements, or programming constructs.
+
+Do not delete compatibility code until migration safety has been verified.
+
+⸻
+
+29. VISUAL IDENTITY PRESERVATION
+
+Continue using the approved Dark Premium Pixel RPG design language.
+
+Core UI colors:
+
+* Background: #0C0E12
+* Panel: #181C24
+* Border: #303642
+* Premium Gold: #D4B477
+* Primary Text: #E8E9ED
+
+Attribute colors are semantic accents.
+
+They must not replace the overall game theme.
+
+Avoid:
+
+* Generic dashboard aesthetics
+* Excessive gradients
+* Excessive neon
+* Heavy particles
+* Continuous glow animations
+* Large decorative overlays
+* Unnecessary image duplication
+
+Maintain landscape-only compatibility.
+
+⸻
+
+30. DEVELOPER ATTRIBUTE LAB
+
+Create or extend a lightweight developer-only Attribute Lab using the actual centralized Attribute Registry and Damage Engine.
+
+Do not expose this tool as a production gameplay menu.
+
+Required information:
+
+* All five Attribute definitions
+* Attribute icons
+* Attribute colors
+* Rider assignments
+* Rider count per Attribute
+* Complete 5 × 5 Advantage Matrix
+* Selected attacker Attribute
+* Selected defender Attribute
+* Resolved multiplier
+* Base damage
+* Final damage calculation
+* Selected Rider Form
+* Effective Form Attribute
+* Asset loading status
+* Legacy migration diagnostics
+
+Provide a simple test interface for selecting attacker and defender Attributes.
+
+The test interface must use the actual production multiplier resolver.
+
+Do not create a separate mock combat formula that can diverge from production behavior.
+
+⸻
+
+31. ATTRIBUTE ADVANTAGE TEST CASES
+
+Validate all 25 matrix combinations.
+
+For a controlled test with 1,000 damage immediately before the Attribute multiplier and all subsequent modifiers neutral:
+
+TEST A:
+
+FORCE attacking NATURE.
+
+Expected: 1,200.
+
+TEST B:
+
+FORCE attacking TECH.
+
+Expected: 900.
+
+TEST C:
+
+TECH attacking FORCE.
+
+Expected: 1,200.
+
+TEST D:
+
+TECH attacking NATURE.
+
+Expected: 900.
+
+TEST E:
+
+NATURE attacking TECH.
+
+Expected: 1,200.
+
+TEST F:
+
+NATURE attacking FORCE.
+
+Expected: 900.
+
+TEST G:
+
+COSMIC attacking MYSTIC.
+
+Expected: 1,200.
+
+TEST H:
+
+MYSTIC attacking COSMIC.
+
+Expected: 1,200.
+
+TEST I:
+
+FORCE attacking COSMIC.
+
+Expected: 1,000.
+
+TEST J:
+
+TECH attacking TECH.
+
+Expected: 1,000.
+
+TEST K:
+
+MYSTIC attacking MYSTIC.
+
+Expected: 1,000.
+
+TEST L:
+
+True Damage with an otherwise advantageous Attribute pairing.
+
+Expected: No Attribute multiplier.
+
+⸻
+
+32. RIDER ASSIGNMENT TEST CASES
+
+Verify the following critical assignments:
+
+* Kuuga = FORCE
+* Agito = COSMIC
+* Faiz = TECH
+* Blade = TECH
+* Den-O = FORCE
+* Fourze = TECH
+* Wizard = FORCE
+* Gaim = NATURE
+* Ghost = FORCE
+* Ex-Aid = TECH
+* Zi-O = MYSTIC
+
+Validate every remaining Rider against the complete approved assignment table.
+
+Expected distribution:
+
+FORCE  = 5
+TECH   = 6
+NATURE = 4
+COSMIC = 2
+MYSTIC = 3
+TOTAL  = 20
+
+No missing Rider records.
+
+No duplicated Rider IDs.
+
+No invalid Attribute values.
+
+No unintended Class changes.
+
+No unintended Rarity changes.
+
+⸻
+
+33. FORM RESOLUTION TEST CASES
+
+Using isolated developer fixtures:
+
+TEST A — Inheritance
+
+Parent Attribute: FORCE
+
+Form override: None
+
+Expected: FORCE
+
+TEST B — Override
+
+Parent Attribute: FORCE
+
+Form override: NATURE
+
+Expected: NATURE
+
+TEST C — Return to Base Form
+
+Expected: Original parent Attribute is restored.
+
+TEST D — Battle Initialization
+
+Expected: Combat Unit receives the selected Form’s resolved Attribute.
+
+TEST E — Progression Integrity
+
+Expected: Changing the selected Form’s Attribute does not modify Level, EXP, ownership, equipment, or other progression data.
+
+Do not add these fixtures to the production collectible roster.
+
+⸻
+
+34. SAVE MIGRATION TEST CASES
+
+Validate:
+
+* Existing saves load successfully.
+* Existing Rider ownership remains unchanged.
+* Existing team compositions remain unchanged.
+* Existing Character Levels remain unchanged.
+* Existing inventory remains unchanged.
+* Repeated migration does not duplicate records.
+* Repeated migration does not change already migrated data.
+* Legacy filters resolve correctly.
+* Unknown legacy values are reported safely.
+* New saves use the current canonical Attribute definitions.
+
+Test using isolated copies or fixtures.
+
+Do not modify a real player’s save merely to demonstrate migration.
+
+⸻
+
+35. COMBAT REGRESSION TESTING
+
+Confirm that the Attribute redesign does not break previously implemented combat systems.
+
+Verify where implemented:
+
+* Basic Attack timing
+* Action Timer initialization
+* Action readiness
+* Serial Action execution
+* Action Lock
+* Critical calculations
+* Block calculations
+* Shield absorption
+* Multi-hit calculations
+* Defeat state
+* Weighted Random Targeting
+* Pause and Resume
+* Battle Speed ×1 and ×2
+* HSR Action Order
+* Combat Session cleanup
+
+The only intended combat outcome change is the Attribute multiplier resulting from the approved new Rider assignments.
+
+Do not change combat timing or RNG consumption as a side effect of rendering Attribute icons.
+
+⸻
+
+36. RESPONSIVE LAYOUT VALIDATION
+
+Test existing landscape layouts at representative viewport sizes:
+
+* 844 × 390
+* 1180 × 820
+* 1366 × 768
+* 1920 × 1080
+
+Inspect:
+
+* Heroes Collection
+* Character Details
+* Team Formation
+* Battle HUD
+* Developer Attribute Lab
+
+Verify:
+
+* Icons remain readable.
+* Icons do not overlap text.
+* Icons do not overlap HP Bars.
+* Filters remain accessible.
+* Existing cards retain their dimensions.
+* No unintended horizontal overflow occurs.
+* Existing Battle Control remains usable.
+* Existing Action Order remains unchanged.
+
+Do not introduce portrait orientation support.
+
+⸻
+
+37. PERFORMANCE REQUIREMENTS
+
+The Attribute redesign must remain lightweight.
+
+Requirements:
+
+* Only five reusable Attribute emblem assets.
+* Centralized registry.
+* Constant-time matrix lookup.
+* No additional simulation loop.
+* No additional combat timer.
+* No unnecessary network requests.
+* No repeated asset generation.
+* No large runtime image transformations.
+* No heavy animation dependencies.
+* No unnecessary component rerenders.
+* No duplicate database copies.
+
+Do not introduce a large library solely to implement Attribute icons or the advantage matrix.
+
+⸻
+
+38. STRICT SCOPE LIMITATIONS
+
+Do NOT implement the following during this phase:
+
+* New playable Riders
+* New collectible Forms
+* New Skill designs
+* Rider Batch 02 Skills
+* Character Level Up
+* Skill Level Up
+* Rarity Upgrade
+* Equipment progression
+* Crest progression
+* Potential progression
+* New status effects
+* New combat animations
+* Skill Execution Engine
+* Cooldown execution
+* Skill Reservation execution
+* Enemy AI
+* Battle Result System
+* Adventure System
+* Summon System
+* New Game Modes
+
+Do not resume Phase 04.3.5.
+
+Do not proceed to Phase 03.4.3 automatically.
+
+Complete and validate only Phase 03.4.2-C.
+
+⸻
+
+39. FINAL ACCEPTANCE CRITERIA
+
+This phase is complete only when the applicable criteria have been verified:
+
+1. Five canonical Rider Attributes exist.
+2. All 20 existing Riders have their approved assignments.
+3. Den-O Sword Form is FORCE.
+4. Attribute distribution is exactly 5–6–4–2–3.
+5. Existing Rider IDs remain unchanged.
+6. Existing Form IDs remain unchanged.
+7. Existing Classes remain unchanged.
+8. Existing Rarities remain unchanged.
+9. Existing statistics remain unchanged.
+10. Existing Skill definitions remain unchanged except necessary Attribute metadata compatibility.
+11. All 25 advantage combinations are correct.
+12. COSMIC and MYSTIC mutually deal 120% damage.
+13. Attribute multiplier is applied exactly once.
+14. True Damage bypasses Attribute advantage.
+15. Form-specific Attribute overrides are supported.
+16. Parent Attribute inheritance is supported.
+17. Heroes Collection filters use the new Attributes.
+18. Character Details displays the correct Attribute.
+19. Team Formation displays the correct Attribute.
+20. Battle initialization resolves the correct Attribute.
+21. Battle HUD displays the correct emblem.
+22. Existing Action Order remains compatible.
+23. Existing Targeting System remains compatible.
+24. Existing player ownership is preserved.
+25. Existing player progression is preserved.
+26. Existing Team Presets are preserved.
+27. Legacy migration is safe and idempotent.
+28. Attribute assets are reusable and lightweight.
+29. Landscape layouts remain functional.
+30. No unrelated gameplay system is redesigned.
+31. Existing build and available tests complete successfully, or failures are accurately reported.
+
+⸻
+
+40. FINAL DEVELOPMENT REPORT
+
+After implementation, provide a structured development report containing:
+
+A. Implementation Status
+
+* Completed
+* Partially Completed
+* Blocked
+* Not Implemented
+
+B. Modified Files
+
+List actual files created or modified.
+
+Explain the purpose of each significant change.
+
+C. Attribute Database
+
+Report all 20 Rider assignments and final distribution.
+
+D. Asset Report
+
+Report:
+
+* Actual asset paths
+* Actual image dimensions
+* Transparency status
+* Final asset or placeholder status
+
+E. Migration Report
+
+Explain:
+
+* Existing schema inspected
+* Migration strategy
+* Data preserved
+* Compatibility aliases retained
+* Unresolved legacy records
+
+F. Combat Integration Report
+
+Confirm which existing combat systems were inspected and tested.
+
+G. Test Results
+
+Report actual executed tests.
+
+Separate passed, failed, and unexecuted tests.
+
+H. Build Status
+
+Report the actual build command and result if the environment supports it.
+
+Do not claim successful execution of commands that were not run.
+
+I. Remaining Issues
+
+List all unresolved bugs, missing assets, migration concerns, and compatibility limitations.
+
+J. Next Phase Readiness
+
+State whether the project is ready to proceed to:
+
+PHASE 03.4.3 — RIDER BATCH 02
+
+Do not begin that phase automatically.
+
+⸻
+
+FINAL DEVELOPMENT DIRECTIVE
+
+Implement the approved Rider Attribute System V1.0 within the existing PIXEL RIDER HEROES project.
+
+Preserve all existing gameplay foundations.
+
+Prioritize data integrity, reusable assets, centralized architecture, visual consistency, and lightweight performance.
+
+Use the exact approved Rider assignments.
+
+Den-O Sword Form must be FORCE.
+
+Do not introduce unrelated features.
+
+Do not rebuild the game.
+
+Do not overwrite player progression.
+
+Complete Phase 03.4.2-C, validate the implementation, and stop.
+
+END OF MASTER PROMPT.

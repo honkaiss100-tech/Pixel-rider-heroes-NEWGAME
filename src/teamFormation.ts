@@ -25,7 +25,7 @@ import {
 } from './battleData';
 import type { BattleSlotId } from './battleData';
 import {
-  ELEMENT_ORDER,
+  ATTRIBUTE_ORDER,
   RIDER_BY_ID,
   RIDER_FORMS,
   getRiderBaseForm,
@@ -40,6 +40,7 @@ import type {
   ElementId,
   PlayerRiderRecord,
   PlayerRosterSaveData,
+  RiderAttribute,
   RiderClassId,
   RiderDefinition,
   RiderFormDefinition,
@@ -131,8 +132,11 @@ export interface TeamCompositionSummary {
   assignedCount: number;
   maxSlots: number;
   classCounts: Record<RiderClassId, number>;
-  elementCounts: Record<ElementId, number>;
-  activeElements: { element: ElementId; count: number }[];
+  attributeCounts: Record<RiderAttribute, number>;
+  activeAttributes: { attribute: RiderAttribute; count: number }[];
+  /** Compatibility aliases synchronized with attributeCounts/activeAttributes. */
+  elementCounts: Record<RiderAttribute, number>;
+  activeElements: { element: RiderAttribute; count: number }[];
 }
 
 export interface DeployedBattleMember {
@@ -143,6 +147,9 @@ export interface DeployedBattleMember {
   readonly formName: string;
   readonly level: number;
   readonly resolvedStats: RiderStats;
+  /** Resolved Phase 03.4.2-C Attribute snapshot for battle initialization. */
+  readonly attribute?: RiderAttribute;
+  /** Compatibility alias synchronized with `attribute`. */
   readonly element: ElementId;
   readonly riderClass: RiderClassId;
   readonly battleSpriteAsset: string | null;
@@ -747,12 +754,12 @@ export function computeTeamComposition(
     TANK: 0,
     SUPPORT: 0,
   };
-  const elementCounts: Record<ElementId, number> = {
-    FIRE: 0,
-    WATER: 0,
-    WIND: 0,
-    LIGHT: 0,
-    DARK: 0,
+  const attributeCounts: Record<RiderAttribute, number> = {
+    FORCE: 0,
+    TECH: 0,
+    NATURE: 0,
+    COSMIC: 0,
+    MYSTIC: 0,
   };
   let assignedCount = 0;
 
@@ -766,21 +773,27 @@ export function computeTeamComposition(
     const form = resolveMemberForm(rider.id, member.formId, forms);
     const effective = form
       ? resolveEffectiveFormTraits(rider, form)
-      : { element: rider.element, riderClass: rider.class };
+      : { attribute: rider.attribute, element: rider.attribute, riderClass: rider.class };
 
     classCounts[effective.riderClass]++;
-    elementCounts[effective.element]++;
+    attributeCounts[effective.attribute]++;
   }
 
-  const activeElements = ELEMENT_ORDER.filter((el) => elementCounts[el] > 0).map(
-    (element) => ({ element, count: elementCounts[element] })
+  const activeAttributes = ATTRIBUTE_ORDER.filter((attr) => attributeCounts[attr] > 0).map(
+    (attribute) => ({ attribute, count: attributeCounts[attribute] })
   );
+  const activeElements = activeAttributes.map((entry) => ({
+    element: entry.attribute,
+    count: entry.count,
+  }));
 
   return {
     assignedCount,
     maxSlots: MAX_TEAM_SIZE,
     classCounts,
-    elementCounts,
+    attributeCounts,
+    activeAttributes,
+    elementCounts: attributeCounts,
     activeElements,
   };
 }
@@ -1020,7 +1033,8 @@ export function buildBattleEntrySnapshot(
     const effective = form
       ? resolveEffectiveFormTraits(rider, form)
       : {
-          element: rider.element,
+          attribute: rider.attribute,
+          element: rider.attribute,
           riderClass: rider.class,
           fullArt: rider.assets.fullArt,
           portrait: rider.assets.portrait,
@@ -1038,7 +1052,8 @@ export function buildBattleEntrySnapshot(
       formName: form?.formName ?? rider.baseForm,
       level: record.level,
       resolvedStats,
-      element: effective.element,
+      attribute: effective.attribute,
+      element: effective.attribute,
       riderClass: effective.riderClass,
       battleSpriteAsset: sprite?.assetPath ?? null,
       fullArtAsset: effective.fullArt ?? null,

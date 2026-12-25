@@ -24,6 +24,10 @@ import type { CombatStats } from '../../combatState';
 export const DAMAGE_CONFIG = {
   /** Provisional diminishing-returns Defense Constant (DEF 100 = 50% damage received). */
   defenseConstant: 100,
+  attributeAdvantage: 1.20,
+  attributeNeutral: 1.00,
+  attributeDisadvantage: 0.90,
+  /** Compatibility aliases synchronized with attribute* multipliers. */
   elementalAdvantage: 1.20,
   elementalNeutral: 1.00,
   elementalDisadvantage: 0.90,

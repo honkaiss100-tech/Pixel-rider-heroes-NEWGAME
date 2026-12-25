@@ -4,13 +4,14 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Centralized Skill, Status Effect & Reservation Database (Phase 03.4.1–03.4.2)
+ * PIXEL RIDER HEROES — Centralized Skill, Status Effect & Reservation Database (Phase 03.4.1–03.4.3)
  *
  * Authoritative single source of truth for:
  *  - Four-category Skill schema (BASIC_ATTACK, ACTIVE_SKILL, ULTIMATE_SKILL, PASSIVE_SKILL)
- *  - Reusable Target, Effect, and Passive Trigger metadata (declarative, zero functions)
- *  - Centralized Status Effect Database (10 Buffs + 11 Debuffs)
+ *  - Reusable Target, Effect, Resource, and Passive Trigger metadata (declarative, zero functions)
+ *  - Centralized Status Effect Database (10 Buffs + 11 Debuffs, including enriched BLEED/BLEEDING)
  *  - Heisei Rider Batch 01 complete skill sets (Kuuga, Agito, Ryuki, Faiz, Blade — 20 skills)
+ *  - Heisei Rider Batch 02 complete skill sets (Hibiki, Kabuto, Den-O, Kiva, Decade — 20 skills)
  *  - Three-Rider Team & Skill Reservation foundation (max 3 reservations, no Priority/Loop Queue)
  *
  * Removed combat concepts (NOT present in this schema):
@@ -59,23 +60,33 @@ export type SkillEffectType =
   | 'MODIFY_COOLDOWN'
   | 'MODIFY_STAT'
   | 'CONDITIONAL_EFFECT'
-  | 'ADDITIONAL_ATTACK';
+  | 'ADDITIONAL_ATTACK'
+  | 'ACTION_ADVANCE'
+  | 'TEAM_AURA'
+  | 'RESOURCE_GAIN'
+  | 'RESOURCE_CONSUME';
 
 export type SkillScalingStat = 'HP' | 'ATK' | 'DEF' | 'SPD';
 
+export type CombatResourceId = 'DECADE_RIDER_CARD';
+
 export type PassiveTriggerType =
   | 'BATTLE_START'
+  | 'WHILE_SOURCE_ALIVE'
   | 'BEFORE_BASIC_ATTACK'
   | 'AFTER_BASIC_ATTACK'
   | 'BEFORE_SKILL_USE'
   | 'AFTER_SKILL_USE'
   | 'AFTER_ULTIMATE_USE'
+  | 'ON_CONDITIONAL_DAMAGE_EVAL'
   | 'ON_DAMAGE_DEALT'
   | 'ON_DAMAGE_RECEIVED'
   | 'ON_CRITICAL_HIT'
   | 'ON_ALLY_DAMAGE_RECEIVED'
   | 'ON_HP_THRESHOLD'
   | 'ON_ENEMY_DEFEAT'
+  | 'ON_SOURCE_DEFEAT'
+  | 'ON_BATTLE_END'
   | 'ON_STATUS_EFFECT_APPLIED'
   | 'ON_HEALING_RECEIVED';
 
@@ -117,6 +128,39 @@ export interface StatusEffectModifier {
   readonly note?: string;
 }
 
+export interface DotExecutionRules {
+  readonly criticalEligible: boolean;
+  readonly blockEligible: boolean;
+  readonly usesDefenseCalculation: boolean;
+  readonly attributeAdvantageEnabled: boolean;
+  readonly defensePenetrationEnabled: boolean;
+  readonly initialTickImmediate: boolean;
+  readonly finalTickBeforeExpiration: boolean;
+  readonly sourceDefeatRemovesStatus: boolean;
+  readonly targetDefeatRemovesStatus: boolean;
+}
+
+export interface CombatResourceDefinition {
+  readonly resourceId: CombatResourceId;
+  readonly displayName: string;
+  readonly ownerRiderId: string;
+  readonly initialValue: number;
+  readonly minValue: number;
+  readonly maxValue: number;
+  readonly persistentBetweenBattles: boolean;
+  readonly persistentInPlayerSave: boolean;
+  readonly generatedBySkillId: string;
+  readonly consumedBySkillId: string;
+  readonly maxGainPerExecution: number;
+  readonly countsShieldAbsorbedHit: boolean;
+  readonly description: string;
+}
+
+export interface AttributeResolutionPolicy {
+  readonly mode: 'ADVANTAGE_AGAINST_LOCKED_TARGET' | 'CASTER_RESOLVED';
+  readonly scope: 'CURRENT_DAMAGE_EFFECT_ONLY';
+}
+
 export interface StatusEffectDefinition {
   readonly statusId: StatusId;
   readonly statusName: string;
@@ -127,10 +171,13 @@ export interface StatusEffectDefinition {
   readonly iconAsset: string | null;
   readonly duration: number | null;
   readonly durationUnit: DurationUnit;
-  /** Interval in seconds for DAMAGE_OVER_TIME effects (e.g. Burn = 2s). */
+  /** Interval in seconds for DAMAGE_OVER_TIME effects (e.g. Burn = 2s, Bleeding = 2s). */
   readonly tickIntervalSeconds?: number | null;
-  /** Whether reapplying replaces stored source reference (e.g. Burn). */
+  /** Whether reapplying replaces stored source reference (e.g. Burn = true, Bleeding = false). */
   readonly replacesSourceOnRefresh?: boolean;
+  /** Whether each stack retains independent source attribution & ATK snapshot (e.g. Bleeding). */
+  readonly preservePerStackSource?: boolean;
+  readonly dotRules?: DotExecutionRules;
   readonly stackLimit: number;
   readonly stackingRule: StackingRule;
   readonly refreshRule: RefreshRule;
@@ -142,6 +189,7 @@ export interface StatusEffectDefinition {
 export interface SkillEffectDefinition {
   readonly effectType: SkillEffectType;
   readonly target: SkillTargetType;
+  readonly damageType?: 'DIRECT' | 'DAMAGE_OVER_TIME' | 'TRUE';
   readonly scalingStat?: SkillScalingStat | null;
   /** Multiplier expressed as decimal factor (e.g., 2.5 = 250% scaling stat) */
   readonly scalingMultiplier?: number | null;
@@ -153,18 +201,45 @@ export interface SkillEffectDefinition {
   readonly durationSeconds?: number | null;
   readonly durationLabel?: string | null;
   readonly stackLimit?: number | null;
+  /** Number of status stacks applied in a single application attempt (e.g. Kiva Active = 2). */
+  readonly stackCountApplied?: number | null;
   readonly activationCondition?: string | null;
   readonly statusEffectId?: StatusId | null;
   /** Additional CRIT Rate in percentage points for this execution only (e.g. Faiz Sparkle Cut = 25) */
   readonly bonusCritRatePoints?: number | null;
   /** Target DEF ignored in percentage points for this execution only (e.g. Faiz Crimson Smash = 25) */
   readonly defIgnorePercent?: number | null;
+  /** Outgoing Healing Bonus in percentage points (e.g. Hibiki Pure Sound = 20). */
+  readonly healingBonusPoints?: number | null;
+  /** Outgoing Damage Dealt bonus in percentage points (e.g. Den-O Aura = 10, Kabuto Passive = 20). */
+  readonly damageDealtBonusPoints?: number | null;
+  /** Fraction of full Action Interval to advance readiness (e.g. Kabuto Ultimate = 0.30). */
+  readonly actionAdvanceFraction?: number | null;
   /** Per-stack bonus scaling multiplier (e.g. Blade Lightning Blast = 0.4 per Rouse Stack) */
   readonly perStackScalingMultiplier?: number | null;
   readonly maxAdditionalScalingMultiplier?: number | null;
+  /** Multiplicative bonus factor per stack applied to base coefficient (e.g. Kiva 0.08, Decade 0.10). */
+  readonly perStackBonusFactor?: number | null;
+  readonly maxConditionalStacks?: number | null;
+  readonly conditionalMultiplierMode?: 'ADDITIVE_TO_BASE_COEFFICIENT' | 'MULTIPLICATIVE_TO_BASE_COEFFICIENT' | null;
   /** Character-specific stack identifier (not global Energy/AP) */
   readonly stackMechanicName?: string | null;
   readonly consumesStacks?: boolean;
+  readonly doesNotConsumeTargetStatus?: boolean;
+  readonly doesNotResetTargetStatusDuration?: boolean;
+  readonly includeCaster?: boolean;
+  readonly livingTargetsOnly?: boolean;
+  readonly noRevive?: boolean;
+  readonly appliesAfterDamage?: boolean;
+  readonly excludesDamageOverTime?: boolean;
+  readonly noExtraAction?: boolean;
+  readonly auraSourceBound?: boolean;
+  readonly modifierCategory?: 'ATK_UP' | 'DEF_UP' | 'SPD_UP' | 'CRIT_RATE_UP' | 'HEALING_BONUS' | 'DAMAGE_DEALT' | null;
+  /** Optional attack-specific Attribute override strategy (e.g. Decade Dimension Slash). */
+  readonly attributeResolution?: AttributeResolutionPolicy;
+  /** Optional temporary combat resource reference (e.g. DECADE_RIDER_CARD). */
+  readonly resourceId?: CombatResourceId | null;
+  readonly resourceAmount?: number | null;
   readonly applicationRule?: string | null;
   /** Optional Phase 04.3.3-A per-effect targeting metadata foundation. */
   readonly targeting?: Partial<TargetingConfig>;
@@ -236,7 +311,7 @@ export const SKILL_SLOT_ORDER: readonly SkillSlotMeta[] = [
     label: 'Active Skill',
     shortLabel: 'Active',
     reservable: true,
-    accentColor: null, // Uses Rider Element accent color
+    accentColor: null, // Uses Rider Attribute accent color
   },
   {
     slotKey: 'ultimateSkill',
@@ -279,17 +354,21 @@ export const SKILL_TARGET_LABELS: Readonly<Record<SkillTargetType, string>> = {
 
 export const PASSIVE_TRIGGER_LABELS: Readonly<Record<PassiveTriggerType, string>> = {
   BATTLE_START: 'At Battle Start',
+  WHILE_SOURCE_ALIVE: 'While Source Alive',
   BEFORE_BASIC_ATTACK: 'Before Basic Attack',
   AFTER_BASIC_ATTACK: 'After Basic Attack',
   BEFORE_SKILL_USE: 'Before Skill Use',
   AFTER_SKILL_USE: 'After Skill Use',
   AFTER_ULTIMATE_USE: 'After Ultimate Use',
+  ON_CONDITIONAL_DAMAGE_EVAL: 'On Conditional Damage Evaluation',
   ON_DAMAGE_DEALT: 'On Damaging Ability',
   ON_DAMAGE_RECEIVED: 'On Damage Received',
   ON_CRITICAL_HIT: 'On Critical Hit',
   ON_ALLY_DAMAGE_RECEIVED: 'On Ally Damage Received',
   ON_HP_THRESHOLD: 'On HP Threshold',
   ON_ENEMY_DEFEAT: 'On Enemy Defeat',
+  ON_SOURCE_DEFEAT: 'On Source Defeat',
+  ON_BATTLE_END: 'On Battle End',
   ON_STATUS_EFFECT_APPLIED: 'On Status Effect Applied',
   ON_HEALING_RECEIVED: 'On Healing Received',
 };
@@ -306,6 +385,10 @@ export const SKILL_EFFECT_LABELS: Readonly<Record<SkillEffectType, string>> = {
   MODIFY_STAT: 'Modify Stat',
   CONDITIONAL_EFFECT: 'Conditional Bonus',
   ADDITIONAL_ATTACK: 'Extra Attack',
+  ACTION_ADVANCE: 'Action Advance',
+  TEAM_AURA: 'Team Aura',
+  RESOURCE_GAIN: 'Resource Gain',
+  RESOURCE_CONSUME: 'Resource Consume',
 };
 
 // =============================================================================
@@ -528,18 +611,40 @@ export const STATUS_EFFECT_DATABASE: readonly StatusEffectDefinition[] = [
   },
   {
     statusId: 'BLEED',
-    statusName: 'Bleed',
+    statusName: 'Bleeding',
     statusCategory: 'DEBUFF',
     effectKind: 'DAMAGE_OVER_TIME',
-    description: 'Inflicts bleeding damage over time.',
+    description:
+      'Deals 15% of the applying unit’s ATK per stack every 2s for 10s (max 5 stacks). Cannot crit or be blocked, uses DEF calculation, and ignores Attribute advantage. Reapplication refreshes shared duration while preserving each stack’s source ATK snapshot.',
     iconAsset: null,
-    duration: null,
+    duration: 10,
     durationUnit: 'SECONDS',
+    tickIntervalSeconds: 2,
+    replacesSourceOnRefresh: false,
+    preservePerStackSource: true,
+    dotRules: {
+      criticalEligible: false,
+      blockEligible: false,
+      usesDefenseCalculation: true,
+      attributeAdvantageEnabled: false,
+      defensePenetrationEnabled: false,
+      initialTickImmediate: false,
+      finalTickBeforeExpiration: true,
+      sourceDefeatRemovesStatus: false,
+      targetDefeatRemovesStatus: true,
+    },
     stackLimit: 5,
     stackingRule: 'STACK',
     refreshRule: 'REFRESH_DURATION',
     removable: true,
-    effectModifiers: [{ value: null, unit: 'PERCENT_POINTS', note: 'Formula TBD.' }],
+    effectModifiers: [
+      {
+        stat: 'ATK',
+        value: 15,
+        unit: 'PERCENT_POINTS',
+        note: '15% source ATK per stack per 2s tick; max 5 stacks per target; DoT uses Damage Engine.',
+      },
+    ],
     isProvisional: true,
   },
   {
@@ -661,6 +766,42 @@ export const STATUS_EFFECT_BY_ID: Readonly<Record<StatusId, StatusEffectDefiniti
     STATUS_EFFECT_DATABASE.map((entry) => [entry.statusId, entry])
   ) as Readonly<Record<StatusId, StatusEffectDefinition>>;
 
+/** Alias mapping so references to "BLEEDING" resolve to the single canonical "BLEED" entry. */
+export const STATUS_ID_ALIASES: Readonly<Record<string, StatusId>> = {
+  BLEEDING: 'BLEED',
+};
+
+export function getStatusEffectById(
+  statusId: StatusId | 'BLEEDING' | string | null | undefined
+): StatusEffectDefinition | undefined {
+  if (!statusId) return undefined;
+  const canonical = STATUS_ID_ALIASES[statusId] ?? (statusId as StatusId);
+  return STATUS_EFFECT_BY_ID[canonical];
+}
+
+// =============================================================================
+// TEMPORARY COMBAT RESOURCE DEFINITIONS (PHASE 03.4.3)
+// =============================================================================
+
+export const COMBAT_RESOURCES: Readonly<Record<CombatResourceId, CombatResourceDefinition>> = {
+  DECADE_RIDER_CARD: {
+    resourceId: 'DECADE_RIDER_CARD',
+    displayName: 'Rider Card',
+    ownerRiderId: 'heisei_10_decade',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 3,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_10_decade_base_active',
+    consumedBySkillId: 'skill_heisei_10_decade_base_ultimate',
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: true,
+    description:
+      'Temporary battle-only resource accumulated by executing Attack Ride: Dimension Slash (max 3). Increases Final Attack Ride: Decade damage by 10% per Card and consumes all Cards upon successful resolution.',
+  },
+};
+
 // =============================================================================
 // BATCH 01 SKILL ID CONSTANTS (KUUGA, AGITO, RYUKI, FAIZ, BLADE)
 // =============================================================================
@@ -700,12 +841,45 @@ export const BATCH_01_SKILL_IDS = {
   },
 } as const;
 
+export const BATCH_02_SKILL_IDS = {
+  hibiki: {
+    basicAttack: 'skill_heisei_06_hibiki_base_basic',
+    activeSkill: 'skill_heisei_06_hibiki_base_active',
+    ultimateSkill: 'skill_heisei_06_hibiki_base_ultimate',
+    passiveSkill: 'skill_heisei_06_hibiki_base_passive',
+  },
+  kabuto: {
+    basicAttack: 'skill_heisei_07_kabuto_base_basic',
+    activeSkill: 'skill_heisei_07_kabuto_base_active',
+    ultimateSkill: 'skill_heisei_07_kabuto_base_ultimate',
+    passiveSkill: 'skill_heisei_07_kabuto_base_passive',
+  },
+  denO: {
+    basicAttack: 'skill_heisei_08_den_o_base_basic',
+    activeSkill: 'skill_heisei_08_den_o_base_active',
+    ultimateSkill: 'skill_heisei_08_den_o_base_ultimate',
+    passiveSkill: 'skill_heisei_08_den_o_base_passive',
+  },
+  kiva: {
+    basicAttack: 'skill_heisei_09_kiva_base_basic',
+    activeSkill: 'skill_heisei_09_kiva_base_active',
+    ultimateSkill: 'skill_heisei_09_kiva_base_ultimate',
+    passiveSkill: 'skill_heisei_09_kiva_base_passive',
+  },
+  decade: {
+    basicAttack: 'skill_heisei_10_decade_base_basic',
+    activeSkill: 'skill_heisei_10_decade_base_active',
+    ultimateSkill: 'skill_heisei_10_decade_base_ultimate',
+    passiveSkill: 'skill_heisei_10_decade_base_passive',
+  },
+} as const;
+
 // =============================================================================
-// CENTRALIZED SKILL DATABASE (PHASE 03.4.2 — BATCH 01: 20 SKILLS)
+// CENTRALIZED SKILL DATABASE (BATCH 01 + BATCH 02: 40 SKILLS)
 // =============================================================================
 
 export const SKILL_DATABASE: readonly SkillDefinition[] = [
-  // ---- 01. KUUGA (MIGHTY FORM — SSR FIRE DPS) ----
+  // ---- 01. KUUGA (MIGHTY FORM — SSR FORCE DPS) ----
   {
     skillId: BATCH_01_SKILL_IDS.kuuga.basicAttack,
     riderId: 'heisei_01_kuuga',
@@ -839,7 +1013,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     developmentStatus: 'PROVISIONAL',
   },
 
-  // ---- 02. AGITO (GROUND FORM — SSR LIGHT TANK) ----
+  // ---- 02. AGITO (GROUND FORM — SSR COSMIC TANK) ----
   {
     skillId: BATCH_01_SKILL_IDS.agito.basicAttack,
     riderId: 'heisei_02_agito',
@@ -987,7 +1161,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     developmentStatus: 'PROVISIONAL',
   },
 
-  // ---- 03. RYUKI (BASE FORM — SR FIRE DPS) ----
+  // ---- 03. RYUKI (BASE FORM — SR FORCE DPS) ----
   {
     skillId: BATCH_01_SKILL_IDS.ryuki.basicAttack,
     riderId: 'heisei_03_ryuki',
@@ -1122,7 +1296,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     developmentStatus: 'PROVISIONAL',
   },
 
-  // ---- 04. FAIZ (BASE FORM — SSR WIND DPS) ----
+  // ---- 04. FAIZ (BASE FORM — SSR TECH DPS) ----
   {
     skillId: BATCH_01_SKILL_IDS.faiz.basicAttack,
     riderId: 'heisei_04_faiz',
@@ -1243,7 +1417,7 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
     developmentStatus: 'PROVISIONAL',
   },
 
-  // ---- 05. BLADE (BASE FORM — SR WATER DPS) ----
+  // ---- 05. BLADE (BASE FORM — SR TECH DPS) ----
   {
     skillId: BATCH_01_SKILL_IDS.blade.basicAttack,
     riderId: 'heisei_05_blade',
@@ -1369,6 +1543,754 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
       'Initial Stacks: 0, Maximum Stacks: 5',
       'Multi-hit attacks grant only 1 Stack',
       'Ultimate Skills and DoT ticks do not generate Stacks',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ===========================================================================
+  // HEISEI RIDER BATCH 02 (PHASE 03.4.3 — HIBIKI, KABUTO, DEN-O, KIVA, DECADE)
+  // ===========================================================================
+
+  // ---- 06. HIBIKI (BASE FORM — SR MYSTIC SUPPORT — RESONANCE HEALER) ----
+  {
+    skillId: BATCH_02_SKILL_IDS.hibiki.basicAttack,
+    riderId: 'heisei_06_hibiki',
+    formId: 'form_heisei_06_hibiki_base',
+    skillName: 'Ongekibou Strike',
+    skillType: 'BASIC_ATTACK',
+    description:
+      'Strike a single enemy with the Ongekibou weapon, dealing damage equal to 100% of ATK.',
+    iconAsset: '/assets/skills/hibiki_ongekibou_strike.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.hibiki.activeSkill,
+    riderId: 'heisei_06_hibiki',
+    formId: 'form_heisei_06_hibiki_base',
+    skillName: 'Purifying Resonance',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Release a purifying resonance that restores HP to all living allies (including Hibiki) equal to 15% of Hibiki’s Max HP per recipient. Cannot exceed Max HP or revive defeated allies.',
+    iconAsset: '/assets/skills/hibiki_purifying_resonance.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'HEAL',
+        target: 'ALL_ALLIES',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.15,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        applicationRule:
+          'Heals each living ally (including Hibiki) for 15% of Hibiki’s Max HP, clamped to missing HP. Healing Bonus applies via centralized healing rules.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.hibiki.ultimateSkill,
+    riderId: 'heisei_06_hibiki',
+    formId: 'form_heisei_06_hibiki_base',
+    skillName: 'Ongeki Da: Bakuretsu Kyoda',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Unleash a powerful sound-based finishing attack, dealing 200% ATK damage to all living enemies and increasing the DEF of all living allies (including Hibiki) by 25% for 10 seconds.',
+    iconAsset: '/assets/skills/hibiki_bakuretsu_kyoda.png',
+    targetType: 'ALL_ENEMIES',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'ALL_ENEMIES',
+        scalingStat: 'ATK',
+        scalingMultiplier: 2.0,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+      },
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'DEF_UP',
+        flatValue: 25,
+        durationSeconds: 10,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        modifierCategory: 'DEF_UP',
+        applicationRule: 'Separate allied target resolution from enemy damage effect.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.hibiki.passiveSkill,
+    riderId: 'heisei_06_hibiki',
+    formId: 'form_heisei_06_hibiki_base',
+    skillName: 'Pure Sound',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Increase Hibiki’s outgoing Healing Bonus by 20 percentage points throughout combat while active. Applied once.',
+    iconAsset: '/assets/skills/hibiki_pure_sound.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'MODIFY_STAT',
+        target: 'SELF',
+        flatValue: 20,
+        healingBonusPoints: 20,
+        modifierCategory: 'HEALING_BONUS',
+        durationLabel: 'Active while passive is active',
+        applicationRule: 'Increases outgoing Healing Bonus by +20 percentage points (not applied twice).',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: ['Active throughout combat while Hibiki is alive'],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 07. KABUTO (RIDER FORM — SSR NATURE DPS — SPEED ASSASSIN) ----
+  {
+    skillId: BATCH_02_SKILL_IDS.kabuto.basicAttack,
+    riderId: 'heisei_07_kabuto',
+    formId: 'form_heisei_07_kabuto_base',
+    skillName: 'Rider Punch',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deliver a powerful punch to a single enemy, dealing 100% ATK damage.',
+    iconAsset: '/assets/skills/kabuto_rider_punch.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kabuto.activeSkill,
+    riderId: 'heisei_07_kabuto',
+    formId: 'form_heisei_07_kabuto_base',
+    skillName: 'Clock Up',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Strike a single enemy with high-speed movement, dealing 220% ATK damage and increasing Kabuto’s SPD by 40% for 8 seconds.',
+    iconAsset: '/assets/skills/kabuto_clock_up.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'SELF',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 2.2,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'SELF',
+        statusEffectId: 'SPD_UP',
+        flatValue: 40,
+        durationSeconds: 8,
+        activationProbability: 100,
+        modifierCategory: 'SPD_UP',
+        applicationRule:
+          'Temporary effective-stat SPD modifier (+40%). Preserves Action Timer progress ratio; never mutates base SPD.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kabuto.ultimateSkill,
+    riderId: 'heisei_07_kabuto',
+    formId: 'form_heisei_07_kabuto_base',
+    skillName: 'Rider Kick',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Perform Kabuto’s signature Rider Kick, dealing 480% ATK damage to one enemy and advancing his next Basic Attack readiness by 30% of a full Action Interval.',
+    iconAsset: '/assets/skills/kabuto_rider_kick.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'SELF',
+    cooldownSeconds: 65,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.8,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'ACTION_ADVANCE',
+        target: 'SELF',
+        actionAdvanceFraction: 0.3,
+        flatValue: 30,
+        noExtraAction: true,
+        appliesAfterDamage: true,
+        applicationRule:
+          'Reduces next applicable Basic Attack timer by 30% of full Action Interval (clamped to 0). Never grants an Extra Action or duplicate READY entry.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kabuto.passiveSkill,
+    riderId: 'heisei_07_kabuto',
+    formId: 'form_heisei_07_kabuto_base',
+    skillName: 'Walking the Path of Heaven',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Deal 20% additional direct damage against enemies whose Effective SPD is strictly lower than Kabuto’s. Equal SPD grants no bonus. Does not affect Damage over Time.',
+    iconAsset: '/assets/skills/kabuto_walking_path_of_heaven.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'CONDITIONAL_EFFECT',
+        target: 'SELF',
+        flatValue: 20,
+        damageDealtBonusPoints: 20,
+        modifierCategory: 'DAMAGE_DEALT',
+        excludesDamageOverTime: true,
+        activationCondition: 'Caster Effective SPD > Target Effective SPD (strict inequality)',
+        applicationRule:
+          'Evaluated using effective combat SPD, not rounded Action Values. Excludes Damage over Time.',
+      },
+    ],
+    passiveTrigger: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    activationConditions: [
+      'Caster Effective SPD > Target Effective SPD',
+      'Direct damage only (excludes DoT)',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 08. DEN-O (SWORD FORM — SSR FORCE SUPPORT — OFFENSIVE SUPPORT) ----
+  {
+    skillId: BATCH_02_SKILL_IDS.denO.basicAttack,
+    riderId: 'heisei_08_den_o',
+    formId: 'form_heisei_08_den_o_base',
+    skillName: 'DenGasher Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Slash a single enemy using DenGasher in Sword Mode, dealing 100% ATK damage.',
+    iconAsset: '/assets/skills/deno_dengasher_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.denO.activeSkill,
+    riderId: 'heisei_08_den_o',
+    formId: 'form_heisei_08_den_o_base',
+    skillName: 'Ore, Sanjou!',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Inspire the team, increasing the ATK of all living allies (including Den-O) by 25% for 10 seconds. Non-damaging support ability.',
+    iconAsset: '/assets/skills/deno_ore_sanjou.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'ATK_UP',
+        flatValue: 25,
+        durationSeconds: 10,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        modifierCategory: 'ATK_UP',
+        applicationRule: 'Non-damaging team buff; modifies effective ATK without generating a damage event.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.denO.ultimateSkill,
+    riderId: 'heisei_08_den_o',
+    formId: 'form_heisei_08_den_o_base',
+    skillName: 'Extreme Slash',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Perform a finishing slash dealing 400% ATK damage to one enemy, then increasing the CRIT Rate of all living allies (including Den-O) by 20 percentage points for 10 seconds.',
+    iconAsset: '/assets/skills/deno_extreme_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.0,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'CRIT_RATE_UP',
+        flatValue: 20,
+        bonusCritRatePoints: 20,
+        durationSeconds: 10,
+        activationProbability: 100,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        modifierCategory: 'CRIT_RATE_UP',
+        applicationRule:
+          'Applies after Ultimate damage resolves. Adds +20 percentage points to allied CRIT Rate without affecting the triggering hit.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.denO.passiveSkill,
+    riderId: 'heisei_08_den_o',
+    formId: 'form_heisei_08_den_o_base',
+    skillName: 'Climax Spirit',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Team Aura: Increase Damage Dealt by all living allies (including Den-O) by 10% while Den-O remains alive. Ceases immediately if Den-O is defeated.',
+    iconAsset: '/assets/skills/deno_climax_spirit.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'TEAM_AURA',
+        target: 'ALL_ALLIES',
+        flatValue: 10,
+        damageDealtBonusPoints: 10,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        auraSourceBound: true,
+        modifierCategory: 'DAMAGE_DEALT',
+        durationLabel: 'While Den-O is alive',
+        applicationRule:
+          'Source-bound Damage Dealt +10% team aura. Never mutates base stats and does not stack across ticks or UI renders.',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: ['Den-O is alive', 'Removed immediately upon Den-O defeat'],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 09. KIVA (KIVA FORM — SR MYSTIC DPS — BLOOD HUNTER) ----
+  {
+    skillId: BATCH_02_SKILL_IDS.kiva.basicAttack,
+    riderId: 'heisei_09_kiva',
+    formId: 'form_heisei_09_kiva_base',
+    skillName: 'Fangire Strike',
+    skillType: 'BASIC_ATTACK',
+    description:
+      'Strike a single enemy using Kiva’s physical combat abilities, dealing 100% ATK damage. May trigger Fangire Blood.',
+    iconAsset: '/assets/skills/kiva_fangire_strike.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kiva.activeSkill,
+    riderId: 'heisei_09_kiva',
+    formId: 'form_heisei_09_kiva_base',
+    skillName: 'Vampire Assault',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Attack a single enemy for 230% ATK damage and make one attempt (100% base chance) to apply 2 Bleeding Stacks for 10 seconds if the target survives.',
+    iconAsset: '/assets/skills/kiva_vampire_assault.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 22,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 2.3,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'SINGLE_ENEMY',
+        statusEffectId: 'BLEED',
+        stackCountApplied: 2,
+        stackLimit: 5,
+        durationSeconds: 10,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        applicationRule:
+          'Single application attempt (100% base chance before EHR/ERES) applies 2 Bleeding Stacks if target survives direct damage.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kiva.ultimateSkill,
+    riderId: 'heisei_09_kiva',
+    formId: 'form_heisei_09_kiva_base',
+    skillName: 'Darkness Moon Break',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 420% ATK damage to a single enemy, increased by 8% of the base coefficient per active Bleeding Stack on the target (up to +40% / 588% ATK at 5 stacks). Does not consume Bleeding.',
+    iconAsset: '/assets/skills/kiva_darkness_moon_break.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 65,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.2,
+        activationProbability: 100,
+        statusEffectId: 'BLEED',
+        perStackBonusFactor: 0.08,
+        maxConditionalStacks: 5,
+        conditionalMultiplierMode: 'MULTIPLICATIVE_TO_BASE_COEFFICIENT',
+        doesNotConsumeTargetStatus: true,
+        doesNotResetTargetStatusDuration: true,
+        applicationRule:
+          'Coefficient = 420% × (1 + 0.08 × Bleeding Stacks), capped at 5 stacks (588% ATK). Does not consume stacks, trigger extra ticks, or reset duration.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.kiva.passiveSkill,
+    riderId: 'heisei_09_kiva',
+    formId: 'form_heisei_09_kiva_base',
+    skillName: 'Fangire Blood',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Kiva’s successful Basic Attacks against a surviving enemy have a 50% base chance to apply 1 Bleeding Stack for 10 seconds. Triggers at most once per Basic Attack.',
+    iconAsset: '/assets/skills/kiva_fangire_blood.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'SINGLE_ENEMY',
+        statusEffectId: 'BLEED',
+        stackCountApplied: 1,
+        stackLimit: 5,
+        durationSeconds: 10,
+        activationProbability: 50,
+        livingTargetsOnly: true,
+        applicationRule:
+          'Triggers at most once per successful Basic Attack on a surviving target. Does not trigger from Bleeding ticks, Active Skills, Ultimate Skills, or Healing.',
+      },
+    ],
+    passiveTrigger: 'AFTER_BASIC_ATTACK',
+    activationConditions: [
+      'Successful Basic Attack against a surviving enemy',
+      'At most once per Basic Attack execution',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 10. DECADE (BASE FORM — UR COSMIC DPS — MASTER OF RIDER CARDS) ----
+  {
+    skillId: BATCH_02_SKILL_IDS.decade.basicAttack,
+    riderId: 'heisei_10_decade',
+    formId: 'form_heisei_10_decade_base',
+    skillName: 'Ride Booker Slash',
+    skillType: 'BASIC_ATTACK',
+    description:
+      'Slash a single enemy using Ride Booker in Sword Mode, dealing 100% ATK damage using Decade’s resolved Attribute (COSMIC). Does not generate Rider Cards.',
+    iconAsset: '/assets/skills/decade_ride_booker_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+        attributeResolution: {
+          mode: 'CASTER_RESOLVED',
+          scope: 'CURRENT_DAMAGE_EFFECT_ONLY',
+        },
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.decade.activeSkill,
+    riderId: 'heisei_10_decade',
+    formId: 'form_heisei_10_decade_base',
+    skillName: 'Attack Ride: Dimension Slash',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Perform a dimensional slash for 280% ATK damage using the Attribute that has an advantage against the locked enemy target (1.20×). Grants 1 Rider Card upon successful execution. Decade remains COSMIC.',
+    iconAsset: '/assets/skills/decade_dimension_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'SELF',
+    cooldownSeconds: 22,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 2.8,
+        activationProbability: 100,
+        attributeResolution: {
+          mode: 'ADVANTAGE_AGAINST_LOCKED_TARGET',
+          scope: 'CURRENT_DAMAGE_EFFECT_ONLY',
+        },
+        applicationRule:
+          'Attack-specific Attribute override resolved from centralized 5×5 matrix against locked target. Never mutates Decade’s canonical COSMIC Attribute or retargets enemies.',
+      },
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'DECADE_RIDER_CARD',
+        resourceAmount: 1,
+        stackMechanicName: 'Rider Card',
+        stackLimit: 3,
+        appliesAfterDamage: true,
+        applicationRule:
+          'Grants at most 1 Rider Card per successful Active Skill execution (shield-absorbed valid hit counts; canceled attacks do not grant a Card).',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.decade.ultimateSkill,
+    riderId: 'heisei_10_decade',
+    formId: 'form_heisei_10_decade_base',
+    skillName: 'Final Attack Ride: Decade',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 550% ATK damage to a single enemy while ignoring 30% of DEF, using Decade’s resolved Attribute (COSMIC). Each accumulated Rider Card increases damage by 10% of the base coefficient (up to +30% / 715% ATK at 3 Cards). Consumes all Rider Cards after resolving; usable at 0 Cards.',
+    iconAsset: '/assets/skills/decade_final_attack_ride.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 75,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 5.5,
+        defIgnorePercent: 30,
+        activationProbability: 100,
+        attributeResolution: {
+          mode: 'CASTER_RESOLVED',
+          scope: 'CURRENT_DAMAGE_EFFECT_ONLY',
+        },
+        resourceId: 'DECADE_RIDER_CARD',
+        stackMechanicName: 'Rider Card',
+        perStackBonusFactor: 0.1,
+        maxConditionalStacks: 3,
+        conditionalMultiplierMode: 'MULTIPLICATIVE_TO_BASE_COEFFICIENT',
+        consumesStacks: true,
+        applicationRule:
+          'Coefficient = 550% × (1 + 0.10 × Rider Cards), max 3 Cards (715% ATK). Ignores 30% DEF. Usable with 0 Cards.',
+      },
+      {
+        effectType: 'RESOURCE_CONSUME',
+        target: 'SELF',
+        resourceId: 'DECADE_RIDER_CARD',
+        stackMechanicName: 'Rider Card',
+        consumesStacks: true,
+        appliesAfterDamage: true,
+        applicationRule:
+          'Consumes all accumulated Rider Cards only after successful Ultimate damage resolution.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_02_SKILL_IDS.decade.passiveSkill,
+    riderId: 'heisei_10_decade',
+    formId: 'form_heisei_10_decade_base',
+    skillName: 'Master of Rider Cards',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Gain 1 Rider Card (max 3) after each successful Attack Ride: Dimension Slash execution. Each Card boosts Final Attack Ride: Decade by 10% (max +30%). All Cards are consumed when Final Attack Ride resolves. Temporary combat resource only.',
+    iconAsset: '/assets/skills/decade_master_of_rider_cards.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'CONDITIONAL_EFFECT',
+        target: 'SELF',
+        resourceId: 'DECADE_RIDER_CARD',
+        stackMechanicName: 'Rider Card',
+        stackLimit: 3,
+        perStackBonusFactor: 0.1,
+        maxConditionalStacks: 3,
+        conditionalMultiplierMode: 'MULTIPLICATIVE_TO_BASE_COEFFICIENT',
+        durationLabel: 'Temporary battle-only resource (0–3)',
+        applicationRule:
+          'Initial: 0, Max: 3. Generated strictly by Attack Ride: Dimension Slash (max 1 per execution). Not Energy, AP, currency, or Skill Copy.',
+      },
+    ],
+    passiveTrigger: 'AFTER_SKILL_USE',
+    activationConditions: [
+      'Successful Attack Ride: Dimension Slash execution',
+      'Initial: 0, Max: 3 Rider Cards',
+      'Shield-absorbed valid hit counts as successful execution',
+      'No Skill Copy mechanic',
     ],
     internalCooldownSeconds: null,
     maximumActivations: null,
@@ -1694,6 +2616,9 @@ export function validateSkillDatabase(
     const record = skill as unknown as Record<string, unknown>;
     if ('energyCost' in record || 'apCost' in record || 'energyRequired' in record) {
       errors.push(`Skill ${skill.skillId} must not define Energy or AP fields.`);
+    }
+    if ('copySkill' in record || 'skillCopy' in record || 'copiedSkillId' in record) {
+      errors.push(`Skill ${skill.skillId} must not define rejected Skill Copy fields.`);
     }
 
     if (skill.skillType === 'BASIC_ATTACK' && skill.cooldownSeconds) {

@@ -154,7 +154,7 @@ export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
         currentHP={currentHP}
         maxHP={maxHP}
         hpPercentage={hpPercent}
-        element={side === 'PLAYER' ? element : null}
+        attribute={side === 'PLAYER' ? element : null}
         isEnemy={side === 'ENEMY'}
         statusEffects={combinedStatuses}
         displayVariant="overhead"
@@ -445,10 +445,11 @@ export const BattleFormation = memo(function BattleFormation({
             )
           : undefined) ?? getRiderBaseForm(rider.id);
       const effectiveElement =
+        combatUnit?.attribute ??
         combatUnit?.element ??
         (activeForm
-          ? resolveEffectiveFormTraits(rider, activeForm).element
-          : rider.element);
+          ? resolveEffectiveFormTraits(rider, activeForm).attribute
+          : rider.attribute);
 
       list.push({
         key: combatUnit?.battleUnitId ?? slotId,

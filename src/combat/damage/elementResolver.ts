@@ -4,79 +4,98 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Phase 04.3.2 Element Resolver
+ * PIXEL RIDER HEROES — Phase 03.4.2-C Attribute Resolver
  *
- * Preserves the five-element system:
- *   FIRE > WIND > WATER > FIRE
- *   LIGHT <-> DARK (mutual advantage)
- *   Same-element or missing/null placeholder element = neutral (1.00)
+ * Uses the centralized 5×5 ATTRIBUTE_ADVANTAGE_MATRIX exclusively:
+ *   FORCE  > NATURE > TECH > FORCE  (1.20x advantage / 0.90x disadvantage)
+ *   COSMIC <-> MYSTIC               (1.20x mutual advantage)
+ *   Same-attribute or null/neutral  (1.00x neutral)
  *
  * True Damage always resolves to 1.00 neutral.
  * Damage Over Time resolves to 1.00 neutral unless explicitly opted in.
+ *
+ * Legacy `resolveElementRelationship` / `isValidElementOrNull` exports remain
+ * as thin compatibility delegates to the canonical Attribute resolver.
  */
 
-import { ELEMENTS, ELEMENT_ADVANTAGE_CONFIG } from '../../riderDatabase';
-import type { ElementId } from '../../riderDatabase';
+import {
+  getAttributeMultiplier,
+  isValidAttribute,
+} from '../../attributeSystem';
+import type { RiderAttribute } from '../../attributeSystem';
 import { DAMAGE_CONFIG } from './damageConfig';
-import type { DamageType, ElementRelationship } from './damageTypes';
+import type { AttributeRelationship, DamageType } from './damageTypes';
 
-export interface ElementResolution {
+export interface AttributeResolution {
+  readonly attributeMultiplier: number;
+  readonly attributeRelationship: AttributeRelationship;
+  /** Compatibility aliases synchronized with attribute* fields. */
   readonly elementMultiplier: number;
-  readonly elementRelationship: ElementRelationship;
+  readonly elementRelationship: AttributeRelationship;
 }
 
-export function isValidElementOrNull(value: unknown): value is ElementId | null | undefined {
+/** Compatibility alias for AttributeResolution. */
+export type ElementResolution = AttributeResolution;
+
+export function isValidAttributeOrNull(
+  value: unknown
+): value is RiderAttribute | null | undefined {
   if (value === null || value === undefined) {
     return true;
   }
-  return typeof value === 'string' && value in ELEMENTS;
+  return isValidAttribute(value);
 }
 
-export function resolveElementRelationship(
-  attackerElement: ElementId | null | undefined,
-  targetElement: ElementId | null | undefined,
+/** Compatibility alias for isValidAttributeOrNull. */
+export const isValidElementOrNull = isValidAttributeOrNull;
+
+export function resolveAttributeRelationship(
+  attackerAttribute: RiderAttribute | null | undefined,
+  targetAttribute: RiderAttribute | null | undefined,
   damageType: DamageType = 'direct',
-  options?: { readonly enableElementForDot?: boolean }
-): ElementResolution {
-  // True Damage always bypasses elemental advantage and disadvantage.
+  options?: {
+    readonly enableAttributeForDot?: boolean;
+    readonly enableElementForDot?: boolean;
+  }
+): AttributeResolution {
+  const neutral: AttributeResolution = {
+    attributeMultiplier: DAMAGE_CONFIG.attributeNeutral,
+    attributeRelationship: 'neutral',
+    elementMultiplier: DAMAGE_CONFIG.attributeNeutral,
+    elementRelationship: 'neutral',
+  };
+
+  // True Damage always bypasses Attribute advantage and disadvantage.
   if (damageType === 'true') {
-    return {
-      elementMultiplier: DAMAGE_CONFIG.elementalNeutral,
-      elementRelationship: 'neutral',
-    };
+    return neutral;
   }
 
-  // Damage Over Time uses neutral element unless explicitly enabled by status effect definition.
-  if (damageType === 'damageOverTime' && !options?.enableElementForDot) {
-    return {
-      elementMultiplier: DAMAGE_CONFIG.elementalNeutral,
-      elementRelationship: 'neutral',
-    };
+  // Damage Over Time stays neutral unless explicitly opted in by status effect definition.
+  const dotEnabled =
+    options?.enableAttributeForDot ?? options?.enableElementForDot ?? false;
+  if (damageType === 'damageOverTime' && !dotEnabled) {
+    return neutral;
   }
 
-  if (!attackerElement || !targetElement) {
-    return {
-      elementMultiplier: DAMAGE_CONFIG.elementalNeutral,
-      elementRelationship: 'neutral',
-    };
+  if (!attackerAttribute || !targetAttribute) {
+    return neutral;
   }
 
-  if (ELEMENT_ADVANTAGE_CONFIG.strongAgainst[attackerElement].includes(targetElement)) {
-    return {
-      elementMultiplier: DAMAGE_CONFIG.elementalAdvantage,
-      elementRelationship: 'advantage',
-    };
-  }
-
-  if (ELEMENT_ADVANTAGE_CONFIG.weakAgainst[attackerElement].includes(targetElement)) {
-    return {
-      elementMultiplier: DAMAGE_CONFIG.elementalDisadvantage,
-      elementRelationship: 'disadvantage',
-    };
+  const multiplier = getAttributeMultiplier(attackerAttribute, targetAttribute);
+  let relationship: AttributeRelationship = 'neutral';
+  if (multiplier > DAMAGE_CONFIG.attributeNeutral) {
+    relationship = 'advantage';
+  } else if (multiplier < DAMAGE_CONFIG.attributeNeutral) {
+    relationship = 'disadvantage';
   }
 
   return {
-    elementMultiplier: DAMAGE_CONFIG.elementalNeutral,
-    elementRelationship: 'neutral',
+    attributeMultiplier: multiplier,
+    attributeRelationship: relationship,
+    elementMultiplier: multiplier,
+    elementRelationship: relationship,
   };
 }
+
+/** Compatibility alias delegating straight to resolveAttributeRelationship. */
+export const resolveElementRelationship = resolveAttributeRelationship;

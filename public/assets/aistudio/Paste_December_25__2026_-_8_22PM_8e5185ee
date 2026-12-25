@@ -1,0 +1,2297 @@
+PIXEL RIDER HEROES
+
+MASTER DEVELOPMENT PROMPT
+
+PHASE 03.4.3 — HEISEI RIDER BATCH 02
+
+Version: 1.0
+Development Type: Character Database Expansion and Declarative Skill Integration
+Target: Existing PIXEL RIDER HEROES Project
+
+⸻
+
+01. DEVELOPMENT OBJECTIVE
+
+Complete the character data and skill definitions for Heisei Riders 06–10.
+
+The five Riders included in this phase are:
+
+* Kamen Rider Hibiki
+* Kamen Rider Kabuto
+* Kamen Rider Den-O
+* Kamen Rider Kiva
+* Kamen Rider Decade
+
+Implement their approved character identities, rarity assignments, proposed Level 1 base statistics, skill definitions, targeting metadata, cooldown metadata, passive conditions, and unique combat mechanic definitions.
+
+Continue development within the existing project.
+
+Do not rebuild the game.
+
+This phase focuses on character data and declarative combat definitions.
+
+Actual runtime execution of Active Skills, Ultimate Skills, Passive Skills, buffs, debuffs, and unique mechanics remains reserved for Phase 04.4 and subsequent combat development phases.
+
+⸻
+
+02. EXISTING PROJECT INSPECTION
+
+Before modifying any code, inspect the actual project.
+
+Identify:
+
+* Centralized Rider Database
+* Existing Rider IDs
+* Existing Form IDs
+* Canonical Rider Identity IDs
+* Rider Attribute Registry
+* Rarity definitions
+* Character Class definitions
+* Base Stats schema
+* Skill Database
+* Status Effect Database
+* Hybrid Form System
+* Player ownership system
+* Save data structure
+* Heroes Collection
+* Character Details
+* Team Formation
+* Combat State
+* Damage Calculation Engine
+* Action Timer
+* Advanced Targeting System
+* Action Order UI
+* Skill Reservation foundation
+
+Reuse the existing architecture.
+
+Do not create a second independent Rider Database or Skill Database.
+
+If a previously requested system is missing, report the limitation.
+
+Do not silently assume that all previous development prompts were implemented successfully.
+
+⸻
+
+03. OFFICIAL CHARACTER ASSIGNMENTS
+
+Use the following approved character identities.
+
+Order	Rider	Form	Attribute	Class	Rarity
+06	Hibiki	Base Form	MYSTIC	Support	SR
+07	Kabuto	Rider Form	NATURE	DPS	SSR
+08	Den-O	Sword Form	FORCE	Support	SSR
+09	Kiva	Kiva Form	MYSTIC	DPS	SR
+10	Decade	Base Form	COSMIC	DPS	UR
+
+IMPORTANT:
+
+Den-O must remain FORCE.
+
+Decade must be UR.
+
+Do not assign SECRET rarity to any Rider during this phase.
+
+SECRET remains reserved for future developer-approved characters or variants.
+
+Update the existing five Rider records rather than creating duplicate collectible characters.
+
+Preserve existing stable IDs and ownership references.
+
+⸻
+
+04. CHARACTER COMBAT IDENTITIES
+
+Hibiki — Resonance Healer
+
+Primary Role:
+
+Team healing and defensive support.
+
+Strengths:
+
+* Team survivability
+* Healing Bonus
+* Team DEF enhancement
+
+Weakness:
+
+Lower personal offensive output.
+
+Kabuto — Speed Assassin
+
+Primary Role:
+
+High-speed single-target DPS.
+
+Strengths:
+
+* High SPD
+* Temporary SPD enhancement
+* Action Advance
+* Conditional damage against slower enemies
+
+Weakness:
+
+Lower defensive durability.
+
+Den-O — Offensive Support
+
+Primary Role:
+
+Increasing team offensive performance.
+
+Strengths:
+
+* Team ATK enhancement
+* Team Critical Rate enhancement
+* Persistent team damage aura
+
+Weakness:
+
+Lower personal damage than dedicated DPS Riders.
+
+Kiva — Blood Hunter
+
+Primary Role:
+
+Stackable Damage over Time DPS.
+
+Strengths:
+
+* Bleeding application
+* Sustained damage
+* Conditional Ultimate damage amplification
+
+Weakness:
+
+Requires time and repeated attacks to reach maximum potential.
+
+Decade — Master of Rider Cards
+
+Primary Role:
+
+Adaptive Attribute DPS and high-impact finishing attacks.
+
+Strengths:
+
+* Attack-specific Attribute advantage
+* Rider Card accumulation
+* Ultimate damage amplification
+* Defense penetration
+
+Weakness:
+
+Maximum Ultimate potential requires successful Active Skill executions.
+
+Do not implement the previously proposed Skill Copy System.
+
+Skill copying has been rejected by the developer.
+
+⸻
+
+05. LEVEL 1 BASE STATISTICS
+
+Use the following proposed baseline values for this development phase.
+
+These values remain subject to future balance testing.
+
+Stat	Hibiki	Kabuto	Den-O	Kiva	Decade
+HP	1250	1150	1400	1250	1500
+ATK	190	310	240	270	350
+DEF	140	105	150	115	145
+SPD	95	130	105	110	115
+CRIT Rate	5%	15%	10%	10%	15%
+CRIT DMG	150%	160%	150%	150%	170%
+
+Inspect the existing Batch 01 statistics and normalization conventions.
+
+Preserve the proposed values unless a technical incompatibility requires developer review.
+
+Do not silently rebalance these characters.
+
+Do not modify Batch 01 statistics.
+
+Use the existing project conventions for percentage storage.
+
+For example:
+
+15% Critical Rate may be stored as 0.15 if the existing system uses normalized decimal values.
+
+150% Critical Damage represents a total critical multiplier of 1.50, not an additional 150% bonus.
+
+Do not invent new advanced statistics.
+
+Preserve existing valid defaults for:
+
+* Effect Hit Rate
+* Effect Resistance
+* Block Rate
+* Healing Bonus
+
+Do not reactivate the deprecated Energy Recovery statistic.
+
+⸻
+
+06. STANDARD SKILL STRUCTURE
+
+Every Rider must have exactly four primary abilities:
+
+1. Basic Attack
+2. Active Skill
+3. Ultimate Skill
+4. Passive Skill
+
+Total abilities for Batch 02: 20.
+
+Basic Attack:
+
+* Automatic execution through the existing combat scheduler.
+* No independent skill cooldown.
+* Uses the existing Basic Attack timing system.
+
+Active Skill:
+
+* Uses an independent cooldown.
+* Supports future Skill Reservation.
+
+Ultimate Skill:
+
+* Uses an independent cooldown.
+* Supports future Skill Reservation.
+* Does not require Energy or AP.
+
+Passive Skill:
+
+* Automatically responds to defined conditions or events.
+* Cannot be manually reserved.
+
+Do not implement:
+
+* Energy System
+* Action Point System
+* Priority Queue
+* Loop Queue
+* Additional manually activated skill slots
+
+⸻
+
+07. HIBIKI — CHARACTER DATA
+
+Rider: Kamen Rider Hibiki
+
+Form: Base Form
+
+Attribute: MYSTIC
+
+Class: Support
+
+Rarity: SR
+
+Combat Identity: Resonance Healer
+
+07.1 BASIC ATTACK
+
+Name: Ongekibou Strike
+
+Category: BASIC
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Scaling Stat: ATK
+
+Damage Multiplier: 100%
+
+Cooldown: None
+
+Description:
+
+Strike a single enemy with the Ongekibou weapon, dealing damage equal to 100% of ATK.
+
+Use the existing Weighted Dynamic Targeting System.
+
+07.2 ACTIVE SKILL
+
+Name: Purifying Resonance
+
+Category: ACTIVE
+
+Target: All Living Allies, including Hibiki
+
+Effect Type: Healing
+
+Scaling Stat: Caster Max HP
+
+Healing Multiplier: 15%
+
+Cooldown: 25 seconds
+
+Description:
+
+Release a purifying resonance that restores HP to all living allies equal to 15% of Hibiki’s Max HP per recipient.
+
+Healing must not exceed each recipient’s Max HP.
+
+Defeated allies are not valid healing targets.
+
+This ability does not revive defeated allies.
+
+Healing Bonus applies according to the existing or future centralized healing rules.
+
+07.3 ULTIMATE SKILL
+
+Name: Ongeki Da: Bakuretsu Kyoda
+
+Category: ULTIMATE
+
+Damage Target: All Living Enemies
+
+Buff Target: All Living Allies, including Hibiki
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 200% ATK per enemy
+
+Buff: DEF Up
+
+Buff Magnitude: 25%
+
+Buff Duration: 10 seconds
+
+Cooldown: 70 seconds
+
+Description:
+
+Unleash a powerful sound-based finishing attack, dealing 200% ATK damage to all enemies and increasing the DEF of all living allies by 25% for 10 seconds.
+
+Represent the enemy damage and allied DEF enhancement as separate declarative effects within the same ability.
+
+Do not force both effects to use the same target configuration.
+
+07.4 PASSIVE SKILL
+
+Name: Pure Sound
+
+Category: PASSIVE
+
+Target: Self
+
+Effect: Healing Bonus
+
+Magnitude: +20 percentage points
+
+Description:
+
+Increase Hibiki’s outgoing Healing Bonus by 20 percentage points throughout combat while the passive is active.
+
+Do not apply the same bonus twice.
+
+Example:
+
+Max HP = 1250
+
+Base Healing = 1250 × 0.15 = 187.5
+
+With Pure Sound:
+
+187.5 × 1.20 = 225 HP per recipient before other healing modifiers.
+
+⸻
+
+08. KABUTO — CHARACTER DATA
+
+Rider: Kamen Rider Kabuto
+
+Form: Rider Form
+
+Attribute: NATURE
+
+Class: DPS
+
+Rarity: SSR
+
+Combat Identity: Speed Assassin
+
+08.1 BASIC ATTACK
+
+Name: Rider Punch
+
+Category: BASIC
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 100% ATK
+
+Cooldown: None
+
+Description:
+
+Deliver a powerful punch to a single enemy.
+
+08.2 ACTIVE SKILL
+
+Name: Clock Up
+
+Category: ACTIVE
+
+Damage Target: Single Enemy
+
+Buff Target: Self
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 220% ATK
+
+Buff: SPD Up
+
+Buff Magnitude: 40%
+
+Buff Duration: 8 seconds
+
+Cooldown: 25 seconds
+
+Description:
+
+Strike a single enemy with high-speed movement, dealing 220% ATK damage and increasing Kabuto’s SPD by 40% for 8 seconds.
+
+The SPD buff must be represented as a temporary effective-stat modifier.
+
+Do not permanently modify Kabuto’s base SPD.
+
+08.3 ULTIMATE SKILL
+
+Name: Rider Kick
+
+Category: ULTIMATE
+
+Damage Target: Single Enemy
+
+Secondary Effect Target: Self
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 480% ATK
+
+Secondary Effect: Action Advance
+
+Action Advance Magnitude: 30%
+
+Cooldown: 65 seconds
+
+Description:
+
+Perform Kabuto’s signature Rider Kick, dealing 480% ATK damage and advancing his next Basic Attack readiness by 30% of a full Action Interval.
+
+Action Advance must not create an additional independent action.
+
+08.4 PASSIVE SKILL
+
+Name: Walking the Path of Heaven
+
+Category: PASSIVE
+
+Condition:
+
+Caster Effective SPD > Target Effective SPD
+
+Effect:
+
+Direct Damage Dealt +20%
+
+Description:
+
+Kabuto deals 20% additional direct damage against enemies whose Effective SPD is lower than his own.
+
+Evaluate the condition using effective combat statistics.
+
+Do not compare rounded Action Values.
+
+Equal SPD does not satisfy the condition.
+
+Do not apply this bonus to Damage over Time.
+
+⸻
+
+09. KABUTO — ACTION TIMER COMPATIBILITY
+
+Preserve the existing Action Timer foundation.
+
+Action Interval:
+
+300 / Effective SPD seconds
+
+Initial Action Value:
+
+ceil(10000 / Effective SPD)
+
+Example without Clock Up:
+
+Base SPD = 130
+
+Action Interval = approximately 2.3077 seconds
+
+Initial AV = 77
+
+Example with Clock Up:
+
+Effective SPD = 130 × 1.40 = 182
+
+Action Interval = approximately 1.6484 seconds
+
+Initial AV = 55
+
+Future SPD modification behavior:
+
+When Effective SPD changes while a unit is charging, preserve the normalized progress of its existing Action Timer.
+
+Conceptual calculation:
+
+New Remaining Time = Old Remaining Time × New Full Interval / Old Full Interval
+
+Do not reset the entire timer when SPD changes.
+
+READY units remain READY.
+
+Future Action Advance behavior:
+
+Reduce the next applicable Basic Attack timer by 30% of the full Action Interval.
+
+Clamp remaining time to zero.
+
+Do not allow negative Action Values.
+
+Do not grant Extra Actions.
+
+Do not allow duplicate READY entries.
+
+If the effect occurs during an executing action, preserve the intended advance through the applicable timer reset rather than losing it.
+
+The precise interaction between special-skill execution and Basic Attack timer resets must be finalized during Phase 04.4.
+
+For this phase, define compatible metadata only.
+
+Do not modify the live combat scheduler to activate these effects.
+
+⸻
+
+10. DEN-O — CHARACTER DATA
+
+Rider: Kamen Rider Den-O
+
+Form: Sword Form
+
+Attribute: FORCE
+
+Class: Support
+
+Rarity: SSR
+
+Combat Identity: Offensive Support
+
+10.1 BASIC ATTACK
+
+Name: DenGasher Slash
+
+Category: BASIC
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 100% ATK
+
+Cooldown: None
+
+Description:
+
+Slash a single enemy using DenGasher in Sword Mode.
+
+10.2 ACTIVE SKILL
+
+Name: Ore, Sanjou!
+
+Category: ACTIVE
+
+Target: All Living Allies, including Den-O
+
+Effect: ATK Up
+
+Magnitude: 25%
+
+Duration: 10 seconds
+
+Cooldown: 25 seconds
+
+Description:
+
+Inspire the team, increasing the ATK of all living allies by 25% for 10 seconds.
+
+This is a non-damaging support ability.
+
+Do not generate a damage event for this ability.
+
+10.3 ULTIMATE SKILL
+
+Name: Extreme Slash
+
+Category: ULTIMATE
+
+Damage Target: Single Enemy
+
+Buff Target: All Living Allies, including Den-O
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 400% ATK
+
+Buff: CRIT Rate Up
+
+Buff Magnitude: +20 percentage points
+
+Buff Duration: 10 seconds
+
+Cooldown: 70 seconds
+
+Description:
+
+Perform a powerful finishing slash, dealing 400% ATK damage to one enemy and increasing the Critical Rate of all living allies by 20 percentage points for 10 seconds.
+
+The Critical Rate buff applies after the Ultimate’s damage resolves.
+
+Do not retroactively increase the Critical Rate of the hit that already occurred.
+
+10.4 PASSIVE SKILL
+
+Name: Climax Spirit
+
+Category: PASSIVE
+
+Effect Type: Team Aura
+
+Target: All Living Allies, including Den-O
+
+Magnitude: Damage Dealt +10%
+
+Activation Condition:
+
+Den-O is alive.
+
+Description:
+
+Increase the Damage Dealt of all living team members by 10% while Den-O remains alive.
+
+The aura must be associated with its source Battle Unit.
+
+When Den-O is defeated, the aura must cease affecting the team.
+
+Do not permanently modify allied base statistics.
+
+Do not repeatedly accumulate the aura during UI updates or simulation ticks.
+
+The aura must use the existing Damage Dealt modifier category.
+
+Preserve the existing compatibility rules for different damage types.
+
+⸻
+
+11. KIVA — CHARACTER DATA
+
+Rider: Kamen Rider Kiva
+
+Form: Kiva Form
+
+Attribute: MYSTIC
+
+Class: DPS
+
+Rarity: SR
+
+Combat Identity: Blood Hunter
+
+Kiva is a Bleeding-focused DPS.
+
+Do not implement the previously proposed Lifesteal specialization.
+
+11.1 BASIC ATTACK
+
+Name: Fangire Strike
+
+Category: BASIC
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 100% ATK
+
+Cooldown: None
+
+Description:
+
+Strike a single enemy using Kiva’s physical combat abilities.
+
+The Basic Attack may trigger Fangire Blood according to its passive condition.
+
+11.2 ACTIVE SKILL
+
+Name: Vampire Assault
+
+Category: ACTIVE
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 230% ATK
+
+Secondary Effect: Bleeding
+
+Bleeding Stacks Applied: 2
+
+Base Application Chance: 100%
+
+Duration: 10 seconds
+
+Cooldown: 22 seconds
+
+Description:
+
+Attack a single enemy, dealing 230% ATK damage and attempting to apply two Bleeding Stacks for 10 seconds.
+
+The 100% application chance is a base chance before any applicable Effect Hit Rate and Effect Resistance rules.
+
+Use one status application attempt for the two-stack application.
+
+Do not apply Bleeding to a target that has already been defeated by the direct attack.
+
+11.3 ULTIMATE SKILL
+
+Name: Darkness Moon Break
+
+Category: ULTIMATE
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Base Damage Multiplier: 420% ATK
+
+Conditional Damage Bonus:
+
++8% per active Bleeding Stack on the target.
+
+Maximum Relevant Stacks: 5
+
+Maximum Conditional Bonus: 40%
+
+Cooldown: 65 seconds
+
+Description:
+
+Perform Darkness Moon Break, dealing 420% ATK damage and increasing the damage of this attack by 8% for each active Bleeding Stack on the target.
+
+The conditional bonus is multiplicative relative to the base skill coefficient.
+
+Conceptual coefficient:
+
+420% × (1 + 0.08 × Bleeding Stack Count)
+
+Do not consume Bleeding Stacks.
+
+Do not trigger additional immediate Bleeding ticks.
+
+Do not reset Bleeding duration merely because the Ultimate was used.
+
+11.4 PASSIVE SKILL
+
+Name: Fangire Blood
+
+Category: PASSIVE
+
+Trigger:
+
+Successful Basic Attack against a surviving enemy.
+
+Effect:
+
+Attempt to apply one Bleeding Stack.
+
+Base Application Chance: 50%
+
+Duration: 10 seconds
+
+Description:
+
+Kiva’s successful Basic Attacks have a 50% base chance to apply one Bleeding Stack to the attacked enemy.
+
+Trigger at most once per Basic Attack execution.
+
+Do not trigger from:
+
+* Bleeding ticks
+* Active Skills
+* Ultimate Skills
+* Healing effects
+* Unrelated damage events
+
+⸻
+
+12. BLEEDING STATUS DEFINITION
+
+Create or extend the centralized Status Effect Database with the following declarative status definition.
+
+Status ID: BLEEDING
+
+Display Name: Bleeding
+
+Category: Debuff
+
+Damage Category: Damage over Time
+
+Stackable: Yes
+
+Maximum Stacks: 5 per target
+
+Duration: 10 simulation seconds
+
+Tick Interval: 2 simulation seconds
+
+Damage Per Stack Per Tick: 15% of source ATK
+
+Critical Eligible: No
+
+Block Eligible: No
+
+Defense Calculation: Yes
+
+Attribute Advantage: Disabled
+
+Defense Penetration: Disabled by default
+
+Shield Absorption: Follow the existing DoT damage pipeline.
+
+Do not implement Bleeding as True Damage.
+
+Do not use a separate damage calculation formula.
+
+The future Bleeding execution system must use the existing Damage Calculation Engine.
+
+⸻
+
+13. BLEEDING STACK AND DURATION RULES
+
+Use the following proposed deterministic status behavior for the future runtime implementation.
+
+Each target may hold a maximum of five total Bleeding Stacks.
+
+Successful reapplication:
+
+* Adds the specified number of stacks.
+* Clamps the total to five.
+* Refreshes the shared duration to 10 seconds.
+* Preserves the existing tick cadence while the status remains active.
+
+Reapplication at maximum stacks may refresh duration but must not exceed the cap.
+
+Initial application does not immediately deal tick damage.
+
+The first tick occurs two simulation seconds after initial application.
+
+An uninterrupted 10-second application produces ticks at:
+
+* 2 seconds
+* 4 seconds
+* 6 seconds
+* 8 seconds
+* 10 seconds
+
+The final scheduled tick resolves before expiration when both occur at the same timestamp.
+
+Pause and Battle Speed must follow the existing simulation clock.
+
+Do not use independent wall-clock timers for Bleeding.
+
+Store source attribution metadata so future implementations can correctly support Bleeding applied by multiple combat units.
+
+Do not overwrite every existing stack’s source ATK with the most recent caster’s ATK.
+
+Proposed multi-source compatibility:
+
+* Each stack retains its source identity and source scaling snapshot.
+* A target-wide cap of five applies.
+* Newly added stacks beyond the cap are discarded.
+* A successful application can refresh the shared duration.
+* Source defeat does not automatically remove already applied Bleeding.
+* Target defeat removes the status from further execution.
+
+These are future execution requirements.
+
+Do not activate the Bleeding tick scheduler during this phase.
+
+⸻
+
+14. BLEEDING DAMAGE VALIDATION
+
+Example:
+
+Kiva ATK = 270
+
+Target DEF = 100
+
+Defense Constant = 100, if this remains the existing project configuration.
+
+Bleeding Stacks = 5
+
+Raw damage per tick:
+
+270 × 0.15 × 5 = 202.5
+
+Defense Multiplier:
+
+100 / (100 + 100) = 0.5
+
+Calculated damage:
+
+202.5 × 0.5 = 101.25
+
+Expected displayed damage:
+
+101, assuming the existing final rounding convention.
+
+Expected total for five identical ticks:
+
+505 damage.
+
+This example excludes shields and additional damage modifiers.
+
+Do not modify the existing defense constant or rounding implementation merely to reproduce this example.
+
+For multiple source stacks, preserve each source’s contribution and apply the existing compatible modifier rules.
+
+⸻
+
+15. KIVA ULTIMATE VALIDATION
+
+Bleeding Stacks	Ultimate Coefficient
+0	420% ATK
+1	453.6% ATK
+2	487.2% ATK
+3	520.8% ATK
+4	554.4% ATK
+5	588% ATK
+
+Do not round intermediate skill coefficients unnecessarily.
+
+Apply the conditional multiplier exactly once.
+
+Do not apply an additional duplicate Damage Dealt bonus for the same Bleeding interaction.
+
+⸻
+
+16. DECADE — CHARACTER DATA
+
+Rider: Kamen Rider Decade
+
+Form: Base Form
+
+Attribute: COSMIC
+
+Class: DPS
+
+Rarity: UR
+
+Combat Identity: Master of Rider Cards
+
+Approved Mechanic:
+
+Hybrid Rider Card System + Attribute Master.
+
+Decade must not copy another Rider’s skills.
+
+Decade must not transform into another playable Rider during this phase.
+
+16.1 BASIC ATTACK
+
+Name: Ride Booker Slash
+
+Category: BASIC
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 100% ATK
+
+Attack Attribute: Caster’s resolved Attribute
+
+Default Attribute: COSMIC
+
+Cooldown: None
+
+Description:
+
+Slash a single enemy using Ride Booker in Sword Mode.
+
+The Basic Attack does not generate Rider Cards.
+
+16.2 ACTIVE SKILL
+
+Name: Attack Ride: Dimension Slash
+
+Category: ACTIVE
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Damage Multiplier: 280% ATK
+
+Unique Effect:
+
+Attack-specific advantageous Attribute override.
+
+Cooldown: 22 seconds
+
+Description:
+
+Perform a dimensional slash using the Attribute that has an advantage against the locked enemy target.
+
+After a successful execution, Master of Rider Cards grants one Rider Card.
+
+Do not permanently change Decade’s Attribute.
+
+Do not change Decade’s defensive Attribute.
+
+16.3 ULTIMATE SKILL
+
+Name: Final Attack Ride: Decade
+
+Category: ULTIMATE
+
+Target: Single Enemy
+
+Damage Type: Direct Damage
+
+Base Damage Multiplier: 550% ATK
+
+Defense Penetration: 30%
+
+Attack Attribute: Caster’s resolved Attribute
+
+Default Attribute: COSMIC
+
+Conditional Bonus:
+
++10% Ultimate damage per Rider Card.
+
+Maximum Rider Cards: 3
+
+Maximum Conditional Bonus: 30%
+
+Cooldown: 75 seconds
+
+Description:
+
+Perform Decade’s signature finishing attack, dealing 550% ATK damage while ignoring 30% of the target’s DEF.
+
+Each accumulated Rider Card increases this Ultimate’s damage by 10%.
+
+Consume all accumulated Rider Cards after the Ultimate successfully resolves.
+
+The Ultimate remains usable with zero Rider Cards.
+
+16.4 PASSIVE SKILL
+
+Name: Master of Rider Cards
+
+Category: PASSIVE
+
+Trigger:
+
+Successful Attack Ride: Dimension Slash execution.
+
+Effect:
+
+Gain one Rider Card.
+
+Maximum Rider Cards: 3
+
+Secondary Effect:
+
+Increase Final Attack Ride: Decade damage by 10% per accumulated Rider Card.
+
+Consumption:
+
+Consume all Rider Cards after a successful Ultimate execution.
+
+Description:
+
+Accumulate Rider Cards by successfully executing Dimension Slash, then use the accumulated cards to amplify Final Attack Ride: Decade.
+
+Rider Cards are a character-specific temporary combat resource.
+
+They are not Energy, AP, currency, equipment, or collectible inventory items.
+
+⸻
+
+17. DECADE — ATTRIBUTE MASTER SYSTEM
+
+Use the centralized Rider Attribute Advantage Matrix from Phase 03.4.2-C.
+
+For Attack Ride: Dimension Slash only, resolve an advantageous attack Attribute after the target has been selected and locked.
+
+Required mapping:
+
+Defender Attribute	Resolved Attack Attribute
+FORCE	TECH
+TECH	NATURE
+NATURE	FORCE
+COSMIC	MYSTIC
+MYSTIC	COSMIC
+
+Every valid pairing produces an Attribute multiplier of 1.20 under the current approved matrix.
+
+Prefer deriving this result from the centralized Attribute Registry and advantage matrix.
+
+Do not duplicate the full Attribute matrix inside Decade’s character definition.
+
+The skill metadata should describe an advantageous attack Attribute resolution strategy.
+
+Suggested conceptual configuration:
+
+attributeResolution: {
+  mode: "ADVANTAGE_AGAINST_LOCKED_TARGET",
+  scope: "CURRENT_DAMAGE_EFFECT_ONLY"
+}
+
+Adapt this structure to the actual existing project schema.
+
+The resolved attack Attribute must be passed to the existing Damage Engine as an attack-specific override.
+
+Do not mutate the source Combat Unit’s canonical Attribute.
+
+Do not change:
+
+* Character Details Attribute
+* Heroes Collection Attribute
+* Team Formation Attribute
+* Battle HP Bar Attribute emblem
+* Defensive Attribute
+* Other abilities
+* Target selection probabilities
+
+Do not apply the 1.20 multiplier twice.
+
+Do not automatically retarget enemies to obtain an Attribute advantage.
+
+⸻
+
+18. DECADE — ATTRIBUTE RESOLUTION VALIDATION
+
+Example:
+
+Decade uses Dimension Slash against a FORCE enemy.
+
+Resolved attack Attribute: TECH
+
+Attribute Multiplier: 1.20
+
+Base Skill Coefficient: 280% ATK
+
+Effective coefficient before other modifiers:
+
+280% × 1.20 = 336% ATK
+
+Decade remains COSMIC after the attack.
+
+If Decade receives an attack from a MYSTIC enemy, the normal MYSTIC versus COSMIC relationship still applies.
+
+If Decade uses Basic Attack or Final Attack Ride, use his resolved COSMIC Attribute normally.
+
+Unknown or invalid defender Attributes must use the existing validation and error-handling policy.
+
+Do not invent an additional advantage relationship for invalid data.
+
+⸻
+
+19. DECADE — RIDER CARD RESOURCE DEFINITION
+
+Create a declarative temporary combat resource definition.
+
+Suggested Resource ID:
+
+DECADE_RIDER_CARD
+
+Display Name:
+
+Rider Card
+
+Initial Value: 0
+
+Minimum Value: 0
+
+Maximum Value: 3
+
+Persistent Between Battles: No
+
+Persistent In Player Save: No
+
+Resource Generation:
+
++1 after successful Dimension Slash execution.
+
+Resource Consumption:
+
+Consume all after successful Final Attack Ride execution.
+
+Do not generate cards from:
+
+* Basic Attack
+* Ultimate Skill
+* Critical hits
+* Damage over Time
+* Enemy defeat events
+* UI interactions
+* Skill Reservation
+
+A successful Active Skill execution may grant at most one card.
+
+Do not grant multiple cards because an ability contains multiple damage events.
+
+Use the existing ability execution ID or equivalent event identity for future duplicate-trigger prevention.
+
+If the attack is canceled or its locked target becomes invalid before damage resolution, do not grant a card.
+
+If the Ultimate is canceled before successful damage resolution, do not consume cards.
+
+A valid damaging hit absorbed by a shield may still qualify as a successful attack execution.
+
+Do not require positive HP damage when the hit successfully resolves against a shield.
+
+⸻
+
+20. DECADE ULTIMATE VALIDATION
+
+Rider Cards	Ultimate Coefficient
+0	550% ATK
+1	605% ATK
+2	660% ATK
+3	715% ATK
+
+Conceptual calculation:
+
+550% × (1 + 0.10 × Rider Card Count)
+
+Defense Penetration remains 30%.
+
+Apply the Rider Card conditional bonus exactly once.
+
+Do not modify the base skill definition permanently when cards are accumulated.
+
+The card bonus is evaluated from temporary combat state.
+
+Do not consume cards merely because the Ultimate is reserved.
+
+Do not require Rider Cards to activate the Ultimate.
+
+⸻
+
+21. CENTRALIZED EFFECT METADATA
+
+Extend the existing declarative Skill and Status Effect schemas only where necessary.
+
+Required effect capabilities:
+
+* Direct Damage
+* Healing
+* ATK Up
+* DEF Up
+* SPD Up
+* CRIT Rate Up
+* Healing Bonus
+* Damage Dealt Modifier
+* Team Aura
+* Action Advance
+* Status Application
+* Stackable Damage over Time
+* Conditional Damage
+* Attack Attribute Override
+* Resource Generation
+* Resource Consumption
+* Defense Penetration
+
+Required trigger capabilities:
+
+* Battle initialization
+* While source is alive
+* Successful Basic Attack
+* Successful Active Skill
+* Successful Ultimate Skill
+* Conditional damage evaluation
+* Source defeat
+* Battle termination
+
+These definitions must be reusable by future Riders.
+
+Avoid hardcoding every mechanic directly inside individual UI components.
+
+Do not create a separate combat engine for each Rider.
+
+Use declarative metadata rather than executable arbitrary code stored inside character records.
+
+⸻
+
+22. BUFF AND MODIFIER COMPATIBILITY
+
+Preserve the existing Damage Calculation Engine rules.
+
+Same-category compatible modifiers are additive.
+
+Different modifier categories are multiplicative.
+
+ATK Up modifies effective ATK.
+
+DEF Up modifies effective DEF.
+
+SPD Up modifies effective SPD.
+
+CRIT Rate Up adds percentage points to Critical Rate.
+
+Damage Dealt modifies the existing outgoing damage category.
+
+Healing Bonus modifies outgoing healing according to centralized healing rules.
+
+Do not treat all buffs as generic damage multipliers.
+
+For repeated applications of the same buff from the same source and same ability, use the proposed non-stacking duration refresh policy unless an existing approved status rule specifies otherwise.
+
+Different-source stacking must follow the centralized status rules.
+
+Do not introduce undocumented stat caps.
+
+Preserve existing Critical Rate normalization and probability bounds.
+
+⸻
+
+23. SKILL TARGETING INTEGRATION
+
+Preserve the existing Advanced Targeting System.
+
+Default single-enemy targeting:
+
+Weighted Dynamic Random Targeting.
+
+Existing position weights:
+
+* Front: 300
+* Rear Upper: 100
+* Rear Lower: 100
+
+Preserve:
+
+* Taunt priority
+* Focus Target priority
+* Strict target scope
+* Valid target filtering
+* Target locking
+* Weighted selection
+* Existing fallback behavior
+
+All-enemy effects must target all eligible living enemies.
+
+All-allied effects in this batch explicitly include the caster when alive.
+
+Support skills must not accidentally target enemies.
+
+Do not use the enemy weighted random resolver to select all allied healing recipients.
+
+Multi-effect abilities must support independent target definitions for each effect.
+
+⸻
+
+24. COOLDOWN DEFINITIONS
+
+Use the following approved proposed cooldown values.
+
+Rider	Active Skill	Ultimate Skill
+Hibiki	25s	70s
+Kabuto	25s	65s
+Den-O	25s	70s
+Kiva	22s	65s
+Decade	22s	75s
+
+Store cooldown values using the existing project time unit conventions.
+
+Do not confuse seconds and milliseconds.
+
+Do not implement new cooldown execution logic.
+
+Do not change existing skill cooldown initialization behavior.
+
+Do not introduce Energy requirements.
+
+Do not introduce Action Point requirements.
+
+⸻
+
+25. SKILL RESERVATION COMPATIBILITY
+
+All five Riders must expose exactly two reservable abilities:
+
+* Active Skill
+* Ultimate Skill
+
+Preserve the existing Skill Reservation design.
+
+Maximum team size: 3 Riders.
+
+Maximum reserved skills: existing approved reservation limit.
+
+Basic Attack and Passive Skill must not be reservable.
+
+Decade’s Rider Card count must not create additional skill slots.
+
+Do not create a card-selection menu for Decade.
+
+Do not create a Skill Copy selection menu.
+
+Do not create additional Priority Queue or Loop Queue systems.
+
+The actual execution of reserved abilities remains outside this phase.
+
+⸻
+
+26. HEROES COLLECTION INTEGRATION
+
+Update the existing five Rider records in the Heroes Collection.
+
+Display:
+
+* Correct Rider name
+* Correct Form name
+* Correct Attribute emblem
+* Correct Class
+* Correct Rarity frame
+* Existing ownership state
+* Existing Level when owned
+
+Expected rarity frames:
+
+Hibiki: SR
+
+Kabuto: SSR
+
+Den-O: SSR
+
+Kiva: SR
+
+Decade: UR
+
+Use the existing reusable rarity frame assets.
+
+Do not redesign rarity frames.
+
+Do not unlock these Riders automatically.
+
+Do not display fake ownership or fake progression.
+
+Preserve collection filters, sorting, navigation, and locked Rider previews.
+
+⸻
+
+27. CHARACTER DETAILS INTEGRATION
+
+Update the existing Character Details screen.
+
+Status Tab:
+
+Display the correct character identity and Level 1 baseline statistics according to the existing progression model.
+
+Skills Tab:
+
+Display exactly four ability entries.
+
+Each entry must support:
+
+* Skill name
+* Skill category
+* Description
+* Damage or healing coefficient
+* Target scope
+* Cooldown
+* Relevant status effects
+* Conditional mechanics
+
+Use concise player-facing descriptions.
+
+Do not expose internal schema identifiers to normal players.
+
+Preserve the existing static Full Art character display.
+
+Do not introduce character animations.
+
+Do not redesign the Character Details layout.
+
+For unowned Riders, preserve read-only preview behavior.
+
+⸻
+
+28. UNIQUE MECHANIC INFORMATION
+
+Provide clear descriptions for unique mechanics inside the existing Skills Tab or existing skill information panels.
+
+Kabuto:
+
+Explain SPD enhancement and Action Advance.
+
+Kiva:
+
+Explain Bleeding, maximum stacks, tick interval, and Ultimate interaction.
+
+Decade:
+
+Explain advantageous attack Attribute resolution and Rider Card accumulation.
+
+Do not add separate permanent gameplay menus for these mechanics.
+
+Do not implement new Battle HUD counters during this phase.
+
+Future runtime indicators may be added during Phase 04.4.
+
+⸻
+
+29. SKILL ICON ASSET REFERENCES
+
+Prepare asset references for all 20 skill icons.
+
+Suggested filenames:
+
+Hibiki:
+
+* hibiki_ongekibou_strike.png
+* hibiki_purifying_resonance.png
+* hibiki_bakuretsu_kyoda.png
+* hibiki_pure_sound.png
+
+Kabuto:
+
+* kabuto_rider_punch.png
+* kabuto_clock_up.png
+* kabuto_rider_kick.png
+* kabuto_walking_path_of_heaven.png
+
+Den-O:
+
+* deno_dengasher_slash.png
+* deno_ore_sanjou.png
+* deno_extreme_slash.png
+* deno_climax_spirit.png
+
+Kiva:
+
+* kiva_fangire_strike.png
+* kiva_vampire_assault.png
+* kiva_darkness_moon_break.png
+* kiva_fangire_blood.png
+
+Decade:
+
+* decade_ride_booker_slash.png
+* decade_dimension_slash.png
+* decade_final_attack_ride.png
+* decade_master_of_rider_cards.png
+
+Adapt paths to the existing asset directory structure.
+
+Do not generate final Skill Icon artwork during this phase.
+
+Skill Icon creation is reserved for Phase 03.4.3-A.
+
+If an icon does not exist, use the existing lightweight placeholder mechanism.
+
+Do not report placeholder assets as completed production artwork.
+
+⸻
+
+30. BATTLE CHIBI ASSET COMPATIBILITY
+
+Preserve the existing Battle Chibi standards.
+
+Required future characters:
+
+* Hibiki
+* Kabuto
+* Den-O Sword Form
+* Kiva
+* Decade
+
+Existing visual standard:
+
+* Premium HD Pixel Art
+* Battle Chibi proportions of approximately 3–3.5 heads
+* Consistent character scale
+* Consistent foot anchor
+* Transparent background
+* Static battle-ready pose
+* Authentic Rider suit design
+
+Do not generate these assets during this phase.
+
+Battle Chibi creation is reserved for Phase 03.4.3-B.
+
+Preserve existing Full Art and portrait assets.
+
+Do not overwrite character artwork.
+
+⸻
+
+31. SAVE DATA AND OWNERSHIP SAFETY
+
+Update canonical character definitions without modifying unrelated player progression.
+
+Preserve:
+
+* Rider ownership
+* Stable Rider IDs
+* Stable Form IDs
+* Character Level
+* EXP
+* Skill Levels
+* Equipment
+* Crest
+* Potential
+* Unlocked Forms
+* Team Presets
+* Inventory
+* Currency
+
+If an existing player owns one of these Riders, retain that ownership and progression.
+
+Do not reset the Rider to Level 1.
+
+Level 1 statistics are canonical base values, not instructions to reset existing characters.
+
+Do not grant Decade or other Riders automatically.
+
+If existing rarity data conflicts with the newly approved rarity assignments, inspect the distinction between canonical base rarity and player-specific rarity progression.
+
+Do not downgrade or overwrite legitimate player progression.
+
+Report any ambiguous rarity migration cases.
+
+⸻
+
+32. DEVELOPER BATCH 02 INSPECTOR
+
+Create or extend an existing developer-only character and skill inspector.
+
+The inspector must read the actual centralized Rider Database and Skill Database.
+
+Required information:
+
+* Rider ID
+* Form ID
+* Rider name
+* Attribute
+* Class
+* Rarity
+* Base Stats
+* Four ability definitions
+* Cooldown metadata
+* Targeting metadata
+* Status effect references
+* Conditional effect definitions
+* Resource definitions
+* Skill Icon asset status
+
+Provide isolated calculation previews for:
+
+Hibiki:
+
+Healing coefficient and Healing Bonus.
+
+Kabuto:
+
+Effective SPD and Action Interval.
+
+Den-O:
+
+ATK Up, CRIT Rate Up, and Damage Dealt modifier categories.
+
+Kiva:
+
+Bleeding Stack count and Ultimate coefficient.
+
+Decade:
+
+Advantageous attack Attribute and Rider Card Ultimate coefficient.
+
+Use actual centralized data and existing calculation utilities wherever possible.
+
+Do not duplicate production formulas into an unrelated mock system.
+
+Do not mutate live player data.
+
+Do not activate unfinished combat mechanics in production battles.
+
+⸻
+
+33. CHARACTER DATA VALIDATION
+
+Verify:
+
+* Exactly five existing Rider records are updated.
+* No duplicate Rider identities are created.
+* Each Rider has exactly four primary abilities.
+* Batch 02 contains exactly 20 ability definitions.
+* Hibiki is MYSTIC, Support, SR.
+* Kabuto is NATURE, DPS, SSR.
+* Den-O is FORCE, Support, SSR.
+* Kiva is MYSTIC, DPS, SR.
+* Decade is COSMIC, DPS, UR.
+* All base statistics match the specified table.
+* Existing Batch 01 records remain unchanged.
+* SECRET rarity remains unused by this batch.
+* All ability references resolve successfully.
+
+⸻
+
+34. HIBIKI TEST CASES
+
+TEST A:
+
+Max HP = 1250.
+
+Healing coefficient = 15%.
+
+Expected raw healing = 187.5.
+
+TEST B:
+
+Healing Bonus = 20%.
+
+Expected healing before other modifiers = 225.
+
+TEST C:
+
+An allied target has only 100 missing HP.
+
+Expected effective healing cannot exceed 100.
+
+TEST D:
+
+A defeated ally is present.
+
+Expected future healing target resolution excludes that ally.
+
+TEST E:
+
+Ultimate definition contains separate enemy damage and allied DEF enhancement effects.
+
+Expected: Both target scopes are represented correctly.
+
+⸻
+
+35. KABUTO TEST CASES
+
+TEST A:
+
+Base SPD = 130.
+
+Expected initial AV = 77.
+
+TEST B:
+
+Clock Up SPD bonus = 40%.
+
+Expected Effective SPD = 182.
+
+Expected initial AV = 55.
+
+TEST C:
+
+Effective SPD = 130 versus target SPD = 100.
+
+Expected conditional direct damage bonus = 20%.
+
+TEST D:
+
+Effective SPD = 130 versus target SPD = 130.
+
+Expected conditional bonus = 0%.
+
+TEST E:
+
+Effective SPD = 130 versus target SPD = 150.
+
+Expected conditional bonus = 0%.
+
+TEST F:
+
+Action Advance metadata equals 30% of a full Action Interval.
+
+Expected: No Extra Action or additional action slot is defined.
+
+⸻
+
+36. DEN-O TEST CASES
+
+TEST A:
+
+ATK Up = 25%.
+
+Base ATK = 300.
+
+Expected effective ATK before other modifiers = 375.
+
+TEST B:
+
+Base CRIT Rate = 15%.
+
+CRIT Rate Up = 20 percentage points.
+
+Expected CRIT Rate = 35%.
+
+TEST C:
+
+Damage Dealt Aura = 10%.
+
+Expected: Correct Damage Dealt modifier category.
+
+TEST D:
+
+Den-O is defeated.
+
+Expected future aura eligibility = false.
+
+TEST E:
+
+Ore, Sanjou! is a non-damaging ability.
+
+Expected: No damage effect exists in its definition.
+
+⸻
+
+37. KIVA TEST CASES
+
+TEST A:
+
+Bleeding status is classified as Damage over Time.
+
+Expected: Not Direct Damage and not True Damage.
+
+TEST B:
+
+Bleeding Maximum Stack = 5.
+
+Expected: Stack count cannot exceed five.
+
+TEST C:
+
+Bleeding tick interval = 2 seconds.
+
+Duration = 10 seconds.
+
+Expected uninterrupted tick count = 5.
+
+TEST D:
+
+Bleeding is not Critical eligible.
+
+Expected: No Critical modifier.
+
+TEST E:
+
+Bleeding is not Block eligible.
+
+Expected: No Block modifier.
+
+TEST F:
+
+Bleeding uses DEF calculation.
+
+Expected: Existing Damage Engine compatibility.
+
+TEST G:
+
+Bleeding Attribute interaction is disabled.
+
+Expected: No Attribute advantage multiplier.
+
+TEST H:
+
+Ultimate at zero Bleeding Stacks.
+
+Expected coefficient = 420% ATK.
+
+TEST I:
+
+Ultimate at five Bleeding Stacks.
+
+Expected coefficient = 588% ATK.
+
+TEST J:
+
+Ultimate does not consume Bleeding.
+
+Expected: No status consumption effect is defined.
+
+⸻
+
+38. DECADE TEST CASES
+
+TEST A:
+
+Dimension Slash against FORCE.
+
+Expected attack Attribute = TECH.
+
+TEST B:
+
+Dimension Slash against TECH.
+
+Expected attack Attribute = NATURE.
+
+TEST C:
+
+Dimension Slash against NATURE.
+
+Expected attack Attribute = FORCE.
+
+TEST D:
+
+Dimension Slash against COSMIC.
+
+Expected attack Attribute = MYSTIC.
+
+TEST E:
+
+Dimension Slash against MYSTIC.
+
+Expected attack Attribute = COSMIC.
+
+TEST F:
+
+All five valid advantageous pairings.
+
+Expected Attribute Multiplier = 1.20.
+
+TEST G:
+
+Decade’s canonical Attribute after resolution.
+
+Expected: COSMIC.
+
+TEST H:
+
+Rider Card initial count.
+
+Expected: 0.
+
+TEST I:
+
+Rider Card maximum count.
+
+Expected: 3.
+
+TEST J:
+
+Ultimate with zero cards.
+
+Expected coefficient = 550% ATK.
+
+TEST K:
+
+Ultimate with three cards.
+
+Expected coefficient = 715% ATK.
+
+TEST L:
+
+Ultimate Defense Penetration.
+
+Expected: 30%.
+
+TEST M:
+
+Ultimate eligibility with zero cards.
+
+Expected: Allowed, subject to normal cooldown and combat eligibility.
+
+TEST N:
+
+Skill Copy references.
+
+Expected: No active Skill Copy mechanic, UI, or ability definition for Decade.
+
+⸻
+
+39. COMBAT REGRESSION VALIDATION
+
+Confirm that existing combat foundations remain compatible.
+
+Preserve:
+
+* Basic Attack timing
+* Existing 600ms Basic Attack action duration
+* Action Timer reset rules
+* Action Lock
+* Weighted Dynamic Targeting
+* Combat State
+* Damage Calculation Engine
+* Critical and Block rules
+* Shield absorption
+* Defeat behavior
+* Battle Speed ×1 and ×2
+* Pause and Resume
+* HSR-inspired Action Order
+* Existing Battlefield Standard V1.0
+
+Do not activate unfinished special abilities.
+
+Existing Basic Attack definitions for these five Riders may use the existing Basic Attack execution path.
+
+Do not implement Passive Skill triggers in production combat during this phase.
+
+Do not change existing Batch 01 gameplay behavior.
+
+⸻
+
+40. RESPONSIVE UI VALIDATION
+
+Preserve landscape-only orientation.
+
+Test representative viewport sizes:
+
+* 844 × 390
+* 1180 × 820
+* 1366 × 768
+* 1920 × 1080
+
+Inspect:
+
+* Heroes Collection
+* Character Details
+* Skills Tab
+* Team Formation
+* Existing Battle HUD
+* Developer Inspector
+
+Ensure:
+
+* Skill descriptions remain readable.
+* Skill cards do not overlap.
+* Rarity frames display correctly.
+* Attribute emblems display correctly.
+* Missing artwork does not crash the interface.
+* Existing navigation remains functional.
+* No unnecessary UI expansion occurs.
+
+⸻
+
+41. PERFORMANCE REQUIREMENTS
+
+Maintain the lightweight development strategy.
+
+Requirements:
+
+* Reuse centralized data.
+* Reuse existing components.
+* Avoid duplicate character records.
+* Avoid duplicate skill records.
+* Avoid large new dependencies.
+* Avoid independent combat timers.
+* Avoid runtime image processing.
+* Avoid unnecessary asset generation.
+* Avoid continuous visual effects.
+* Avoid unnecessary UI rerenders.
+
+This phase must not substantially increase runtime complexity.
+
+⸻
+
+42. STRICT DEVELOPMENT SCOPE
+
+Do NOT implement:
+
+* Final Skill Icon artwork
+* Final Battle Chibi artwork
+* New Full Art character artwork
+* Character animation systems
+* Runtime Healing Engine
+* Runtime Buff Engine
+* Runtime Bleeding scheduler
+* Runtime Action Advance execution
+* Runtime Rider Card execution
+* Runtime Skill Execution Engine
+* Runtime Passive Skill Engine
+* New Cooldown execution
+* New Skill Reservation execution
+* Enemy AI
+* Battle Result System
+* Character Level Up
+* Skill Level Up
+* Equipment progression
+* Crest progression
+* Potential progression
+* Summon System
+* New Game Modes
+* Rider Batch 03
+
+Do not resume Phase 04.3.5 automatically.
+
+Complete only Phase 03.4.3.
+
+⸻
+
+43. FINAL ACCEPTANCE CRITERIA
+
+This phase is complete when the applicable criteria have been verified:
+
+1. All five Rider records are updated correctly.
+2. Existing stable Rider IDs are preserved.
+3. Existing stable Form IDs are preserved.
+4. Correct Attributes are assigned.
+5. Correct Classes are assigned.
+6. Correct Rarities are assigned.
+7. Proposed Level 1 statistics are integrated.
+8. Exactly 20 abilities are defined.
+9. Hibiki healing metadata is complete.
+10. Kabuto SPD enhancement metadata is complete.
+11. Kabuto Action Advance metadata is complete.
+12. Den-O team offensive buffs are defined.
+13. Den-O aura metadata is defined.
+14. Kiva Bleeding is classified as stackable DoT.
+15. Kiva Ultimate uses the correct conditional coefficient.
+16. Decade uses the approved Hybrid F design.
+17. Decade does not copy other Rider skills.
+18. Decade’s attack-specific Attribute override is defined.
+19. Decade’s canonical Attribute remains COSMIC.
+20. Decade’s Rider Card resource is defined.
+21. Decade Ultimate supports 550%–715% ATK.
+22. Decade Ultimate retains 30% DEF Penetration.
+23. Existing Skill Reservation compatibility is preserved.
+24. Character Details displays the correct skill information.
+25. Heroes Collection displays the correct identities.
+26. Existing player ownership is preserved.
+27. Existing player progression is preserved.
+28. Existing Batch 01 definitions are unchanged.
+29. Missing assets are handled safely.
+30. No unfinished runtime mechanic is falsely reported as operational.
+31. Existing build and available tests are executed where supported.
+
+⸻
+
+44. FINAL DEVELOPMENT REPORT
+
+After completing implementation, provide a structured report.
+
+A. Implementation Status
+
+Use:
+
+* Completed
+* Partially Completed
+* Blocked
+* Not Implemented
+
+B. Modified Files
+
+List the actual files created or modified.
+
+C. Rider Database Report
+
+Report the final five Rider records and base statistics.
+
+D. Skill Database Report
+
+Report all 20 abilities.
+
+E. Unique Mechanic Report
+
+Explain the declarative definitions for:
+
+* Hibiki Healing
+* Kabuto Clock Up
+* Kabuto Action Advance
+* Den-O Team Aura
+* Kiva Bleeding
+* Decade Attribute Master
+* Decade Rider Cards
+
+Clearly distinguish defined metadata from working runtime execution.
+
+F. Asset Report
+
+List existing assets, missing assets, and placeholder references.
+
+G. Save Data Report
+
+Confirm what was inspected and preserved.
+
+H. Validation Report
+
+List actual executed tests.
+
+Separate passed, failed, and unexecuted tests.
+
+I. Build Report
+
+Provide the actual build command and result when available.
+
+Do not claim that tests or build commands were executed if they were not.
+
+J. Remaining Issues
+
+Report:
+
+* Missing systems
+* Missing assets
+* Schema limitations
+* Balance concerns
+* Migration concerns
+* Unresolved runtime dependencies
+
+K. Next Phase Readiness
+
+State whether the project is ready for:
+
+PHASE 03.4.3-A — BATCH 02 SKILL ICON DESIGN
+
+Do not begin that phase automatically.
+
+⸻
+
+FINAL DEVELOPMENT DIRECTIVE
+
+Complete the approved Heisei Rider Batch 02 character and skill definitions within the existing PIXEL RIDER HEROES project.
+
+Preserve all previously implemented systems.
+
+Use the approved Rider Attribute System.
+
+Keep Den-O as FORCE.
+
+Keep Decade as UR.
+
+Implement Kiva as a Bleeding-focused DPS.
+
+Implement Decade using Hybrid F: Master of Rider Cards.
+
+Do not implement Skill Copy.
+
+Do not introduce Energy or AP.
+
+Do not overwrite player progression.
+
+Do not generate final artwork.
+
+Do not activate unfinished combat mechanics.
+
+Complete Phase 03.4.3, validate the implementation, provide the development report, and stop.
+
+END OF MASTER PROMPT.

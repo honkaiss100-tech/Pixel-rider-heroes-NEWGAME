@@ -19,7 +19,14 @@
   --color-dprpg-text: #e8e9ed;
   --color-dprpg-text-muted: #9299a6;
 
-  /* Five Primary Element Accent Tokens */
+  /* Five Primary Attribute Accent Tokens (Phase 03.4.2-C) */
+  --color-attr-force: #ef4444;
+  --color-attr-tech: #3b82f6;
+  --color-attr-nature: #22c55e;
+  --color-attr-cosmic: #eab308;
+  --color-attr-mystic: #a855f7;
+
+  /* Legacy Element Accent Aliases (kept for backwards compatibility) */
   --color-elem-fire: #ef4444;
   --color-elem-water: #3b82f6;
   --color-elem-wind: #22c55e;
@@ -1383,29 +1390,34 @@
   border-color: var(--color-dprpg-border);
 }
 
+.dprpg-attr-force,
 .dprpg-elem-fire {
-  color: var(--color-elem-fire);
-  border-color: var(--color-elem-fire);
+  color: var(--color-attr-force);
+  border-color: var(--color-attr-force);
 }
 
+.dprpg-attr-tech,
 .dprpg-elem-water {
-  color: var(--color-elem-water);
-  border-color: var(--color-elem-water);
+  color: var(--color-attr-tech);
+  border-color: var(--color-attr-tech);
 }
 
+.dprpg-attr-nature,
 .dprpg-elem-wind {
-  color: var(--color-elem-wind);
-  border-color: var(--color-elem-wind);
+  color: var(--color-attr-nature);
+  border-color: var(--color-attr-nature);
 }
 
+.dprpg-attr-cosmic,
 .dprpg-elem-light {
-  color: var(--color-elem-light);
-  border-color: var(--color-elem-light);
+  color: var(--color-attr-cosmic);
+  border-color: var(--color-attr-cosmic);
 }
 
+.dprpg-attr-mystic,
 .dprpg-elem-dark {
-  color: var(--color-elem-dark);
-  border-color: var(--color-elem-dark);
+  color: var(--color-attr-mystic);
+  border-color: var(--color-attr-mystic);
 }
 
 /* =====================================================================

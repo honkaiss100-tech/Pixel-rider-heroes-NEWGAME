@@ -20,12 +20,12 @@ import {
 } from '../../combatState';
 import type { CombatStats } from '../../combatState';
 import {
-  ELEMENT_ORDER,
+  ATTRIBUTE_ORDER,
   RIDER_BY_ID,
   RIDER_DATABASE,
   validateRiderDatabase,
 } from '../../riderDatabase';
-import type { ElementId } from '../../riderDatabase';
+import type { RiderAttribute } from '../../riderDatabase';
 import {
   BATCH_01_SKILL_IDS,
   SKILL_DATABASE,
@@ -44,7 +44,7 @@ import {
   decimalToPercentPoints,
   normalizeCombatStatsToRatios,
   percentPointsToDecimal,
-  resolveElementRelationship,
+  resolveAttributeRelationship,
 } from './index';
 import type { DamageUnitSnapshot } from './damageTypes';
 
@@ -89,7 +89,8 @@ function makeUnit(
   return {
     battleUnitId,
     side: overrides?.side ?? (battleUnitId.startsWith('e') ? 'enemy' : 'player'),
-    element: overrides?.element === undefined ? 'FIRE' : overrides.element,
+    attribute: overrides?.attribute === undefined ? (overrides?.element === undefined ? 'FORCE' : overrides.element) : overrides.attribute,
+    element: overrides?.element === undefined ? (overrides?.attribute === undefined ? 'FORCE' : overrides.attribute) : overrides.element,
     effectiveStats: stats,
     maxHp,
     currentHp: overrides?.currentHp ?? maxHp,
@@ -136,8 +137,8 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   // TEST A — BASIC DAMAGE
   results.push(
     runTest('TEST_A', 'Validation Test A — Basic Damage', () => {
-      const attacker = makeUnit('p1', { element: 'FIRE', stats: { attack: 300 } });
-      const target = makeUnit('e1', { element: 'FIRE', stats: { defense: 100 } });
+      const attacker = makeUnit('p1', { attribute: 'FORCE', stats: { attack: 300 } });
+      const target = makeUnit('e1', { attribute: 'FORCE', stats: { defense: 100 } });
       const out = calculateDamage(attacker, target, {
         attackerBattleUnitId: attacker.battleUnitId,
         targetBattleUnitId: target.battleUnitId,
@@ -156,38 +157,43 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
     })
   );
 
-  // TEST B — ELEMENT ADVANTAGE (ALL 25 PAIRS + LIGHT/DARK MUTUAL)
+  // TEST B — ATTRIBUTE ADVANTAGE (ALL 25 PAIRS + COSMIC/MYSTIC MUTUAL)
   results.push(
-    runTest('TEST_B', 'Validation Test B — Element Advantage (All 25 Matrix Pairs)', () => {
-      const expectedMatrix: Record<ElementId, Record<ElementId, number>> = {
-        FIRE: { FIRE: 1.0, WATER: 0.9, WIND: 1.2, LIGHT: 1.0, DARK: 1.0 },
-        WATER: { FIRE: 1.2, WATER: 1.0, WIND: 0.9, LIGHT: 1.0, DARK: 1.0 },
-        WIND: { FIRE: 0.9, WATER: 1.2, WIND: 1.0, LIGHT: 1.0, DARK: 1.0 },
-        LIGHT: { FIRE: 1.0, WATER: 1.0, WIND: 1.0, LIGHT: 1.0, DARK: 1.2 },
-        DARK: { FIRE: 1.0, WATER: 1.0, WIND: 1.0, LIGHT: 1.2, DARK: 1.0 },
+    runTest('TEST_B', 'Validation Test B — Attribute Advantage (All 25 Matrix Pairs)', () => {
+      const expectedMatrix: Record<RiderAttribute, Record<RiderAttribute, number>> = {
+        FORCE: { FORCE: 1.0, TECH: 0.9, NATURE: 1.2, COSMIC: 1.0, MYSTIC: 1.0 },
+        TECH: { FORCE: 1.2, TECH: 1.0, NATURE: 0.9, COSMIC: 1.0, MYSTIC: 1.0 },
+        NATURE: { FORCE: 0.9, TECH: 1.2, NATURE: 1.0, COSMIC: 1.0, MYSTIC: 1.0 },
+        COSMIC: { FORCE: 1.0, TECH: 1.0, NATURE: 1.0, COSMIC: 1.0, MYSTIC: 1.2 },
+        MYSTIC: { FORCE: 1.0, TECH: 1.0, NATURE: 1.0, COSMIC: 1.2, MYSTIC: 1.0 },
       };
 
       let checked = 0;
-      for (const atkEl of ELEMENT_ORDER) {
-        for (const defEl of ELEMENT_ORDER) {
-          const rel = resolveElementRelationship(atkEl, defEl, 'direct');
+      for (const atkAttr of ATTRIBUTE_ORDER) {
+        for (const defAttr of ATTRIBUTE_ORDER) {
+          const rel = resolveAttributeRelationship(atkAttr, defAttr, 'direct');
+          assertClose(
+            rel.attributeMultiplier,
+            expectedMatrix[atkAttr][defAttr],
+            `${atkAttr} -> ${defAttr}`
+          );
           assertClose(
             rel.elementMultiplier,
-            expectedMatrix[atkEl][defEl],
-            `${atkEl} -> ${defEl}`
+            expectedMatrix[atkAttr][defAttr],
+            `${atkAttr} -> ${defAttr} (compat alias)`
           );
           checked += 1;
         }
       }
 
       // Verify actual Test A base numbers under Advantage (180), Disadvantage (135), Neutral (150)
-      const atkWater = makeUnit('p_w', { element: 'WATER', stats: { attack: 300 } });
-      const defFire = makeUnit('e_f', { element: 'FIRE', stats: { defense: 100 } });
-      const defWind = makeUnit('e_wi', { element: 'WIND', stats: { defense: 100 } });
-      const defWater = makeUnit('e_w', { element: 'WATER', stats: { defense: 100 } });
+      const atkTech = makeUnit('p_t', { attribute: 'TECH', stats: { attack: 300 } });
+      const defForce = makeUnit('e_f', { attribute: 'FORCE', stats: { defense: 100 } });
+      const defNature = makeUnit('e_n', { attribute: 'NATURE', stats: { defense: 100 } });
+      const defTech = makeUnit('e_t', { attribute: 'TECH', stats: { defense: 100 } });
 
-      const adv = calculateDamage(atkWater, defFire, {
-        attackerBattleUnitId: 'p_w',
+      const adv = calculateDamage(atkTech, defForce, {
+        attackerBattleUnitId: 'p_t',
         targetBattleUnitId: 'e_f',
         damageType: 'direct',
         damageSource: 'basic',
@@ -195,18 +201,18 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
         forceCritical: false,
         forceBlock: false,
       });
-      const disadv = calculateDamage(atkWater, defWind, {
-        attackerBattleUnitId: 'p_w',
-        targetBattleUnitId: 'e_wi',
+      const disadv = calculateDamage(atkTech, defNature, {
+        attackerBattleUnitId: 'p_t',
+        targetBattleUnitId: 'e_n',
         damageType: 'direct',
         damageSource: 'basic',
         scalingComponents: [{ stat: 'ATK', multiplier: 1.0 }],
         forceCritical: false,
         forceBlock: false,
       });
-      const neut = calculateDamage(atkWater, defWater, {
-        attackerBattleUnitId: 'p_w',
-        targetBattleUnitId: 'e_w',
+      const neut = calculateDamage(atkTech, defTech, {
+        attackerBattleUnitId: 'p_t',
+        targetBattleUnitId: 'e_t',
         damageType: 'direct',
         damageSource: 'basic',
         scalingComponents: [{ stat: 'ATK', multiplier: 1.0 }],
@@ -214,22 +220,22 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
         forceBlock: false,
       });
 
-      assertTrue(adv.ok && disadv.ok && neut.ok, 'Elemental damage cases ok');
+      assertTrue(adv.ok && disadv.ok && neut.ok, 'Attribute damage cases ok');
       if (adv.ok && disadv.ok && neut.ok) {
         assertEqual(adv.data.calculatedDamage, 180, 'Advantage');
         assertEqual(disadv.data.calculatedDamage, 135, 'Disadvantage');
         assertEqual(neut.data.calculatedDamage, 150, 'Neutral');
       }
 
-      return `Verified all ${checked} pairs; Adv=180, Disadv=135, Neutral=150, Light<->Dark=1.20`;
+      return `Verified all ${checked} pairs; Adv=180, Disadv=135, Neutral=150, Cosmic<->Mystic=1.20`;
     })
   );
 
   // TEST C — DEFENSE PENETRATION
   results.push(
     runTest('TEST_C', 'Validation Test C — Defense Penetration (Permanent DEF Preserved)', () => {
-      const attacker = makeUnit('p1', { element: 'FIRE', stats: { attack: 300 } });
-      const target = makeUnit('e1', { element: 'FIRE', stats: { defense: 200 } });
+      const attacker = makeUnit('p1', { attribute: 'FORCE', stats: { attack: 300 } });
+      const target = makeUnit('e1', { attribute: 'FORCE', stats: { defense: 200 } });
       const out = calculateDamage(attacker, target, {
         attackerBattleUnitId: 'p1',
         targetBattleUnitId: 'e1',
@@ -256,11 +262,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
     runTest('TEST_D', 'Validation Test D — Critical & Block Independence + Boundaries', () => {
       // Base before Crit/Block = 400 -> ATK 800 * 1.0 vs DEF 100 (0.5) = 400
       const attacker = makeUnit('p1', {
-        element: 'FIRE',
+        attribute: 'FORCE',
         stats: { attack: 800, criticalRate: 50, criticalDamage: 150 },
       });
       const target = makeUnit('e1', {
-        element: 'FIRE',
+        attribute: 'FORCE',
         stats: { defense: 100, blockRate: 50 },
       });
 
@@ -337,11 +343,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('TEST_E', 'Validation Test E — Multi-Hit Independent Rolls & Early Defeat', () => {
       const attacker = makeUnit('p1', {
-        element: 'WATER',
+        attribute: 'TECH',
         stats: { attack: 250, criticalRate: 50, criticalDamage: 150 },
       });
       const target = makeUnit('e1', {
-        element: 'WATER',
+        attribute: 'TECH',
         stats: { hp: 2000, defense: 100, blockRate: 0 },
       });
 
@@ -378,7 +384,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
 
       // Early target defeat skips remaining hits
       const lowHpTarget = makeUnit('e_low', {
-        element: 'WATER',
+        attribute: 'TECH',
         currentHp: 120,
         stats: { hp: 2000, defense: 100, blockRate: 0 },
       });
@@ -423,11 +429,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('TEST_F', 'Validation Test F — Damage Over Time (No Crit, No Block, Uses DEF)', () => {
       const attacker = makeUnit('p1', {
-        element: 'WATER',
+        attribute: 'TECH',
         stats: { attack: 1000, criticalRate: 100, criticalDamage: 200 },
       });
       const target = makeUnit('e1', {
-        element: 'FIRE',
+        attribute: 'FORCE',
         stats: { defense: 100, blockRate: 100 },
       });
       const out = calculateDamage(attacker, target, {
@@ -454,11 +460,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('TEST_G', 'Validation Test G — True Damage (Ignores DEF/Elem/Crit/Block, Absorbed by Shield)', () => {
       const attacker = makeUnit('p1', {
-        element: 'WATER',
+        attribute: 'TECH',
         stats: { attack: 500, criticalRate: 100, criticalDamage: 250 },
       });
       const target = makeUnit('e1', {
-        element: 'FIRE', // Normally WATER > FIRE 1.20x, must be ignored for True Damage
+        attribute: 'FORCE', // Normally TECH > FORCE 1.20x, must be ignored for True Damage
         currentHp: 1000,
         currentShield: 200,
         stats: { hp: 1000, defense: 1000, blockRate: 100 },
@@ -491,8 +497,8 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('TEST_H', 'Validation Test H — Damage Modifier Stacking Rules', () => {
       // Base resolved damage = 1000 (ATK 2000 * 1.0 vs DEF 100 -> 1000)
-      const attacker = makeUnit('p1', { element: 'FIRE', stats: { attack: 2000 } });
-      const target = makeUnit('e1', { element: 'FIRE', stats: { defense: 100 } });
+      const attacker = makeUnit('p1', { attribute: 'FORCE', stats: { attack: 2000 } });
+      const target = makeUnit('e1', { attribute: 'FORCE', stats: { defense: 100 } });
       const out = calculateDamage(attacker, target, {
         attackerBattleUnitId: 'p1',
         targetBattleUnitId: 'e1',
@@ -528,7 +534,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   // TEST I — SHIELD ABSORPTION
   results.push(
     runTest('TEST_I', 'Validation Test I — Shield Absorption Edge Cases', () => {
-      const attacker = makeUnit('p1', { element: 'FIRE', stats: { attack: 1300 } });
+      const attacker = makeUnit('p1', { attribute: 'FORCE', stats: { attack: 1300 } });
       const req = {
         attackerBattleUnitId: 'p1',
         targetBattleUnitId: 'e1',
@@ -543,7 +549,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
       const partial = calculateDamage(
         attacker,
         makeUnit('e1', {
-          element: 'FIRE',
+          attribute: 'FORCE',
           currentHp: 2000,
           currentShield: 400,
           stats: { hp: 2000, defense: 100 },
@@ -563,7 +569,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
       const fullAbsorb = calculateDamage(
         attacker,
         makeUnit('e1', {
-          element: 'FIRE',
+          attribute: 'FORCE',
           currentHp: 2000,
           currentShield: 1000,
           stats: { hp: 2000, defense: 100 },
@@ -581,7 +587,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
       const exactAbsorb = calculateDamage(
         attacker,
         makeUnit('e1', {
-          element: 'FIRE',
+          attribute: 'FORCE',
           currentHp: 2000,
           currentShield: 650,
           stats: { hp: 2000, defense: 100 },
@@ -599,7 +605,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
       const zeroShield = calculateDamage(
         attacker,
         makeUnit('e1', {
-          element: 'FIRE',
+          attribute: 'FORCE',
           currentHp: 2000,
           currentShield: 0,
           stats: { hp: 2000, defense: 100 },
@@ -619,9 +625,9 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   // TEST J — OVERKILL
   results.push(
     runTest('TEST_J', 'Validation Test J — Overkill & Non-Negative HP', () => {
-      const attacker = makeUnit('p1', { element: 'FIRE', stats: { attack: 1000 } });
+      const attacker = makeUnit('p1', { attribute: 'FORCE', stats: { attack: 1000 } });
       const target = makeUnit('e1', {
-        element: 'FIRE',
+        attribute: 'FORCE',
         currentHp: 100,
         currentShield: 0,
         stats: { hp: 1000, defense: 100 },
@@ -650,11 +656,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('TEST_K', 'Validation Test K — Complete 15-Stage Damage Pipeline', () => {
       const attacker = makeUnit('p1', {
-        element: 'FIRE',
+        attribute: 'FORCE',
         stats: { attack: 300, criticalRate: 100, criticalDamage: 150 },
       });
       const target = makeUnit('e1', {
-        element: 'WIND', // FIRE > WIND = 1.20x
+        attribute: 'NATURE', // FORCE > NATURE = 1.20x
         currentHp: 500,
         currentShield: 200,
         stats: { hp: 1000, defense: 100, blockRate: 100 },
@@ -691,11 +697,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('ADD_SCALING', 'Additional — DEF, Max HP, Hybrid Scaling & Normalization', () => {
       const attacker = makeUnit('p1', {
-        element: 'LIGHT',
+        attribute: 'COSMIC',
         stats: { hp: 2000, attack: 200, defense: 300, criticalRate: 25, criticalDamage: 150 },
       });
       const target = makeUnit('e1', {
-        element: 'LIGHT',
+        attribute: 'COSMIC',
         stats: { defense: 100 },
       });
 
@@ -750,11 +756,11 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
   results.push(
     runTest('ADD_EDGE', 'Additional — DefPen 0%/100%, CritPts, Zero/Min Damage, 100% Reduct', () => {
       const attacker = makeUnit('p1', {
-        element: 'WIND',
+        attribute: 'NATURE',
         stats: { attack: 100, criticalRate: 20, criticalDamage: 150 },
       });
       const target = makeUnit('e1', {
-        element: 'WIND',
+        attribute: 'NATURE',
         stats: { defense: 200 },
       });
 
@@ -833,8 +839,8 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
 
       // Positive tiny damage rounds up to minimum 1
       const minPos = calculateDamage(
-        makeUnit('p_tiny', { element: 'WIND', stats: { attack: 1 } }),
-        makeUnit('e_huge', { element: 'WIND', stats: { defense: 10000 } }),
+        makeUnit('p_tiny', { attribute: 'NATURE', stats: { attack: 1 } }),
+        makeUnit('e_huge', { attribute: 'NATURE', stats: { defense: 10000 } }),
         {
           attackerBattleUnitId: 'p_tiny',
           targetBattleUnitId: 'e_huge',
@@ -1014,7 +1020,7 @@ export function runAllDamageEngineTests(): DamageTestSuiteReport {
       const dbReport = validateRiderDatabase();
       assertTrue(dbReport.valid, 'RIDER_DATABASE intact');
       assertEqual(RIDER_DATABASE.length, 20, '20 Heisei Riders intact');
-      assertEqual(SKILL_DATABASE.length, 20, '20 Batch 01 skills intact');
+      assertEqual(SKILL_DATABASE.length, 40, '40 skills (Batch 01 + Batch 02) intact');
 
       return 'Seeded RNG, pure immutability, duplicate/stale guards, FF block, DB integrity verified';
     })
@@ -1046,7 +1052,8 @@ function calculateDamageInSessionForTest(
     {
       battleUnitId: attacker.battleUnitId,
       side: attacker.side,
-      element: attacker.element,
+      attribute: attacker.attribute ?? attacker.element,
+      element: attacker.attribute ?? attacker.element,
       effectiveStats: attacker.effectiveStats,
       maxHp: attacker.maxHp,
       currentHp: getUnitCurrentHp(attacker),
@@ -1056,7 +1063,8 @@ function calculateDamageInSessionForTest(
     {
       battleUnitId: target.battleUnitId,
       side: target.side,
-      element: target.element,
+      attribute: target.attribute ?? target.element,
+      element: target.attribute ?? target.element,
       effectiveStats: target.effectiveStats,
       maxHp: target.maxHp,
       currentHp: getUnitCurrentHp(target),

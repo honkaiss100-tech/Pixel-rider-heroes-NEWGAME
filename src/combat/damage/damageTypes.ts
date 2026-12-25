@@ -8,7 +8,7 @@
  */
 
 import type { CombatStats } from '../../combatState';
-import type { ElementId } from '../../riderDatabase';
+import type { RiderAttribute } from '../../riderDatabase';
 
 export type DamageType = 'direct' | 'damageOverTime' | 'true';
 
@@ -28,7 +28,9 @@ export interface ScalingComponent {
   readonly label?: string;
 }
 
-export type ElementRelationship = 'advantage' | 'neutral' | 'disadvantage';
+export type AttributeRelationship = 'advantage' | 'neutral' | 'disadvantage';
+/** Compatibility alias for AttributeRelationship. */
+export type ElementRelationship = AttributeRelationship;
 
 export type DamageModifierCategory =
   | 'damageDealtIncrease'
@@ -65,6 +67,8 @@ export type CombatFeedbackCategory =
   | 'CRITICAL_HIT'
   | 'BLOCK'
   | 'CRITICAL_AND_BLOCK'
+  | 'ATTRIBUTE_ADVANTAGE'
+  | 'ATTRIBUTE_DISADVANTAGE'
   | 'ELEMENT_ADVANTAGE'
   | 'ELEMENT_DISADVANTAGE'
   | 'TRUE_DAMAGE'
@@ -100,7 +104,9 @@ export interface DamageRequest {
   readonly criticalDamageBonus?: number;
   readonly canCritical?: boolean;
   readonly canBlock?: boolean;
-  /** Status effect opt-in: enables elemental multiplier for Damage Over Time. */
+  /** Status effect opt-in: enables Attribute multiplier for Damage Over Time. */
+  readonly enableAttributeForDot?: boolean;
+  /** Compatibility alias for enableAttributeForDot. */
   readonly enableElementForDot?: boolean;
   /** Status effect opt-in: enables defense penetration for Damage Over Time. */
   readonly enableDefPenForDot?: boolean;
@@ -115,7 +121,10 @@ export interface DamageRequest {
 export interface DamageUnitSnapshot {
   readonly battleUnitId: string;
   readonly side?: 'player' | 'enemy';
-  readonly element: ElementId | null;
+  /** Official resolved Phase 03.4.2-C Attribute snapshot (null for neutral units). */
+  readonly attribute?: RiderAttribute | null;
+  /** Compatibility alias synchronized with `attribute`. */
+  readonly element: RiderAttribute | null;
   readonly effectiveStats: CombatStats;
   readonly maxHp: number;
   readonly currentHp: number;
@@ -137,8 +146,13 @@ export interface DamageResult {
   readonly defensePenetration: number;
   readonly effectiveDefense: number;
   readonly defenseMultiplier: number;
-  readonly attackerElement: ElementId | null;
-  readonly targetElement: ElementId | null;
+  readonly attackerAttribute: RiderAttribute | null;
+  readonly targetAttribute: RiderAttribute | null;
+  readonly attributeMultiplier: number;
+  readonly attributeRelationship: AttributeRelationship;
+  /** Compatibility aliases synchronized with attribute* fields. */
+  readonly attackerElement: RiderAttribute | null;
+  readonly targetElement: RiderAttribute | null;
   readonly elementMultiplier: number;
   readonly elementRelationship: ElementRelationship;
   readonly effectiveCritRate: number;
@@ -203,6 +217,7 @@ export type DamageEngineErrorCode =
   | 'FRIENDLY_FIRE_BLOCKED'
   | 'INVALID_DAMAGE_TYPE'
   | 'INVALID_DAMAGE_SOURCE'
+  | 'INVALID_ATTRIBUTE'
   | 'INVALID_ELEMENT'
   | 'INVALID_STAT'
   | 'INVALID_HP'

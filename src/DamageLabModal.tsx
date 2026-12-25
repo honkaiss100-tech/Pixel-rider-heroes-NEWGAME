@@ -13,7 +13,7 @@
 
 import { memo, useMemo, useState } from 'react';
 import {
-  ELEMENT_ORDER,
+  ATTRIBUTE_ORDER,
   RIDER_BY_ID,
   RIDER_DATABASE,
   RIDER_FORMS,
@@ -21,7 +21,7 @@ import {
   resolveEffectiveFormTraits,
   resolveRiderSkills,
 } from './riderDatabase';
-import type { ElementId } from './riderDatabase';
+import type { RiderAttribute } from './riderDatabase';
 import {
   SKILL_SLOT_ORDER,
   getSkillById,
@@ -76,8 +76,8 @@ interface CustomLabValues {
   targetCurrentHp: number;
   targetMaxHp: number;
   targetShield: number;
-  attackerElement: ElementId | 'NEUTRAL';
-  targetElement: ElementId | 'NEUTRAL';
+  attackerAttribute: RiderAttribute | 'NEUTRAL';
+  targetAttribute: RiderAttribute | 'NEUTRAL';
   scalingStat: ScalingStatSource;
   skillMultiplierPct: number;
   hybridSecondaryStat: 'NONE' | ScalingStatSource;
@@ -101,8 +101,8 @@ const DEFAULT_CUSTOM_VALUES: CustomLabValues = {
   targetCurrentHp: 500,
   targetMaxHp: 1000,
   targetShield: 200,
-  attackerElement: 'FIRE',
-  targetElement: 'WIND',
+  attackerAttribute: 'FORCE',
+  targetAttribute: 'NATURE',
   scalingStat: 'ATK',
   skillMultiplierPct: 500,
   hybridSecondaryStat: 'NONE',
@@ -195,10 +195,10 @@ export const DamageLabModal = memo(function DamageLabModal({
     } satisfies CombatStats;
   }, [attackerLevel, attackerRider, resolvedForm]);
 
-  const resolvedAttackerElement = useMemo(() => {
+  const resolvedAttackerAttribute = useMemo(() => {
     return resolvedForm
-      ? resolveEffectiveFormTraits(attackerRider, resolvedForm).element
-      : attackerRider.element;
+      ? resolveEffectiveFormTraits(attackerRider, resolvedForm).attribute
+      : attackerRider.attribute;
   }, [attackerRider, resolvedForm]);
 
   const resolvedSkills = useMemo(
@@ -235,13 +235,14 @@ export const DamageLabModal = memo(function DamageLabModal({
     multiRequest: MultiHitDamageRequest;
   } => {
     const v = { ...custom, ...overrideValues };
-    const atkEl = v.attackerElement === 'NEUTRAL' ? null : v.attackerElement;
-    const tgtEl = v.targetElement === 'NEUTRAL' ? null : v.targetElement;
+    const atkAttr = v.attackerAttribute === 'NEUTRAL' ? null : v.attackerAttribute;
+    const tgtAttr = v.targetAttribute === 'NEUTRAL' ? null : v.targetAttribute;
 
     const attacker: DamageUnitSnapshot = {
       battleUnitId: 'lab_custom_attacker',
       side: 'player',
-      element: atkEl,
+      attribute: atkAttr,
+      element: atkAttr,
       effectiveStats: {
         hp: Math.max(1, v.attackerMaxHp),
         attack: v.attackerAtk,
@@ -263,7 +264,8 @@ export const DamageLabModal = memo(function DamageLabModal({
     const target: DamageUnitSnapshot = {
       battleUnitId: 'lab_custom_target',
       side: 'enemy',
-      element: tgtEl,
+      attribute: tgtAttr,
+      element: tgtAttr,
       effectiveStats: {
         hp: Math.max(1, v.targetMaxHp),
         attack: 100,
@@ -419,7 +421,8 @@ export const DamageLabModal = memo(function DamageLabModal({
     const attackerSnap: DamageUnitSnapshot = {
       battleUnitId: `lab_rider_${attackerRider.id}`,
       side: 'player',
-      element: resolvedAttackerElement,
+      attribute: resolvedAttackerAttribute,
+      element: resolvedAttackerAttribute,
       effectiveStats: resolvedAttackerStats,
       maxHp: Math.round(resolvedAttackerStats.hp),
       currentHp: Math.round(resolvedAttackerStats.hp),
@@ -430,7 +433,8 @@ export const DamageLabModal = memo(function DamageLabModal({
     const targetSnap: DamageUnitSnapshot = {
       battleUnitId: liveTarget.battleUnitId,
       side: liveTarget.side,
-      element: liveTarget.element,
+      attribute: liveTarget.attribute ?? liveTarget.element,
+      element: liveTarget.attribute ?? liveTarget.element,
       effectiveStats: liveTarget.effectiveStats,
       maxHp: liveTarget.maxHp,
       currentHp: getUnitCurrentHp(liveTarget),
@@ -493,7 +497,8 @@ export const DamageLabModal = memo(function DamageLabModal({
           ...sessionAttacker,
           riderId: attackerRider.id,
           displayName: attackerRider.name,
-          element: resolvedAttackerElement,
+          attribute: resolvedAttackerAttribute,
+          element: resolvedAttackerAttribute,
           effectiveStats: resolvedAttackerStats,
         },
         ...labSession.playerUnits.slice(1),
@@ -714,38 +719,38 @@ export const DamageLabModal = memo(function DamageLabModal({
                     />
                   </label>
                   <label className="damage-lab-field">
-                    <span>Attacker Element</span>
+                    <span>Attacker Attribute</span>
                     <select
-                      value={custom.attackerElement}
+                      value={custom.attackerAttribute}
                       onChange={(e) =>
                         setCustom((p) => ({
                           ...p,
-                          attackerElement: e.target.value as ElementId | 'NEUTRAL',
+                          attackerAttribute: e.target.value as RiderAttribute | 'NEUTRAL',
                         }))
                       }
                     >
-                      {ELEMENT_ORDER.map((el) => (
-                        <option key={el} value={el}>
-                          {el}
+                      {ATTRIBUTE_ORDER.map((attr) => (
+                        <option key={attr} value={attr}>
+                          {attr}
                         </option>
                       ))}
                       <option value="NEUTRAL">NEUTRAL</option>
                     </select>
                   </label>
                   <label className="damage-lab-field">
-                    <span>Target Element</span>
+                    <span>Target Attribute</span>
                     <select
-                      value={custom.targetElement}
+                      value={custom.targetAttribute}
                       onChange={(e) =>
                         setCustom((p) => ({
                           ...p,
-                          targetElement: e.target.value as ElementId | 'NEUTRAL',
+                          targetAttribute: e.target.value as RiderAttribute | 'NEUTRAL',
                         }))
                       }
                     >
-                      {ELEMENT_ORDER.map((el) => (
-                        <option key={el} value={el}>
-                          {el}
+                      {ATTRIBUTE_ORDER.map((attr) => (
+                        <option key={attr} value={attr}>
+                          {attr}
                         </option>
                       ))}
                       <option value="NEUTRAL">NEUTRAL</option>
@@ -955,7 +960,7 @@ export const DamageLabModal = memo(function DamageLabModal({
                     >
                       {RIDER_DATABASE.map((r) => (
                         <option key={r.id} value={r.id}>
-                          #{String(r.eraIndex).padStart(2, '0')} {r.name} ({r.element} · {r.class})
+                          #{String(r.eraIndex).padStart(2, '0')} {r.name} ({r.attribute} · {r.class})
                         </option>
                       ))}
                     </select>
@@ -1009,7 +1014,7 @@ export const DamageLabModal = memo(function DamageLabModal({
                 {/* Resolved Rider Stats Summary */}
                 <div className="damage-lab-info-box">
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#E8E9ED]">
-                    <span>Elem: <strong className="text-[#D4B477]">{resolvedAttackerElement}</strong></span>
+                    <span>Attr: <strong className="text-[#D4B477]">{resolvedAttackerAttribute}</strong></span>
                     <span>HP: <strong>{resolvedAttackerStats.hp}</strong></span>
                     <span>ATK: <strong>{resolvedAttackerStats.attack}</strong></span>
                     <span>DEF: <strong>{resolvedAttackerStats.defense}</strong></span>
@@ -1310,9 +1315,9 @@ export const DamageLabModal = memo(function DamageLabModal({
                     </span>
                   </div>
                   <div className="damage-lab-kv-row">
-                    <span>ELEMENT MULTIPLIER</span>
+                    <span>ATTRIBUTE MULTIPLIER</span>
                     <span className="tabular-nums text-[#E8E9ED]">
-                      {primaryHit.elementMultiplier.toFixed(2)} ({primaryHit.elementRelationship.toUpperCase()})
+                      {primaryHit.attributeMultiplier.toFixed(2)} ({primaryHit.attributeRelationship.toUpperCase()})
                     </span>
                   </div>
 

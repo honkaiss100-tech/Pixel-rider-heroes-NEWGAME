@@ -207,6 +207,46 @@ export const BATTLE_SPRITE_GROUND_ANCHORS: Readonly<Record<string, BattleSpriteG
     stanceWidth: 0.4902,
     bodyWidth: 0.4,
   },
+  heisei_06_hibiki: {
+    anchorX: 0.499,
+    anchorY: 0.90625,
+    visibleBodyHeight: 0.7871,
+    headTopY: 0.1211,
+    stanceWidth: 0.4766,
+    bodyWidth: 0.36,
+  },
+  heisei_07_kabuto: {
+    anchorX: 0.5,
+    anchorY: 0.90625,
+    visibleBodyHeight: 0.8164,
+    headTopY: 0.0918,
+    stanceWidth: 0.1816,
+    bodyWidth: 0.25,
+  },
+  heisei_08_den_o: {
+    anchorX: 0.5,
+    anchorY: 0.90625,
+    visibleBodyHeight: 0.8066,
+    headTopY: 0.1016,
+    stanceWidth: 0.4785,
+    bodyWidth: 0.46,
+  },
+  heisei_09_kiva: {
+    anchorX: 0.5,
+    anchorY: 0.90625,
+    visibleBodyHeight: 0.7871,
+    headTopY: 0.1211,
+    stanceWidth: 0.4785,
+    bodyWidth: 0.4,
+  },
+  heisei_10_decade: {
+    anchorX: 0.499,
+    anchorY: 0.90625,
+    visibleBodyHeight: 0.7969,
+    headTopY: 0.1113,
+    stanceWidth: 0.4805,
+    bodyWidth: 0.46,
+  },
 };
 
 export const DEFAULT_GROUND_ANCHOR: BattleSpriteGroundAnchor = {
@@ -462,6 +502,11 @@ export const FULL_ART_PORTRAIT_FOCUS: Readonly<Record<string, string>> = {
   heisei_03_ryuki: '50% 5%',
   heisei_04_faiz: '50% 5%',
   heisei_05_blade: '50% 4%',
+  heisei_06_hibiki: '68% 8%',
+  heisei_07_kabuto: '54% 8%',
+  heisei_08_den_o: '52% 10%',
+  heisei_09_kiva: '40% 8%',
+  heisei_10_decade: '45% 8%',
 };
 
 /** Future status-effect icon container contract (rendered empty in Phase 04.1.1). */

@@ -5,8 +5,8 @@
 
 import { memo, useEffect, useState } from 'react';
 import {
+  ATTRIBUTES,
   BATTLE_SPRITE_SCALE_POLICY,
-  ELEMENTS,
   getRiderById,
   resolveRiderBattleSprite,
 } from './riderDatabase';
@@ -147,6 +147,11 @@ function BattleSpriteBase({
         naturalHeight: null,
       };
       setLoadState(next);
+      if (import.meta.env.DEV) {
+        console.warn(
+          `[BattleSprite] Missing sprite asset for rider="${riderId}" form="${formId ?? 'base'}" state="${animationState}".`
+        );
+      }
       onAssetReport?.({
         status: 'missing',
         assetPath: null,
@@ -180,7 +185,7 @@ function BattleSpriteBase({
   const anchorY = metadata?.anchorY ?? BATTLE_SPRITE_SCALE_POLICY.anchorY;
   const canvasPx = Math.round(baseSize * scale);
   const shouldMirror = facing === 'left';
-  const accentColor = rider ? ELEMENTS[rider.element].color : '#9299A6';
+  const accentColor = rider ? ATTRIBUTES[rider.attribute].color : '#9299A6';
   const isUnavailable = !assetPath || effectiveStatus === 'error';
 
   const contentRectStyle =
@@ -244,6 +249,11 @@ function BattleSpriteBase({
                 naturalHeight: null,
               };
               setLoadState(next);
+              if (import.meta.env.DEV) {
+                console.warn(
+                  `[BattleSprite] Failed to load sprite asset "${assetPath}" for rider="${riderId}" form="${formId ?? 'base'}".`
+                );
+              }
               onAssetReport?.({
                 status: 'error',
                 assetPath,

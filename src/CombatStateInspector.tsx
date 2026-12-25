@@ -14,6 +14,8 @@ import { selectActionOrderEntries } from './combat/simulation';
 import type { CombatSimulationDriver } from './combat/simulation';
 import { previewSideTargetProbabilities } from './combat/targeting';
 import { BATTLE_LAYER_Z_INDEX } from './battleData';
+import AttributeLabModal from './AttributeLabModal';
+import Batch02InspectorModal from './Batch02InspectorModal';
 import DamageLabModal from './DamageLabModal';
 import TargetingLabModal from './TargetingLabModal';
 
@@ -130,6 +132,8 @@ export const CombatStateInspector = memo(function CombatStateInspector({
 }: CombatStateInspectorProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<InspectorTab>('timing');
+  const [attributeLabOpen, setAttributeLabOpen] = useState(false);
+  const [batch02Open, setBatch02Open] = useState(false);
   const [damageLabOpen, setDamageLabOpen] = useState(false);
   const [targetingLabOpen, setTargetingLabOpen] = useState(false);
   const [liveSession, setLiveSession] = useState<CombatSession>(session);
@@ -191,6 +195,22 @@ export const CombatStateInspector = memo(function CombatStateInspector({
             DEV COMBAT INSPECTOR
           </span>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setAttributeLabOpen(true)}
+              className="combat-inspector-btn border-[#22C55E] text-[#22C55E]"
+              title="Open Phase 03.4.2-C Developer Attribute Lab"
+            >
+              ATTR LAB
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatch02Open(true)}
+              className="combat-inspector-btn border-[#EAB308] text-[#EAB308]"
+              title="Open Phase 03.4.3 Batch 02 Developer Inspector"
+            >
+              BATCH 02
+            </button>
             <button
               type="button"
               onClick={() => setTargetingLabOpen(true)}
@@ -459,6 +479,12 @@ export const CombatStateInspector = memo(function CombatStateInspector({
           sourceSession={current}
           onClose={() => setDamageLabOpen(false)}
         />
+      )}
+      {attributeLabOpen && (
+        <AttributeLabModal onClose={() => setAttributeLabOpen(false)} />
+      )}
+      {batch02Open && (
+        <Batch02InspectorModal onClose={() => setBatch02Open(false)} />
       )}
       {targetingLabOpen && (
         <TargetingLabModal onClose={() => setTargetingLabOpen(false)} />

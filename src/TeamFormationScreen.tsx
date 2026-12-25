@@ -5,9 +5,9 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ATTRIBUTES,
+  ATTRIBUTE_ORDER,
   CLASS_ORDER,
-  ELEMENTS,
-  ELEMENT_ORDER,
   RARITIES,
   RARITY_ORDER,
   RIDER_BY_ID,
@@ -15,12 +15,13 @@ import {
   RIDER_DATABASE,
   getRaritySortPriority,
   getRiderById,
+  migrateAttributeFilter,
   resolveEffectiveFormTraits,
 } from './riderDatabase';
 import type {
-  ElementId,
   PlayerRosterSaveData,
   RarityId,
+  RiderAttribute,
   RiderClassId,
   RiderDefinition,
 } from './riderDatabase';
@@ -32,7 +33,8 @@ import {
 } from './battleData';
 import { BattleSprite } from './BattleSprite';
 import { RarityFrame } from './RarityFrame';
-import { PixelClassIcon, PixelElementIcon, PixelLockIcon } from './RiderCard';
+import { AttributeIcon } from './AttributeIcon';
+import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import {
   MAX_PRESET_NAME_LENGTH,
   TEAM_POSITION_META,
@@ -145,7 +147,7 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
     setImgFailed(false);
   }, [artSrc]);
 
-  const elementMeta = effective ? ELEMENTS[effective.element] : null;
+  const attributeMeta = effective ? ATTRIBUTES[effective.attribute] : null;
   const classMeta = effective ? RIDER_CLASSES[effective.riderClass] : null;
   const rarityMeta = rider?.rarity ? RARITIES[rider.rarity] : null;
   const isInvalid = Boolean(member && (!rider || !record));
@@ -174,12 +176,12 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
       }
       aria-pressed={selected}
     >
-      {/* Subtle element-tinted background accent (occupied only) */}
-      {elementMeta && (
+      {/* Subtle attribute-tinted background accent (occupied only) */}
+      {attributeMeta && (
         <div
           className="tf-slot-element-bg"
           style={{
-            backgroundImage: `radial-gradient(ellipse 85% 60% at 50% 35%, ${elementMeta.color}28 0%, transparent 74%)`,
+            backgroundImage: `radial-gradient(ellipse 85% 60% at 50% 35%, ${attributeMeta.color}28 0%, transparent 74%)`,
           }}
           aria-hidden="true"
         />
@@ -208,7 +210,7 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
       </div>
 
       {/* Main content */}
-      {member && rider && effective && elementMeta && classMeta && record ? (
+      {member && rider && effective && attributeMeta && classMeta && record ? (
         <>
           <div className="tf-slot-art-wrap">
             {artSrc && !imgFailed ? (
@@ -232,10 +234,10 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
               <div className="flex min-w-0 items-center gap-1">
                 <span
                   className="tf-meta-chip"
-                  style={{ borderColor: `${elementMeta.color}88` }}
-                  title={elementMeta.displayName}
+                  style={{ borderColor: `${attributeMeta.color}88` }}
+                  title={attributeMeta.displayName}
                 >
-                  <PixelElementIcon element={effective.element} className="h-3 w-3" />
+                  <AttributeIcon attribute={effective.attribute} size="xs" />
                 </span>
                 <span className="tf-meta-chip" title={classMeta.displayName}>
                   <PixelClassIcon riderClass={effective.riderClass} className="h-3 w-3" />
@@ -490,14 +492,14 @@ const FormationPreviewPanel = memo(function FormationPreviewPanel({
         </div>
 
         <div className="mt-1.5 flex min-h-[16px] flex-wrap items-center gap-1.5 border-t border-[#303642]/70 pt-1.5">
-          {composition.activeElements.length > 0 ? (
-            composition.activeElements.map(({ element, count }) => (
+          {composition.activeAttributes.length > 0 ? (
+            composition.activeAttributes.map(({ attribute, count }) => (
               <span
-                key={element}
+                key={attribute}
                 className="inline-flex items-center gap-0.5 text-[9px] text-[#E8E9ED] tabular-nums"
-                title={ELEMENTS[element].displayName}
+                title={ATTRIBUTES[attribute].displayName}
               >
-                <PixelElementIcon element={element} className="h-3 w-3" />×{count}
+                <AttributeIcon attribute={attribute} size="xs" />×{count}
               </span>
             ))
           ) : (
@@ -528,7 +530,7 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
   const owned = isRiderOwned(rider.id, roster);
   const record = owned ? getOwnedRiderRecord(rider.id, roster) : null;
   const portraitSrc = rider.assets.portrait ?? rider.assets.fullArt;
-  const elemColor = ELEMENTS[rider.element].color;
+  const attrColor = ATTRIBUTES[rider.attribute].color;
 
   return (
     <button
@@ -541,7 +543,7 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
       className={`tf-coll-tile ${assignedPos ? 'tf-coll-tile-assigned' : ''} ${
         !owned ? 'tf-coll-tile-locked' : ''
       }`}
-      aria-label={`${rider.name}, ${ELEMENTS[rider.element].displayName}, ${
+      aria-label={`${rider.name}, ${ATTRIBUTES[rider.attribute].displayName}, ${
         RIDER_CLASSES[rider.class].displayName
       }${owned && record ? `, Level ${record.level}` : ', Locked'}${
         assignedPos ? `, Assigned at ${assignedPos}` : ''
@@ -557,7 +559,7 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
         <div
           className="tf-coll-bg"
           style={{
-            backgroundImage: `radial-gradient(ellipse 90% 60% at 50% 25%, ${elemColor}22 0%, transparent 72%)`,
+            backgroundImage: `radial-gradient(ellipse 90% 60% at 50% 25%, ${attrColor}22 0%, transparent 72%)`,
           }}
           aria-hidden="true"
         />
@@ -580,9 +582,9 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
           )}
         </div>
 
-        {/* Element & Class micro icons */}
+        {/* Attribute & Class micro icons */}
         <span className="tf-coll-el-icon">
-          <PixelElementIcon element={rider.element} className="h-2.5 w-2.5" />
+          <AttributeIcon attribute={rider.attribute} size="xs" />
         </span>
         <span className="tf-coll-cls-icon">
           <PixelClassIcon riderClass={rider.class} className="h-2.5 w-2.5" />
@@ -635,7 +637,7 @@ export default function TeamFormationScreen({
   onStartBattle,
 }: TeamFormationScreenProps) {
   const [selectedPosition, setSelectedPosition] = useState<TeamPosition>('P1');
-  const [elementFilter, setElementFilter] = useState<'ALL' | ElementId>('ALL');
+  const [attributeFilter, setAttributeFilter] = useState<'ALL' | RiderAttribute>('ALL');
   const [classFilter, setClassFilter] = useState<'ALL' | RiderClassId>('ALL');
   const [rarityFilter, setRarityFilter] = useState<'ALL' | RarityId>('ALL');
   const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('OWNED');
@@ -670,7 +672,8 @@ export default function TeamFormationScreen({
     return RIDER_DATABASE.filter((rider) => {
       const owned = isRiderOwned(rider.id, roster);
       if (ownershipFilter === 'OWNED' && !owned) return false;
-      if (elementFilter !== 'ALL' && rider.element !== elementFilter) return false;
+      const normalizedAttrFilter = migrateAttributeFilter(attributeFilter);
+      if (normalizedAttrFilter !== 'ALL' && rider.attribute !== normalizedAttrFilter) return false;
       if (classFilter !== 'ALL' && rider.class !== classFilter) return false;
       if (rarityFilter !== 'ALL' && rider.rarity !== rarityFilter) return false;
       return true;
@@ -683,7 +686,7 @@ export default function TeamFormationScreen({
       if (rarDiff !== 0) return rarDiff;
       return a.eraIndex - b.eraIndex;
     });
-  }, [classFilter, elementFilter, ownershipFilter, rarityFilter, roster]);
+  }, [attributeFilter, classFilter, ownershipFilter, rarityFilter, roster]);
 
   // Brief auto-clearing status toast
   useEffect(() => {
@@ -956,29 +959,29 @@ export default function TeamFormationScreen({
 
           <span className="tf-filter-sep" aria-hidden="true" />
 
-          {/* Element filter */}
+          {/* Attribute filter */}
           <div className="tf-filter-group">
             <button
               type="button"
               className={`tf-chip-btn ${
-                elementFilter === 'ALL' ? 'tf-chip-btn-active' : ''
+                attributeFilter === 'ALL' ? 'tf-chip-btn-active' : ''
               }`}
-              onClick={() => setElementFilter('ALL')}
+              onClick={() => setAttributeFilter('ALL')}
             >
-              EL:ALL
+              ATTR:ALL
             </button>
-            {ELEMENT_ORDER.map((el) => (
+            {ATTRIBUTE_ORDER.map((attr) => (
               <button
-                key={el}
+                key={attr}
                 type="button"
-                aria-label={`Filter ${ELEMENTS[el].displayName}`}
-                title={ELEMENTS[el].displayName}
+                aria-label={`Filter ${ATTRIBUTES[attr].displayName}`}
+                title={ATTRIBUTES[attr].displayName}
                 className={`tf-icon-filter-btn ${
-                  elementFilter === el ? 'tf-chip-btn-active' : ''
+                  attributeFilter === attr ? 'tf-chip-btn-active' : ''
                 }`}
-                onClick={() => setElementFilter(elementFilter === el ? 'ALL' : el)}
+                onClick={() => setAttributeFilter(attributeFilter === attr ? 'ALL' : attr)}
               >
-                <PixelElementIcon element={el} className="h-3 w-3" />
+                <AttributeIcon attribute={attr} size="xs" />
               </button>
             ))}
           </div>

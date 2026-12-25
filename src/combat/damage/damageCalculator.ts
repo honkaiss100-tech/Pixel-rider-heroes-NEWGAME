@@ -35,7 +35,7 @@ import {
 } from './damageConfig';
 import { resolveCriticalAndBlock } from './criticalBlockResolver';
 import { resolveDamageModifiers } from './damageModifierResolver';
-import { isValidElementOrNull, resolveElementRelationship } from './elementResolver';
+import { isValidAttributeOrNull, resolveAttributeRelationship } from './elementResolver';
 import type {
   CombatFeedbackCategory,
   CombatRandomSource,
@@ -78,7 +78,8 @@ export function createDamageUnitSnapshot(unit: CombatUnit): DamageUnitSnapshot {
   return {
     battleUnitId: unit.battleUnitId,
     side: unit.side,
-    element: unit.element,
+    attribute: unit.attribute ?? unit.element,
+    element: unit.attribute ?? unit.element,
     effectiveStats: unit.effectiveStats,
     maxHp: getUnitMaxHp(unit),
     currentHp: getUnitCurrentHp(unit),
@@ -179,8 +180,10 @@ export function deriveCombatFeedbackCategories(params: {
   }
 
   if (params.elementRelationship === 'advantage') {
+    categories.push('ATTRIBUTE_ADVANTAGE');
     categories.push('ELEMENT_ADVANTAGE');
   } else if (params.elementRelationship === 'disadvantage') {
+    categories.push('ATTRIBUTE_DISADVANTAGE');
     categories.push('ELEMENT_DISADVANTAGE');
   }
 
@@ -315,18 +318,20 @@ export function calculateDamage(
     };
   }
 
-  if (!isValidElementOrNull(attacker.element)) {
+  const resolvedAttackerAttribute = attacker.attribute !== undefined ? attacker.attribute : attacker.element;
+  const resolvedTargetAttribute = target.attribute !== undefined ? target.attribute : target.element;
+  if (!isValidAttributeOrNull(resolvedAttackerAttribute)) {
     return {
       ok: false,
-      errorCode: 'INVALID_ELEMENT',
-      message: `Unknown attacker element "${String(attacker.element)}".`,
+      errorCode: 'INVALID_ATTRIBUTE',
+      message: `Unknown attacker attribute "${String(resolvedAttackerAttribute)}".`,
     };
   }
-  if (!isValidElementOrNull(target.element)) {
+  if (!isValidAttributeOrNull(resolvedTargetAttribute)) {
     return {
       ok: false,
-      errorCode: 'INVALID_ELEMENT',
-      message: `Unknown target element "${String(target.element)}".`,
+      errorCode: 'INVALID_ATTRIBUTE',
+      message: `Unknown target attribute "${String(resolvedTargetAttribute)}".`,
     };
   }
 
@@ -457,12 +462,15 @@ export function calculateDamage(
       (DAMAGE_CONFIG.defenseConstant + effectiveDefense);
   }
 
-  // Stage 6: Element Relationship
-  const elementResolution = resolveElementRelationship(
-    attacker.element,
-    target.element,
+  // Stage 6: Attribute Relationship (single centralized 5×5 matrix lookup)
+  const elementResolution = resolveAttributeRelationship(
+    resolvedAttackerAttribute,
+    resolvedTargetAttribute,
     request.damageType,
-    { enableElementForDot: request.enableElementForDot }
+    {
+      enableAttributeForDot: request.enableAttributeForDot,
+      enableElementForDot: request.enableElementForDot,
+    }
   );
 
   // Stage 7–8: Independent Critical Hit & Block
@@ -567,10 +575,14 @@ export function calculateDamage(
       defensePenetration,
       effectiveDefense,
       defenseMultiplier,
-      attackerElement: attacker.element,
-      targetElement: target.element,
-      elementMultiplier: elementResolution.elementMultiplier,
-      elementRelationship: elementResolution.elementRelationship,
+      attackerAttribute: resolvedAttackerAttribute,
+      targetAttribute: resolvedTargetAttribute,
+      attributeMultiplier: elementResolution.attributeMultiplier,
+      attributeRelationship: elementResolution.attributeRelationship,
+      attackerElement: resolvedAttackerAttribute,
+      targetElement: resolvedTargetAttribute,
+      elementMultiplier: elementResolution.attributeMultiplier,
+      elementRelationship: elementResolution.attributeRelationship,
       effectiveCritRate: critBlockResult.effectiveCritRate,
       effectiveCritDamage: critBlockResult.effectiveCritDamage,
       isCritical: critBlockResult.isCritical,

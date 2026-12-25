@@ -5,10 +5,10 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import {
+  ATTRIBUTES,
   BATTLE_ANIMATION_STATES,
   BATTLE_SPRITE_SCALE_POLICY,
   BATCH_01_BATTLE_RIDER_IDS,
-  ELEMENTS,
   RIDER_BY_ID,
   RIDER_CLASSES,
   getRiderBaseForm,
@@ -297,8 +297,8 @@ export default function BattleSpriteLabScreen({
                       <span>·</span>
                       <span className="text-[#D4B477]">{rider.rarity ?? 'TBD'}</span>
                       <span>·</span>
-                      <span style={{ color: ELEMENTS[rider.element].color }}>
-                        {ELEMENTS[rider.element].displayName}
+                      <span style={{ color: ATTRIBUTES[rider.attribute].color }}>
+                        {ATTRIBUTES[rider.attribute].displayName}
                       </span>
                       <span>·</span>
                       <span>{RIDER_CLASSES[rider.class].displayName}</span>
