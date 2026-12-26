@@ -4,7 +4,7 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Phase 03.5.3-C1
+ * PIXEL RIDER HEROES — Phase 03.5.3-C1 / C2
  * Lightweight Hybrid Rider Awakening — Centralized Database & PvE/PvP-Ready Resolver.
  *
  * Batch 01 (V1.0): 5 Heisei Riders × 5 cumulative Awakening tiers = 25 declarative definitions.
@@ -14,10 +14,19 @@
  *   4. Kamen Rider Faiz  (heisei_04_faiz)
  *   5. Kamen Rider Blade (heisei_05_blade)
  *
+ * Batch 02 (V1.0): 5 Heisei Riders × 5 cumulative Awakening tiers = 25 declarative definitions.
+ *   6. Kamen Rider Hibiki (heisei_06_hibiki)
+ *   7. Kamen Rider Kabuto (heisei_07_kabuto)
+ *   8. Kamen Rider Den-O  (heisei_08_den_o)
+ *   9. Kamen Rider Kiva   (heisei_09_kiva)
+ *  10. Kamen Rider Decade (heisei_10_decade)
+ *
+ * Combined total: 10 Riders × 5 tiers = 50 declarative definitions.
+ *
  * Strict architectural guarantees:
  *  - Pure declarative data ONLY (zero executable functions, zero per-Rider scripts).
- *  - All Batch 01 records carry `implementationStatus: 'DEFINED'` (combat execution pending).
- *  - `resolveEligibleAwakeningAbilitiesForBattle` returns ONLY `IMPLEMENTED` records ([] in C1).
+ *  - All Batch 01 & Batch 02 records carry `implementationStatus: 'DEFINED'` (combat execution pending).
+ *  - `resolveEligibleAwakeningAbilitiesForBattle` returns ONLY `IMPLEMENTED` records ([] in C1/C2).
  *  - Zero mutation of original `SKILL_DATABASE` records or persistent player save data.
  *  - Single shared database supporting optional future mode-specific overrides (PvE / PvP).
  */
@@ -26,7 +35,7 @@ import {
   normalizeStarLevelValue,
   resolveCanonicalRiderId,
 } from '../riderDatabase';
-import { BATCH_01_SKILL_IDS } from '../skillDatabase';
+import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS } from '../skillDatabase';
 import type { PassiveTriggerType, SkillEffectType } from '../skillDatabase';
 
 export const AWAKENING_RULES_VERSION = '1.0.0' as const;
@@ -62,7 +71,8 @@ export type AwakeningResolutionMode =
   | 'CONDITIONAL_STAT_MODIFIER'
   | 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER'
   | 'TRIGGER_EFFECT_ENHANCEMENT'
-  | 'TRIGGER_ADDITIONAL_SHIELD';
+  | 'TRIGGER_ADDITIONAL_SHIELD'
+  | 'AURA_PARAM_REPLACEMENT';
 
 export type AwakeningGameMode =
   | 'pve'
@@ -126,6 +136,8 @@ export interface AwakeningAbilityDefinition {
   /** Optional explicit Form scope for future Form-specific Awakening enhancements. */
   readonly formId?: string | null;
   readonly targetSkillId?: string | null;
+  /** Optional additional affected skills when one Awakening modifies multiple skills (e.g. Kiva Vampire’s Curse). */
+  readonly additionalTargetSkillIds?: readonly string[];
   readonly triggerType?: PassiveTriggerType | null;
   readonly effectType?: SkillEffectType | null;
   readonly conditionParameters?: AwakeningParameterMap;
@@ -943,13 +955,933 @@ export const AWAKENING_BATCH_01: readonly AwakeningAbilityDefinition[] = Object.
   },
 ]);
 
+// =============================================================================
+// BATCH 02 — 5 RIDERS × 5 AWAKENING ABILITIES = 25 DECLARATIVE DEFINITIONS
+// =============================================================================
+
+export const AWAKENING_BATCH_02: readonly AwakeningAbilityDefinition[] = Object.freeze([
+  // ---------------------------------------------------------------------------
+  // 06. KAMEN RIDER HIBIKI (SR · MYSTIC · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_06_hibiki_01_resonant_strike',
+    collectibleId: 'heisei_06_hibiki',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Resonant Strike',
+    description:
+      'Increases Ongekibou Strike damage multiplier from 100% ATK to 115% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.hibiki.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.15,
+      multiplierPercent: 115,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '115% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_06_hibiki_02_healing_rhythm',
+    collectibleId: 'heisei_06_hibiki',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Healing Rhythm',
+    description:
+      'Increases Purifying Resonance healing applied to all living allies (including Hibiki) from 15% to 18% of Hibiki’s Max HP. Preserves 25s cooldown, ally targeting, Healing Bonus calculations, and no-revive rule.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.hibiki.activeSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      noRevive: true,
+      preservesCooldownSeconds: 25,
+      preservesHealingBonusCalculation: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.15,
+      scalingMultiplier: 0.18,
+      healMaxHpPercent: 18,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Heal', original: '15% Max HP', awakened: '18% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_06_hibiki_03_pure_resonance',
+    collectibleId: 'heisei_06_hibiki',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Pure Resonance',
+    description:
+      'Increases Hibiki’s personal Healing Bonus from +20 to +25 percentage points (replaces original value). Applies only to Hibiki’s outgoing healing.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.hibiki.passiveSkill,
+    triggerType: 'WHILE_SOURCE_ALIVE',
+    effectType: 'MODIFY_STAT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      personalOnly: true,
+      excludesAllyHealingAbilities: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'HEALING_BONUS',
+      unit: 'PERCENT_POINTS',
+      originalHealingBonusPoints: 20,
+      healingBonusPoints: 25,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Healing Bonus', original: '+20 pts', awakened: '+25 pts' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_06_hibiki_04_sacred_rhythm',
+    collectibleId: 'heisei_06_hibiki',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Sacred Rhythm',
+    description:
+      'Increases Ongeki Da: Bakuretsu Kyoda team DEF buff from +25% to +30% DEF. Preserves 10s duration, 200% ATK area damage, 70s cooldown, and ally targeting (no second DEF buff).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.hibiki.ultimateSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDurationSeconds: 10,
+      preservesDamageMultiplier: 2.0,
+      preservesCooldownSeconds: 70,
+      preservesAllyTargeting: true,
+      noSecondDefBuff: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'DEF_UP',
+      modifierCategory: 'DEF_UP',
+      originalDefBonusPercent: 25,
+      defBonusPercent: 30,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team DEF Buff', original: '+25% DEF (10s)', awakened: '+30% DEF (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_06_hibiki_05_onis_blessing',
+    collectibleId: 'heisei_06_hibiki',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Oni’s Blessing',
+    description:
+      'Purifying Resonance grants an additional 5% of Hibiki’s Max HP base healing to living allies below 50% HP immediately before healing resolves (18% normal / 23% low-HP before Healing Bonus). No revive, recursion, shield conversion, or cooldown reduction.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'TRIGGER_EFFECT_ENHANCEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.hibiki.activeSkill,
+    triggerType: 'ON_HP_THRESHOLD',
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      hpBelowPercent: 50,
+      evaluateBeforeHealingPerRecipient: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      noRevive: true,
+      noSeparateHealingCast: true,
+      noRecursiveTrigger: true,
+      noExcessShieldConversion: true,
+      noCooldownReduction: true,
+      appliesHealingBonusToCombinedAmount: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      baseHealMaxHpPercentAt5Stars: 18,
+      additionalLowHpHealMaxHpPercent: 5,
+      additionalLowHpScalingMultiplier: 0.05,
+      totalLowHpBaseHealMaxHpPercent: 23,
+      totalLowHpBaseScalingMultiplier: 0.23,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Heal (<50% HP Ally)', original: '18% Max HP', awakened: '23% Max HP (+5%)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 07. KAMEN RIDER KABUTO (SSR · NATURE · DPS)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_07_kabuto_01_perfect_strike',
+    collectibleId: 'heisei_07_kabuto',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Perfect Strike',
+    description:
+      'Increases Rider Punch damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kabuto.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_07_kabuto_02_hyper_acceleration',
+    collectibleId: 'heisei_07_kabuto',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Hyper Acceleration',
+    description:
+      'Increases Clock Up SPD buff duration from 8s to 10s. Preserves +40% SPD bonus, 220% ATK damage multiplier, 25s cooldown, and buff lifecycle (no second speed buff).',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'STATUS_DURATION_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kabuto.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesSpdBonusPercent: 40,
+      preservesDamageMultiplier: 2.2,
+      preservesCooldownSeconds: 25,
+      noSecondSpeedBuff: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SPD_UP',
+      modifierCategory: 'SPD_UP',
+      spdBonusPercent: 40,
+      originalDurationSeconds: 8,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Clock Up Duration', original: '8s (+40% SPD)', awakened: '10s (+40% SPD)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_07_kabuto_03_heavenly_supremacy',
+    collectibleId: 'heisei_07_kabuto',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Heavenly Supremacy',
+    description:
+      'Increases Walking the Path of Heaven conditional Direct Damage bonus against strictly slower enemies (effective SPD > target effective SPD) from 20% to 25%. Equal SPD excluded; excludes DoT.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kabuto.passiveSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiresStrictlyHigherEffectiveSpd: true,
+      equalSpdExcluded: true,
+      directDamageOnly: true,
+      excludesDamageOverTime: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'DAMAGE_DEALT',
+      originalConditionalDamageBonusPercent: 20,
+      conditionalDamageBonusPercent: 25,
+      damageBonusFraction: 0.25,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Direct DMG vs Slower', original: '+20%', awakened: '+25%' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_07_kabuto_04_beyond_time',
+    collectibleId: 'heisei_07_kabuto',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Beyond Time',
+    description:
+      'Increases Rider Kick self Action Advance from 30% to 35% of the resolved full Action Interval. Preserves 480% ATK multiplier and 65s cooldown; not a SPD bonus, no extra turn, no interrupt.',
+    awakeningCategory: 'ACTION_TIMING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kabuto.ultimateSkill,
+    triggerType: null,
+    effectType: 'ACTION_ADVANCE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      basedOnFullActionInterval: true,
+      preservesDamageMultiplier: 4.8,
+      preservesCooldownSeconds: 65,
+      notSpdIncrease: true,
+      noExtraAction: true,
+      noInterrupt: true,
+      clampRemainingTimeAtZero: true,
+    }),
+    effectParameters: Object.freeze({
+      originalActionAdvanceFraction: 0.3,
+      actionAdvanceFraction: 0.35,
+      originalActionAdvancePercent: 30,
+      actionAdvancePercent: 35,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Action Advance', original: '30% Interval', awakened: '35% Interval' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_07_kabuto_05_the_man_who_rules_everything',
+    collectibleId: 'heisei_07_kabuto',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'The Man Who Rules Everything',
+    description:
+      'While the existing Clock Up buff is active, increases Kabuto’s Direct Damage Dealt by 10%. Excludes DoT; non-stacking, no extra attacks/SPD/Action Advance, expires with Clock Up (no independent timer), and non-retroactive on the initial Clock Up cast.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kabuto.activeSkill,
+    triggerType: 'ON_DAMAGE_DEALT',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      requiresActiveStatusId: 'SPD_UP',
+      linkedStatusLifecycle: 'Clock Up',
+      noIndependentTimer: true,
+      directDamageOnly: true,
+      excludesDamageOverTime: true,
+      noExtraAttack: true,
+      noAdditionalSpd: true,
+      noAdditionalActionAdvance: true,
+      nonStacking: true,
+      nonRetroactive: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'DAMAGE_DEALT',
+      directDamageBonusPercent: 10,
+      directDamageBonusFraction: 0.1,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Direct DMG (Clock Up)', original: '0%', awakened: '+10%' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 08. KAMEN RIDER DEN-O (SSR · FORCE · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_08_den_o_01_climax_slash',
+    collectibleId: 'heisei_08_den_o',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Climax Slash',
+    description:
+      'Increases DenGasher Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.denO.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_08_den_o_02_imagin_power',
+    collectibleId: 'heisei_08_den_o',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Imagin Power',
+    description:
+      'Increases Ore, Sanjou! team ATK buff for all living allies (including Den-O) from +25% to +30% ATK (replaces original value). Preserves targeting and 25s cooldown.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.denO.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      preservesCooldownSeconds: 25,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'ATK_UP',
+      modifierCategory: 'ATK_UP',
+      originalAtkBonusPercent: 25,
+      atkBonusPercent: 30,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team ATK Buff', original: '+25% ATK', awakened: '+30% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_08_den_o_03_unstoppable_climax',
+    collectibleId: 'heisei_08_den_o',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Unstoppable Climax',
+    description:
+      'Increases Ore, Sanjou! team ATK buff duration from 10s to 12s. Preserves 25s cooldown and does not create a second ATK buff.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'STATUS_DURATION_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.denO.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesCooldownSeconds: 25,
+      noSecondAtkBuff: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'ATK_UP',
+      modifierCategory: 'ATK_UP',
+      originalDurationSeconds: 10,
+      durationSeconds: 12,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'ATK Buff Duration', original: '10s', awakened: '12s' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_08_den_o_04_extreme_spirit',
+    collectibleId: 'heisei_08_den_o',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Extreme Spirit',
+    description:
+      'Increases Extreme Slash team CRIT Rate bonus from +20 to +25 percentage points. Preserves 400% ATK damage, 10s duration, 70s cooldown, ally targeting, and CRIT Rate cap.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.denO.ultimateSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDamageMultiplier: 4.0,
+      preservesDurationSeconds: 10,
+      preservesCooldownSeconds: 70,
+      preservesAllyTargeting: true,
+      respectsCritRateCap: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'CRIT_RATE_UP',
+      modifierCategory: 'CRIT_RATE_UP',
+      unit: 'PERCENT_POINTS',
+      originalBonusCritRatePoints: 20,
+      bonusCritRatePoints: 25,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team CRIT Rate', original: '+20 pts (10s)', awakened: '+25 pts (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_08_den_o_05_climax_together',
+    collectibleId: 'heisei_08_den_o',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Climax Together',
+    description:
+      'Replaces Climax Spirit team Damage Dealt aura from 10% to 15% for living allies (including Den-O) while Den-O is alive. Removed when defeated and restored on valid future revive; no separate aura.',
+    awakeningCategory: 'PASSIVE_MODIFIER',
+    resolutionMode: 'AURA_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.denO.passiveSkill,
+    triggerType: 'WHILE_SOURCE_ALIVE',
+    effectType: 'TEAM_AURA',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiresSourceAlive: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      auraSourceBound: true,
+      removeOnSourceDefeat: true,
+      restoreOnValidRevive: true,
+      noSeparateAura: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'DAMAGE_DEALT',
+      originalDamageDealtBonusPercent: 10,
+      damageDealtBonusPercent: 15,
+      damageBonusFraction: 0.15,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team DMG Dealt Aura', original: '+10%', awakened: '+15%' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 09. KAMEN RIDER KIVA (SR · MYSTIC · DPS)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_09_kiva_01_fangire_strength',
+    collectibleId: 'heisei_09_kiva',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Fangire Strength',
+    description:
+      'Increases Fangire Strike damage multiplier from 100% ATK to 115% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kiva.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.15,
+      multiplierPercent: 115,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '115% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_09_kiva_02_crimson_blood',
+    collectibleId: 'heisei_09_kiva',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Crimson Blood',
+    description:
+      'Increases Fangire Blood base chance to apply 1 Bleeding stack after a successful Basic Attack from 50% to 65%. Preserves EHR/RES and stack generation rules.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'STATUS_CHANCE_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kiva.passiveSkill,
+    triggerType: 'AFTER_BASIC_ATTACK',
+    effectType: 'APPLY_DEBUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      subjectToEffectHitAndResistance: true,
+      preservesStackCountApplied: 1,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'BLEED',
+      originalActivationProbability: 50,
+      activationProbability: 65,
+      stackCountApplied: 1,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Bleed Base Chance', original: '50%', awakened: '65%' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_09_kiva_03_vampires_curse',
+    collectibleId: 'heisei_09_kiva',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Vampire’s Curse',
+    description:
+      'Increases Bleeding duration applied by Kiva’s Vampire Assault and Fangire Blood from 10s to 12s. Preserves 5 max stacks, 2s tick interval, damage/stack, ATK snapshot, tick cadence, and global Bleeding rules.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'STATUS_DURATION_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kiva.activeSkill,
+    additionalTargetSkillIds: Object.freeze([BATCH_02_SKILL_IDS.kiva.passiveSkill]),
+    triggerType: 'ON_STATUS_EFFECT_APPLIED',
+    effectType: 'APPLY_DEBUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      skillLocalOverrideOnly: true,
+      preservesGlobalBleedRules: true,
+      preservesMaxStacks: 5,
+      preservesTickIntervalSeconds: 2,
+      preservesSourceAtkSnapshot: true,
+      preservesTickCadenceOnRefresh: true,
+      noKivaSpecificBleedStatus: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'BLEED',
+      originalDurationSeconds: 10,
+      durationSeconds: 12,
+      stackLimit: 5,
+      tickIntervalSeconds: 2,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Kiva Bleed Duration', original: '10s', awakened: '12s' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_09_kiva_04_moonlight_execution',
+    collectibleId: 'heisei_09_kiva',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Moonlight Execution',
+    description:
+      'Increases Darkness Moon Break conditional bonus per Bleeding stack on the target from +8% to +10% (420% base; max 630% ATK at 5 stacks). Does not consume stacks or raise max stack count.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kiva.ultimateSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiredTargetStatusId: 'BLEED',
+      preservesBaseMultiplier: 4.2,
+      preservesMaxStacks: 5,
+      doesNotConsumeTargetStatus: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'BLEED',
+      baseScalingMultiplier: 4.2,
+      originalPerStackBonusFactor: 0.08,
+      perStackBonusFactor: 0.1,
+      perStackBonusPercent: 10,
+      maxConditionalStacks: 5,
+      maxStackScalingMultiplierAt5: 6.3,
+      maxStackPercentAt5: 630,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Bonus / Bleed Stack', original: '+8%', awakened: '+10%' }),
+      Object.freeze({ label: 'At 5 Stacks', original: '588% ATK', awakened: '630% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_09_kiva_05_king_of_fangire',
+    collectibleId: 'heisei_09_kiva',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'King of Fangire',
+    description:
+      'When Darkness Moon Break strikes a target with the maximum 5 Bleeding stacks, grants an additional 15% conditional Direct Damage bonus (724.5% ATK equivalent coefficient before other modifiers). Does not consume stacks or add attacks/DoT/statuses.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.kiva.ultimateSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      requiredTargetStatusId: 'BLEED',
+      requiresMaxStacks: true,
+      requiredStackCount: 5,
+      targetSkillOnly: true,
+      directDamageOnly: true,
+      doesNotConsumeTargetStatus: true,
+      noBleedTickIncrease: true,
+      noExtraAttack: true,
+      noAdditionalStatusEffects: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'BLEED',
+      directDamageBonusPercent: 15,
+      directDamageMultiplier: 1.15,
+      equivalentCoefficientAt5Stacks: 7.245,
+      equivalentPercentAt5Stacks: 724.5,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max-Stack Ult Bonus', original: '×1.00', awakened: '×1.15 (724.5%)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 10. KAMEN RIDER DECADE (UR · COSMIC · DPS)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_10_decade_01_dimensional_blade',
+    collectibleId: 'heisei_10_decade',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Dimensional Blade',
+    description:
+      'Increases Ride Booker Slash damage multiplier from 100% ATK to 110% ATK. Preserves COSMIC attack attribute.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.decade.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesAttackAttribute: 'COSMIC',
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_10_decade_02_advanced_attack_ride',
+    collectibleId: 'heisei_10_decade',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Advanced Attack Ride',
+    description:
+      'Increases Attack Ride: Dimension Slash damage multiplier from 280% ATK to 300% ATK. Preserves adaptive attack attribute behavior (FORCE→TECH, TECH→NATURE, NATURE→FORCE, COSMIC→MYSTIC, MYSTIC→COSMIC), permanent COSMIC attribute, and 22s cooldown.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.decade.activeSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesAdaptiveAttributeResolution: true,
+      preservesPermanentAttribute: 'COSMIC',
+      noDoubleAttributeAdvantage: true,
+      preservesCooldownSeconds: 22,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 2.8,
+      scalingMultiplier: 3.0,
+      multiplierPercent: 300,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '280% ATK', awakened: '300% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_10_decade_03_rider_card_mastery',
+    collectibleId: 'heisei_10_decade',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Rider Card Mastery',
+    description:
+      'Increases maximum temporary combat Rider Card stacks from 3 to 4. Preserves 1 stack per successful Active Skill cast; strictly separate from inventory Rider Cards and Universal Rider Cards.',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.decade.passiveSkill,
+    triggerType: 'AFTER_SKILL_USE',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      maxStacksPerAbilityExecution: 1,
+      excludesMultiHitBonusStacks: true,
+      temporaryCombatResourceOnly: true,
+      isolatedFromPersistentInventory: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'DECADE_RIDER_CARD',
+      stackMechanicName: 'Rider Card',
+      originalStackLimit: 3,
+      stackLimit: 4,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Combat Cards', original: '3 stacks', awakened: '4 stacks' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_10_decade_04_dimensional_breaker',
+    collectibleId: 'heisei_10_decade',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Dimensional Breaker',
+    description:
+      'Increases Final Attack Ride: Decade DEF penetration from 30% to 35%. Preserves 550% ATK base multiplier, +10% per Rider Card stack (770% ATK at 4 stacks), 75s cooldown, and stack consumption.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.decade.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesBaseMultiplier: 5.5,
+      preservesPerStackBonusFactor: 0.1,
+      preservesCooldownSeconds: 75,
+      preservesStackConsumption: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'DECADE_RIDER_CARD',
+      stackMechanicName: 'Rider Card',
+      originalDefIgnorePercent: 30,
+      defIgnorePercent: 35,
+      baseScalingMultiplier: 5.5,
+      perStackBonusFactor: 0.1,
+      maxConditionalStacks: 4,
+      maxStackScalingMultiplierAt4: 7.7,
+      maxStackPercentAt4: 770,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'DEF Penetration', original: '30%', awakened: '35%' }),
+      Object.freeze({ label: 'At 4 Card Stacks', original: '715% (3 max)', awakened: '770% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_10_decade_05_destroyer_of_worlds',
+    collectibleId: 'heisei_10_decade',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Destroyer of Worlds',
+    description:
+      'When Final Attack Ride: Decade executes at maximum Rider Card stacks (pre-consumption count), grants an additional 15% conditional Direct Damage bonus (885.5% ATK equivalent coefficient at 4 stacks before other modifiers). Preserves stack consumption; no extra attacks, skill copy, forms, extra turn, or full DEF bypass.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_02_SKILL_IDS.decade.ultimateSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      resourceId: 'DECADE_RIDER_CARD',
+      stackMechanicName: 'Rider Card',
+      requiresMaxStacks: true,
+      usesPreConsumptionStackCount: true,
+      targetSkillOnly: true,
+      directDamageOnly: true,
+      preservesStackConsumption: true,
+      noExtraStacks: true,
+      noExtraAttack: true,
+      noSkillCopy: true,
+      noAdditionalTransformations: true,
+      noExtraTurn: true,
+      noFullDefBypass: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'DECADE_RIDER_CARD',
+      directDamageBonusPercent: 15,
+      directDamageMultiplier: 1.15,
+      equivalentCoefficientAt4Stacks: 8.855,
+      equivalentPercentAt4Stacks: 885.5,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max-Stack Ult Bonus', original: '×1.00', awakened: '×1.15 (885.5%)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+]);
+
 /**
- * Centralized Awakening Ability Registry (Phase 03.5.3-C1: Batch 01 = 25 definitions).
- * Batch 02–04 definitions remain empty until future phases.
+ * Future PvP balance testing priorities for Batch 02 (documentation metadata only).
+ * Does not activate PvP caps, healing/damage reductions, or restrictions in this phase.
+ */
+export const AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST: Readonly<
+  Record<string, readonly string[]>
+> = Object.freeze({
+  heisei_06_hibiki: Object.freeze([
+    'Team healing efficiency',
+    'Low-HP additional healing',
+    'Healing Bonus stacking',
+    'Defensive team compositions',
+    'Excessive battle duration',
+  ]),
+  heisei_07_kabuto: Object.freeze([
+    'Clock Up uptime',
+    'Effective SPD advantage',
+    'Action Advance frequency',
+    'Action Order dominance',
+    'Combined conditional damage bonuses',
+  ]),
+  heisei_08_den_o: Object.freeze([
+    'Team ATK amplification',
+    'Team CRIT Rate amplification',
+    'Damage Dealt aura',
+    'Offensive support stacking',
+    'High-damage team combinations',
+  ]),
+  heisei_09_kiva: Object.freeze([
+    'Bleeding uptime',
+    'Status resistance interactions',
+    'Maximum-stack Ultimate burst damage',
+    'Damage over Time pressure',
+  ]),
+  heisei_10_decade: Object.freeze([
+    'Adaptive Attribute Advantage',
+    'DEF penetration',
+    'Maximum-stack Ultimate burst damage',
+    'Combined offensive support bonuses',
+  ]),
+});
+
+/**
+ * Centralized Awakening Ability Registry (Phase 03.5.3-C1 + C2: Batch 01 + Batch 02 = 50 definitions).
+ * Batch 03–04 definitions remain empty until future phases.
  */
 export const AWAKENING_REGISTRY: readonly AwakeningAbilityDefinition[] = Object.freeze([
   ...AWAKENING_BATCH_01,
+  ...AWAKENING_BATCH_02,
 ]);
+
+/**
+ * Returns all deduplicated target skill IDs referenced by an Awakening definition
+ * (primary `targetSkillId` plus any `additionalTargetSkillIds`).
+ */
+export function getAwakeningTargetSkillIds(
+  definition: AwakeningAbilityDefinition
+): readonly string[] {
+  const ids: string[] = [];
+  if (definition.targetSkillId) {
+    ids.push(definition.targetSkillId);
+  }
+  if (definition.additionalTargetSkillIds) {
+    for (const id of definition.additionalTargetSkillIds) {
+      if (id && !ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
 
 /**
  * Pure, read-only PvE/PvP-ready parameter resolver.

@@ -1,0 +1,1226 @@
+PIXEL RIDER HEROES
+
+PHASE 03.5.3-C2 — LIGHTWEIGHT HYBRID RIDER AWAKENING
+
+BATCH 02 — PVE & PVP READY EDITION V1.0
+
+⸻
+
+01. PRIMARY OBJECTIVE
+
+Extend the existing centralized Rider Awakening Database with Batch 02.
+
+Add five cumulative Awakening abilities for each of the following Riders:
+
+1. Kamen Rider Hibiki.
+2. Kamen Rider Kabuto.
+3. Kamen Rider Den-O.
+4. Kamen Rider Kiva.
+5. Kamen Rider Decade.
+
+Batch 02: 25 new Awakening definitions.
+
+Combined Batch 01 and Batch 02: 50 Awakening definitions.
+
+Continue the established design philosophy:
+
+* Meaningful Progression.
+* Lightweight Hybrid Rider Awakening.
+* Centralized Data-Driven Architecture.
+* Shared Combat Mechanics.
+* Future PvE and PvP Compatibility.
+* Minimal Project Complexity.
+
+This phase is DATA AND PROGRESSION UI ONLY.
+
+Do not implement Awakening combat execution.
+
+⸻
+
+02. EXISTING ARCHITECTURE REUSE
+
+Reuse the architecture established in Phase 03.5.3-C1.
+
+Before making changes, inspect the existing:
+
+* Rider Database.
+* Skill Database.
+* Awakening Database.
+* Star Enhancement System.
+* Awakening eligibility resolver.
+* Awakening milestone UI.
+* Optional game-mode override structure.
+* Existing shared effect categories.
+
+Do not recreate systems already implemented in Batch 01.
+
+Do not duplicate existing components, services, data types, or registries.
+
+Do not modify existing Batch 01 Awakening definitions.
+
+Use stable Rider and Skill identifiers from the existing database.
+
+Add only the required Batch 02 definitions and minimal compatible schema extensions if necessary.
+
+⸻
+
+03. AWAKENING PROGRESSION STANDARD
+
+Preserve the existing cumulative Star Enhancement structure:
+
+* 0 Star: Original complete skill kit.
+* 1 Star: Awakening I and 3% cumulative stat bonus.
+* 2 Stars: Awakening II and 6% cumulative stat bonus.
+* 3 Stars: Awakening III and 9% cumulative stat bonus.
+* 4 Stars: Awakening IV and 12% cumulative stat bonus.
+* 5 Stars: True Awakening and 15% cumulative stat bonus.
+
+Stat bonuses apply only to HP, ATK, and DEF.
+
+Preserve the existing progression formula:
+
+FinalStat = round(GrowthStat × (1 + RarityBonus + 0.03 × StarLevel))
+
+Do not apply Star Enhancement stat bonuses twice.
+
+All eligible Awakening abilities remain cumulative.
+
+Do not introduce additional Awakening currencies, materials, experience, upgrade transactions, skill trees, or combat buttons.
+
+⸻
+
+04. KAMEN RIDER HIBIKI
+
+Original Rarity: SR
+
+Attribute: MYSTIC
+
+Class: SUPPORT
+
+Combat Identity:
+
+Purifying sound, team healing, defensive support, and emergency recovery.
+
+★ AWAKENING I — RESONANT STRIKE
+
+Target Skill: Ongekibou Strike
+
+Effect:
+
+Increase Basic Attack damage multiplier.
+
+Original: 100% ATK.
+
+Awakened: 115% ATK.
+
+Replace the original multiplier.
+
+★★ AWAKENING II — HEALING RHYTHM
+
+Target Skill: Purifying Resonance
+
+Effect:
+
+Increase healing applied to all living allies, including Hibiki.
+
+Original: 15% of Hibiki’s Max HP.
+
+Awakened: 18% of Hibiki’s Max HP.
+
+Preserve:
+
+* Existing ally targeting.
+* Existing 25-second cooldown.
+* Existing Healing Bonus calculations.
+
+Do not revive defeated allies.
+
+★★★ AWAKENING III — PURE RESONANCE
+
+Target Skill: Pure Sound
+
+Effect:
+
+Increase Hibiki’s existing personal Healing Bonus.
+
+Original: +20 percentage points.
+
+Awakened: +25 percentage points.
+
+Replace the original Healing Bonus value.
+
+Do not apply this bonus to other allies’ healing abilities.
+
+★★★★ AWAKENING IV — SACRED RHYTHM
+
+Target Skill: Ongeki Da: Bakuretsu Kyoda
+
+Effect:
+
+Increase the existing team DEF buff.
+
+Original: +25% DEF.
+
+Awakened: +30% DEF.
+
+Preserve:
+
+* Existing 10-second duration.
+* Existing 200% ATK area damage.
+* Existing 70-second cooldown.
+* Existing ally targeting.
+
+Do not introduce a second DEF buff.
+
+★★★★★ TRUE AWAKENING — ONI’S BLESSING
+
+Target Skill: Purifying Resonance
+
+Effect:
+
+Provide additional healing to eligible living allies whose HP is below 50% immediately before the healing effect resolves.
+
+Additional base healing:
+
+5% of Hibiki’s Max HP.
+
+At five stars:
+
+* Normal eligible ally: 18% of Hibiki’s Max HP.
+* Eligible ally below 50% HP: 23% of Hibiki’s Max HP.
+
+Apply existing Healing Bonus calculations to the combined healing amount.
+
+Evaluate the HP threshold before applying healing to each recipient.
+
+Restrictions:
+
+* Applies only to Purifying Resonance.
+* Includes Hibiki if eligible.
+* Does not revive defeated allies.
+* Does not create a separate healing cast.
+* Does not trigger additional healing recursively.
+* Does not convert excess healing into shields.
+* Does not reduce cooldown.
+
+Reuse the existing healing resolution system when implemented.
+
+⸻
+
+05. KAMEN RIDER KABUTO
+
+Original Rarity: SSR
+
+Attribute: NATURE
+
+Class: DPS
+
+Combat Identity:
+
+Superior speed, Clock Up acceleration, and overwhelming attacks against slower opponents.
+
+★ AWAKENING I — PERFECT STRIKE
+
+Target Skill: Rider Punch
+
+Effect:
+
+Increase Basic Attack damage multiplier.
+
+Original: 100% ATK.
+
+Awakened: 110% ATK.
+
+★★ AWAKENING II — HYPER ACCELERATION
+
+Target Skill: Clock Up
+
+Effect:
+
+Increase the duration of the existing SPD buff.
+
+Original duration: 8 seconds.
+
+Awakened duration: 10 seconds.
+
+Preserve:
+
+* Existing SPD bonus of 40%.
+* Existing 220% ATK damage multiplier.
+* Existing 25-second cooldown.
+* Existing buff lifecycle.
+
+Do not increase the SPD bonus itself.
+
+Do not create an additional speed buff.
+
+★★★ AWAKENING III — HEAVENLY SUPREMACY
+
+Target Skill: Walking the Path of Heaven
+
+Effect:
+
+Increase the existing conditional Direct Damage bonus against slower enemies.
+
+Original: 20%.
+
+Awakened: 25%.
+
+Condition:
+
+Kabuto’s effective SPD must be strictly greater than the target’s effective SPD.
+
+Equal SPD does not satisfy the condition.
+
+Preserve existing effective SPD resolution rules.
+
+Do not apply this bonus to Damage over Time.
+
+★★★★ AWAKENING IV — BEYOND TIME
+
+Target Skill: Rider Kick
+
+Effect:
+
+Increase the existing self Action Advance.
+
+Original: 30%.
+
+Awakened: 35%.
+
+Preserve:
+
+* Existing 480% ATK damage multiplier.
+* Existing 65-second cooldown.
+* Existing Action Advance mechanics.
+
+Action Advance must remain based on the resolved full Action Interval.
+
+Do not interpret this effect as a 35% SPD increase.
+
+Do not create an immediate extra turn.
+
+Do not interrupt the current action.
+
+Do not reduce remaining Action Time below zero.
+
+Actual scheduler interaction remains deferred to the Combat Skill Execution phase.
+
+★★★★★ TRUE AWAKENING — THE MAN WHO RULES EVERYTHING
+
+Target Skill: Clock Up
+
+Effect:
+
+While the existing Clock Up buff is active, increase Kabuto’s Direct Damage Dealt by 10%.
+
+Conditions:
+
+* Clock Up must currently be active.
+* Applies only to direct damaging attacks.
+* Does not apply to Damage over Time.
+* Does not generate additional attacks.
+* Does not grant additional SPD.
+* Does not grant additional Action Advance.
+* Does not stack with itself.
+
+The bonus must expire with the existing Clock Up buff.
+
+Reuse the same status lifecycle.
+
+Do not create an independent timer.
+
+The initial Clock Up attack must not retroactively receive the bonus from the buff it subsequently activates.
+
+⸻
+
+06. KAMEN RIDER DEN-O
+
+Original Rarity: SSR
+
+Attribute: FORCE
+
+Class: SUPPORT
+
+Combat Identity:
+
+Offensive team support, Imagin power, and coordinated Climax attacks.
+
+★ AWAKENING I — CLIMAX SLASH
+
+Target Skill: DenGasher Slash
+
+Effect:
+
+Increase Basic Attack damage multiplier.
+
+Original: 100% ATK.
+
+Awakened: 110% ATK.
+
+★★ AWAKENING II — IMAGIN POWER
+
+Target Skill: Ore, Sanjou!
+
+Effect:
+
+Increase the existing team ATK buff.
+
+Original: +25% ATK.
+
+Awakened: +30% ATK.
+
+Applies to all living allies, including Den-O.
+
+Preserve existing targeting and cooldown.
+
+Replace the original buff value.
+
+★★★ AWAKENING III — UNSTOPPABLE CLIMAX
+
+Target Skill: Ore, Sanjou!
+
+Effect:
+
+Increase the duration of the existing team ATK buff.
+
+Original: 10 seconds.
+
+Awakened: 12 seconds.
+
+Preserve the existing 25-second cooldown.
+
+Do not create a second ATK buff.
+
+★★★★ AWAKENING IV — EXTREME SPIRIT
+
+Target Skill: Extreme Slash
+
+Effect:
+
+Increase the existing team CRIT Rate bonus.
+
+Original: +20 percentage points.
+
+Awakened: +25 percentage points.
+
+Preserve:
+
+* Existing 400% ATK damage multiplier.
+* Existing 10-second buff duration.
+* Existing 70-second cooldown.
+* Existing ally targeting.
+
+Respect the existing CRIT Rate cap.
+
+★★★★★ TRUE AWAKENING — CLIMAX TOGETHER
+
+Target Skill: Climax Spirit
+
+Effect:
+
+Increase the existing team Damage Dealt bonus.
+
+Original: 10%.
+
+Awakened: 15%.
+
+Conditions:
+
+* Den-O must remain alive.
+* Applies to eligible living allies, including Den-O.
+* Preserve the original damage eligibility rules.
+* Remove the aura when Den-O is defeated.
+* Restore the aura if Den-O becomes alive again through a valid future revive effect.
+
+Replace the original 10% aura with the awakened 15% aura.
+
+Do not apply both bonuses simultaneously.
+
+Do not create a separate team damage aura.
+
+Use the existing shared Damage Dealt modifier category.
+
+⸻
+
+07. KAMEN RIDER KIVA
+
+Original Rarity: SR
+
+Attribute: MYSTIC
+
+Class: DPS
+
+Combat Identity:
+
+Fangire blood, Bleeding accumulation, and powerful execution attacks.
+
+★ AWAKENING I — FANGIRE STRENGTH
+
+Target Skill: Fangire Strike
+
+Effect:
+
+Increase Basic Attack damage multiplier.
+
+Original: 100% ATK.
+
+Awakened: 115% ATK.
+
+★★ AWAKENING II — CRIMSON BLOOD
+
+Target Skill: Fangire Blood
+
+Effect:
+
+Increase the base chance to apply one Bleeding stack after a successful Basic Attack.
+
+Original: 50%.
+
+Awakened: 65%.
+
+Preserve:
+
+* Existing successful attack conditions.
+* Existing Effect Hit Rate rules.
+* Existing Effect Resistance rules.
+* Existing Bleeding stack generation rules.
+
+Do not generate additional Bleeding stacks per trigger.
+
+★★★ AWAKENING III — VAMPIRE’S CURSE
+
+Target Skills:
+
+* Vampire Assault.
+* Fangire Blood.
+
+Effect:
+
+Increase the application duration of Bleeding inflicted through Kiva’s eligible skills.
+
+Original: 10 seconds.
+
+Awakened: 12 seconds.
+
+Preserve:
+
+* Maximum Bleeding stacks: 5.
+* Tick interval: 2 seconds.
+* Existing damage per stack.
+* Existing source ATK snapshot rules.
+* Existing shared duration and refresh rules.
+* Existing stack ownership rules.
+
+Do not modify the global default Bleeding duration.
+
+Do not change Bleeding applied by unrelated Riders.
+
+When Kiva applies or refreshes Bleeding, provide the resolved 12-second duration to the existing shared status application system.
+
+Do not create a separate Kiva-specific Bleeding status or timer.
+
+Preserve the existing tick cadence during duration refresh.
+
+★★★★ AWAKENING IV — MOONLIGHT EXECUTION
+
+Target Skill: Darkness Moon Break
+
+Effect:
+
+Increase the existing conditional damage bonus per Bleeding stack on the target.
+
+Original: +8% per stack.
+
+Awakened: +10% per stack.
+
+Preserve the original base damage multiplier of 420% ATK.
+
+Resolved coefficient:
+
+420% ATK × (1 + 0.10 × BleedingStackCount)
+
+Maximum at five Bleeding stacks:
+
+420% × 1.50 = 630% ATK.
+
+Do not consume Bleeding stacks.
+
+Do not increase the maximum Bleeding stack count.
+
+★★★★★ TRUE AWAKENING — KING OF FANGIRE
+
+Target Skill: Darkness Moon Break
+
+Effect:
+
+When the target has the maximum five Bleeding stacks, grant an additional 15% conditional Direct Damage bonus to this Ultimate.
+
+Evaluate the condition at damage resolution using the target’s current valid Bleeding stack count.
+
+At maximum stacks:
+
+420% × 1.50 × 1.15 = 724.5% ATK equivalent coefficient before other damage modifiers.
+
+Restrictions:
+
+* Applies only to Darkness Moon Break.
+* Requires five valid Bleeding stacks.
+* Does not consume Bleeding stacks.
+* Does not increase Bleeding tick damage.
+* Does not generate additional attacks.
+* Does not create additional status effects.
+
+Use the existing shared conditional damage resolution architecture.
+
+⸻
+
+08. KAMEN RIDER DECADE
+
+Original Rarity: UR
+
+Attribute: COSMIC
+
+Class: DPS
+
+Combat Identity:
+
+Dimensional attacks, adaptive attribute advantage, Rider Card accumulation, and powerful finishing attacks.
+
+★ AWAKENING I — DIMENSIONAL BLADE
+
+Target Skill: Ride Booker Slash
+
+Effect:
+
+Increase Basic Attack damage multiplier.
+
+Original: 100% ATK.
+
+Awakened: 110% ATK.
+
+Preserve the original COSMIC attack attribute.
+
+★★ AWAKENING II — ADVANCED ATTACK RIDE
+
+Target Skill: Attack Ride: Dimension Slash
+
+Effect:
+
+Increase the Active Skill damage multiplier.
+
+Original: 280% ATK.
+
+Awakened: 300% ATK.
+
+Preserve the existing adaptive attack attribute behavior:
+
+* FORCE target: TECH attack.
+* TECH target: NATURE attack.
+* NATURE target: FORCE attack.
+* COSMIC target: MYSTIC attack.
+* MYSTIC target: COSMIC attack.
+
+The selected attack attribute applies only to the current skill attack.
+
+Do not change Decade’s permanent or defensive attribute.
+
+Do not apply Attribute Advantage twice.
+
+Preserve the existing 22-second cooldown.
+
+★★★ AWAKENING III — RIDER CARD MASTERY
+
+Target Skill: Master of Rider Cards
+
+Effect:
+
+Increase the maximum temporary combat Rider Card stacks.
+
+Original maximum: 3 stacks.
+
+Awakened maximum: 4 stacks.
+
+Preserve the original stack generation rule:
+
+One Rider Card stack per successful eligible Active Skill cast.
+
+Do not generate additional stacks from individual hits.
+
+Combat Rider Card stacks must remain completely separate from:
+
+* Duplicate Rider Cards.
+* Universal Rider Cards.
+* Inventory materials.
+* Star Enhancement currencies.
+
+Do not consume or generate persistent inventory items.
+
+★★★★ AWAKENING IV — DIMENSIONAL BREAKER
+
+Target Skill: Final Attack Ride: Decade
+
+Effect:
+
+Increase the existing DEF penetration.
+
+Original: 30%.
+
+Awakened: 35%.
+
+Preserve:
+
+* Existing 550% ATK base multiplier.
+* Existing 10% conditional damage bonus per Rider Card stack.
+* Existing 75-second cooldown.
+* Existing successful Ultimate stack consumption rule.
+
+At four Rider Card stacks:
+
+550% × (1 + 4 × 0.10) = 770% ATK equivalent coefficient.
+
+★★★★★ TRUE AWAKENING — DESTROYER OF WORLDS
+
+Target Skill: Final Attack Ride: Decade
+
+Effect:
+
+When the Ultimate is executed with maximum Rider Card stacks, grant an additional 15% conditional Direct Damage bonus.
+
+Evaluate the condition using the valid pre-consumption Rider Card stack count.
+
+At four stacks:
+
+550% × 1.40 × 1.15 = 885.5% ATK equivalent coefficient before other damage modifiers.
+
+Restrictions:
+
+* Applies only to Final Attack Ride: Decade.
+* Requires maximum Rider Card stacks.
+* Does not prevent normal stack consumption.
+* Does not grant additional stacks.
+* Does not create additional attacks.
+* Does not copy other Rider skills.
+* Does not unlock additional transformations.
+* Does not grant extra turns.
+* Does not bypass the entire DEF calculation.
+
+Preserve Decade’s existing combat identity and shared combat architecture.
+
+⸻
+
+09. CENTRALIZED AWAKENING DATA REQUIREMENTS
+
+Reuse the existing Awakening schema established in Batch 01.
+
+Each definition should contain compatible equivalents of:
+
+* awakeningId.
+* collectibleId.
+* requiredStar.
+* awakeningTier.
+* displayName.
+* description.
+* awakeningCategory.
+* targetSkillId or compatible target skill references.
+* triggerType.
+* conditionParameters.
+* effectParameters.
+* optionalModeOverrides.
+* implementationStatus.
+
+Support multiple affected skills within a single Awakening definition when necessary.
+
+Example:
+
+Kiva’s Vampire’s Curse affects Bleeding applications from both Vampire Assault and Fangire Blood.
+
+This remains one Awakening definition.
+
+Do not create duplicate Awakening records for the same milestone.
+
+Do not store executable functions inside data definitions.
+
+Do not mutate the original Skill Database.
+
+Use declarative parameter replacement and conditional modifier records.
+
+All Batch 02 runtime combat effects must remain marked as implementation pending.
+
+⸻
+
+10. SHARED EFFECT RESOLUTION COMPATIBILITY
+
+Batch 02 must remain compatible with shared effect categories:
+
+* Damage multiplier replacement.
+* Healing coefficient replacement.
+* Healing Bonus replacement.
+* Conditional additional healing.
+* Buff magnitude replacement.
+* Buff duration replacement.
+* Conditional Direct Damage modifier.
+* SPD buff duration replacement.
+* Action Advance parameter replacement.
+* Status application chance replacement.
+* Status application duration replacement.
+* Stack limit replacement.
+* DEF penetration replacement.
+* Existing aura parameter replacement.
+
+Do not create Rider-specific combat engines.
+
+Do not implement new combat event listeners during this phase.
+
+Do not implement new status processing during this phase.
+
+Do not introduce independent timers.
+
+Future resolution must preserve:
+
+* Original skill identity.
+* Original cooldown unless explicitly modified.
+* Original targeting rules.
+* Original effect ordering.
+* Original stack generation rules.
+* Original stack consumption rules.
+* Existing damage modifier categories.
+
+Percentage-point changes must remain distinct from percentage multipliers.
+
+Conditional damage coefficient examples are isolated reference calculations before other modifiers.
+
+Do not force separate multiplicative damage categories if they conflict with the existing shared Damage Engine.
+
+⸻
+
+11. PVE AND PVP READY ARCHITECTURE
+
+Continue using one shared Awakening Database for all future game modes.
+
+Preserve optional mode-specific parameter override support.
+
+Future modes may include:
+
+* Adventure.
+* Dungeon.
+* Boss Battle.
+* Ranked Arena.
+* Fair Arena.
+* Asynchronous PvP.
+* Real-Time PvP.
+
+All Batch 02 Awakening parameters use the default values defined in this document.
+
+Do not introduce separate numerical PvP overrides during this phase.
+
+When no mode-specific override exists, inherit the default value.
+
+Future mode overrides must replace the relevant parameter instead of stacking with it.
+
+Do not persist temporary mode-specific values into player save data.
+
+Maintain compatibility with future:
+
+* Versioned combat rules.
+* Deterministic seeded RNG.
+* Immutable battle-entry snapshots.
+* Server-authoritative combat validation.
+* Shared PvE and PvP combat resolution.
+
+Do not implement networking, online services, or server infrastructure.
+
+⸻
+
+12. FUTURE PVP BALANCE WATCHLIST
+
+Record or document the following balance-sensitive mechanics using existing compatible metadata or project documentation.
+
+Do not create a new balance management system.
+
+Hibiki
+
+Monitor:
+
+* Team healing efficiency.
+* Low-HP additional healing.
+* Healing Bonus stacking.
+* Defensive team compositions.
+* Excessive battle duration.
+
+Kabuto
+
+Monitor:
+
+* Clock Up uptime.
+* Effective SPD advantage.
+* Action Advance frequency.
+* Action Order dominance.
+* Combined conditional damage bonuses.
+
+Den-O
+
+Monitor:
+
+* Team ATK amplification.
+* Team CRIT Rate amplification.
+* Damage Dealt aura.
+* Offensive support stacking.
+* High-damage team combinations.
+
+Kiva
+
+Monitor:
+
+* Bleeding uptime.
+* Status resistance interactions.
+* Maximum-stack Ultimate burst damage.
+* Damage over Time pressure.
+
+Decade
+
+Monitor:
+
+* Adaptive Attribute Advantage.
+* DEF penetration.
+* Maximum-stack Ultimate burst damage.
+* Combined offensive support bonuses.
+
+These are future testing priorities only.
+
+Do not activate new PvP caps, healing reductions, damage reductions, or crowd-control restrictions.
+
+Do not modify the existing Attribute Advantage Matrix.
+
+Do not modify the Damage Engine or Action Scheduler.
+
+⸻
+
+13. AWAKENING UI INTEGRATION
+
+Reuse the existing Awakening milestone interface from Batch 01.
+
+Display the five new Awakening milestones for each Batch 02 Rider.
+
+Each milestone must display:
+
+* Required Star Level.
+* Awakening name.
+* Ability description.
+* Affected skill.
+* Original value.
+* Awakened value.
+* Eligibility state.
+* Combat implementation state.
+
+Preserve the existing visual states:
+
+LOCKED:
+
+Required Star Level has not been reached.
+
+UNLOCKED:
+
+Required Star Level has been reached.
+
+COMBAT IMPLEMENTATION PENDING:
+
+The Awakening definition exists, but the combat effect is not implemented.
+
+COMING SOON:
+
+The Awakening definition is not yet available.
+
+Do not falsely represent pending combat effects as active gameplay mechanics.
+
+Use existing skill icons, star icons, and shared UI components.
+
+Do not create a new permanent Character Details tab.
+
+Do not generate new artwork or animations.
+
+Preserve the existing Dark Premium Pixel RPG visual identity and landscape-only layout.
+
+⸻
+
+14. FORM AND COLLECTIBLE COMPATIBILITY
+
+Preserve the existing Hybrid Form System.
+
+Hybrid unlockable forms share the parent Rider’s Star Level and progression.
+
+Resolve Awakening eligibility through the existing canonical collectible identity.
+
+Apply skill-specific Awakening definitions only to compatible target skills.
+
+Do not automatically apply effects to unrelated replacement skills.
+
+Independent collectible variants retain separate progression and Awakening definitions.
+
+Do not create new Rider forms or collectible variants during this phase.
+
+⸻
+
+15. SAVE DATA AND INVENTORY SAFETY
+
+Use the existing Star Level as the authoritative progression value.
+
+Derive Awakening eligibility from:
+
+* Canonical collectible identity.
+* Existing Star Level.
+* Available Awakening definitions.
+
+Do not introduce redundant persistent Awakening unlock states.
+
+Do not create additional upgrade transactions.
+
+Do not consume Gold or Rider Cards when resolving Awakening eligibility.
+
+Do not grant free Rider Cards.
+
+Do not grant free Universal Rider Cards.
+
+Do not grant free Star Levels.
+
+Do not change player ownership.
+
+Do not reset or overwrite existing save data.
+
+Decade’s temporary combat Rider Card stacks must never be connected to persistent inventory quantities.
+
+⸻
+
+16. PERFORMANCE AND ASSET BUDGET
+
+Mandatory Batch 02 target:
+
+* 5 existing Riders.
+* 25 new Awakening data records.
+* 0 new Rider Full Art assets.
+* 0 new Battle Chibi assets.
+* 0 new Skill Icon assets.
+* 0 new Awakening Icon assets.
+* 0 new animations.
+* 0 new combat engines.
+* 0 new online services.
+* 0 unnecessary dependencies.
+
+Reuse the existing centralized architecture.
+
+Do not create separate source files for every Rider or Awakening ability.
+
+Do not create individual combat execution scripts.
+
+Do not create new update loops or timers.
+
+Do not scan the entire Awakening Database every frame.
+
+Future combat resolution must process only relevant Awakening definitions belonging to participating battle units.
+
+Do not create a new development laboratory or debug screen.
+
+⸻
+
+17. VALIDATION AND TESTING
+
+Perform actual validation after implementing the data and UI changes.
+
+A. Database Validation
+
+Verify:
+
+* Exactly 25 new Batch 02 Awakening definitions.
+* Exactly five definitions per Batch 02 Rider.
+* Exactly 50 combined Batch 01 and Batch 02 definitions.
+* All stable Rider references resolve correctly.
+* All target skill references resolve correctly.
+* No duplicate Awakening identifiers.
+* No invalid Star Level requirements.
+* Existing Batch 01 definitions remain unchanged.
+
+B. Star Eligibility Validation
+
+For every Batch 02 Rider:
+
+* 0 Stars: No eligible Awakening abilities.
+* 1 Star: One eligible Awakening ability.
+* 2 Stars: Two eligible Awakening abilities.
+* 3 Stars: Three eligible Awakening abilities.
+* 4 Stars: Four eligible Awakening abilities.
+* 5 Stars: Five eligible Awakening abilities.
+
+Do not duplicate Star Enhancement stat bonuses.
+
+C. Hibiki Data Validation
+
+At five stars:
+
+* Basic Attack: 115% ATK.
+* Active base healing: 18% of Hibiki’s Max HP.
+* Passive Healing Bonus: +25 percentage points.
+* Ultimate team DEF buff: +30%.
+* Low-HP additional base healing: 5% of Hibiki’s Max HP.
+* Total low-HP base healing: 23% of Hibiki’s Max HP.
+
+D. Kabuto Data Validation
+
+At five stars:
+
+* Basic Attack: 110% ATK.
+* Clock Up SPD bonus: unchanged at 40%.
+* Clock Up duration: 10 seconds.
+* Faster-than-target Direct Damage bonus: 25%.
+* Ultimate Action Advance: 35%.
+* Clock Up conditional Direct Damage bonus: 10%.
+
+E. Den-O Data Validation
+
+At five stars:
+
+* Basic Attack: 110% ATK.
+* Active team ATK bonus: 30%.
+* Active buff duration: 12 seconds.
+* Ultimate team CRIT Rate bonus: +25 percentage points.
+* Passive team Damage Dealt aura: 15%.
+
+F. Kiva Data Validation
+
+At five stars:
+
+* Basic Attack: 115% ATK.
+* Passive Bleeding base chance: 65%.
+* Kiva’s eligible Bleeding application duration: 12 seconds.
+* Maximum Bleeding stacks: unchanged at 5.
+* Ultimate bonus per Bleeding stack: 10%.
+* Maximum-stack Ultimate coefficient: 630% ATK.
+* True Awakening conditional bonus: 15%.
+* Isolated combined maximum coefficient: 724.5% ATK.
+
+G. Decade Data Validation
+
+At five stars:
+
+* Basic Attack: 110% ATK.
+* Active damage: 300% ATK.
+* Adaptive attack attribute behavior: unchanged.
+* Maximum temporary Rider Card stacks: 4.
+* Ultimate DEF penetration: 35%.
+* Ultimate bonus per Rider Card stack: unchanged at 10%.
+* Maximum-stack Ultimate coefficient: 770% ATK.
+* True Awakening conditional bonus: 15%.
+* Isolated combined maximum coefficient: 885.5% ATK.
+
+These are declarative data-resolution checks.
+
+Do not claim functional combat execution has been implemented or tested.
+
+H. PvP Compatibility Validation
+
+Verify:
+
+* Default values resolve without mode overrides.
+* Optional overrides remain representable.
+* Mode overrides do not duplicate Awakening records.
+* Temporary mode-specific values do not modify saved progression.
+* No online services are introduced.
+
+I. Regression Validation
+
+Verify:
+
+* Rider Collection remains functional.
+* Character Details remains functional.
+* Star Enhancement remains functional.
+* Batch 01 Awakening presentation remains functional.
+* Duplicate Rider Card inventory remains functional.
+* Universal Rider Card substitution remains 5:1.
+* Existing progression calculations remain unchanged.
+* Existing battle behavior remains unchanged.
+* Existing save data loads correctly.
+* Project build completes successfully.
+
+⸻
+
+18. STRICT IMPLEMENTATION BOUNDARIES
+
+DO NOT IMPLEMENT:
+
+* Awakening combat execution.
+* New combat events.
+* New combat engines.
+* New status effect engines.
+* New Action Advance processing.
+* New cooldown processing.
+* Online Arena.
+* Multiplayer networking.
+* Matchmaking.
+* Leaderboards.
+* Online accounts.
+* Server infrastructure.
+* Anti-cheat services.
+* Summon System.
+* New Rider forms.
+* Batch 03 or Batch 04 Awakening definitions.
+
+DO NOT MODIFY:
+
+* Batch 01 Awakening definitions.
+* Original Rider base stats.
+* Original Skill Database values.
+* Original Rarity.
+* Current Rarity.
+* Star Enhancement costs.
+* Universal Rider Card substitution ratio.
+* Level and EXP progression.
+* Limit Break.
+* Attribute Advantage Matrix.
+* Team Formation.
+* Combat scheduler.
+* Damage Engine.
+* Skill Reservation.
+* Action Order UI.
+* Existing unrelated interfaces.
+
+⸻
+
+19. FINAL IMPLEMENTATION REPORT
+
+After completing this phase, report:
+
+1. Actual modified files.
+2. Actual newly created files.
+3. Reused existing components.
+4. Number of Batch 02 Awakening records added.
+5. Combined Awakening record count.
+6. Rider and Skill reference validation.
+7. Star eligibility validation.
+8. Declarative data-resolution results.
+9. Save compatibility results.
+10. PvP data compatibility status.
+11. Actual build and test results.
+12. Known issues and incomplete functionality.
+
+Do not claim successful implementation or testing unless actually verified.
+
+If existing architecture prevents a requirement from being implemented safely, report the limitation instead of creating a redundant system.
+
+FINAL TARGET:
+
+10 Riders with Awakening definitions.
+
+50 cumulative Awakening abilities.
+
+One shared Awakening architecture.
+
+Meaningful Progression.
+
+Future PvE and PvP Compatibility.
+
+No new combat execution.
+
+No unnecessary assets or files.
+
+END OF PHASE 03.5.3-C2.
+
+END OF PROMPT.

@@ -57,6 +57,8 @@ import {
 } from './statCalculator';
 import {
   AWAKENING_BATCH_01,
+  AWAKENING_BATCH_02,
+  AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST,
   AWAKENING_COMING_SOON_LABEL,
   AWAKENING_COMBAT_PENDING_LABEL,
   AWAKENING_REGISTRY,
@@ -67,6 +69,7 @@ import {
   calculateUniversalCardSubstitution,
   executeStarEnhancement,
   getAwakeningAbilitiesForRider,
+  getAwakeningTargetSkillIds,
   getAwakeningTierStates,
   getNextStarEnhancementStep,
   getTotalStarEnhancementCost,
@@ -76,7 +79,13 @@ import {
   resolveEligibleAwakeningAbilitiesForBattle,
 } from './starEnhancement';
 import type { AwakeningAbilityDefinition } from './starEnhancement';
-import { BATCH_01_SKILL_IDS, SKILL_BY_ID } from '../skillDatabase';
+import {
+  BATCH_01_SKILL_IDS,
+  BATCH_02_SKILL_IDS,
+  COMBAT_RESOURCES,
+  SKILL_BY_ID,
+  STATUS_EFFECT_BY_ID,
+} from '../skillDatabase';
 
 export interface StarEnhancementTestCaseResult {
   id: string;
@@ -601,25 +610,31 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 34-36: Awakening Declarative Architecture & Pending Safety
   // ---------------------------------------------------------------------------
-  test('T34', 'Phase 03.5.3-C1 registers 25 DEFINED Batch 01 abilities while battle hook returns []', () => {
-    assertEqual(AWAKENING_REGISTRY.length, 25, 'Registry must contain exactly 25 Batch 01 definitions');
+  test('T34', 'Phase 03.5.3-C1/C2 registers 50 DEFINED Batch 01+02 abilities while battle hook returns []', () => {
+    assertEqual(AWAKENING_REGISTRY.length, 50, 'Registry must contain exactly 50 combined Batch 01+02 definitions');
     assertEqual(AWAKENING_BATCH_01.length, 25, 'AWAKENING_BATCH_01 must contain 25 definitions');
+    assertEqual(AWAKENING_BATCH_02.length, 25, 'AWAKENING_BATCH_02 must contain 25 definitions');
 
-    const batch01Ids = [
+    const definedRiderIds = [
       'heisei_01_kuuga',
       'heisei_02_agito',
       'heisei_03_ryuki',
       'heisei_04_faiz',
       'heisei_05_blade',
+      'heisei_06_hibiki',
+      'heisei_07_kabuto',
+      'heisei_08_den_o',
+      'heisei_09_kiva',
+      'heisei_10_decade',
     ];
-    for (const riderId of batch01Ids) {
+    for (const riderId of definedRiderIds) {
       const tiers = getAwakeningTierStates(riderId, 5);
       assertEqual(tiers.length, 5, `${riderId} must expose 5 Awakening tiers`);
       for (const tier of tiers) {
         assert(tier.starRequirementMet, `${riderId} tier ${tier.requiredStar} starRequirementMet must be true at 5★`);
         assert(tier.definitionAvailable, `${riderId} tier ${tier.requiredStar} must have a definition`);
-        assert(!tier.effectImplemented, `${riderId} tier ${tier.requiredStar} must NOT be implemented in C1`);
-        assertEqual(tier.statusLabel, AWAKENING_COMBAT_PENDING_LABEL, 'Batch 01 status must be COMBAT IMPLEMENTATION PENDING');
+        assert(!tier.effectImplemented, `${riderId} tier ${tier.requiredStar} must NOT be implemented yet`);
+        assertEqual(tier.statusLabel, AWAKENING_COMBAT_PENDING_LABEL, 'Defined status must be COMBAT IMPLEMENTATION PENDING');
       }
       assertEqual(
         resolveEligibleAwakeningAbilitiesForBattle(riderId, 5).length,
@@ -628,12 +643,12 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
       );
     }
 
-    // Non-Batch-01 Riders must remain empty and show COMING SOON
-    const hibikiTiers = getAwakeningTierStates('heisei_06_hibiki', 5);
-    assertEqual(hibikiTiers.length, 5, 'Hibiki must still expose 5 tier slots');
-    for (const tier of hibikiTiers) {
-      assert(!tier.definitionAvailable, 'Hibiki must have no Awakening definition in Batch 01');
-      assert(!tier.effectImplemented, 'Hibiki must have no implemented effect');
+    // Batch 03+ Riders must remain empty and show COMING SOON
+    const wTiers = getAwakeningTierStates('heisei_11_w', 5);
+    assertEqual(wTiers.length, 5, 'W must still expose 5 tier slots');
+    for (const tier of wTiers) {
+      assert(!tier.definitionAvailable, 'W must have no Awakening definition in Batch 01/02');
+      assert(!tier.effectImplemented, 'W must have no implemented effect');
       assertEqual(tier.statusLabel, AWAKENING_COMING_SOON_LABEL, 'Undefined Rider status must be COMING SOON');
     }
   });
@@ -989,6 +1004,211 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
     assertEqual(faizBasic?.effects[0]?.scalingMultiplier, 1.0, 'Faiz Edge Slash base stays 1.0');
     assertEqual(bladeBasic?.effects[0]?.scalingMultiplier, 1.0, 'Blade Blay Rouzer Slash base stays 1.0');
     assertEqual(STAR_ENHANCEMENT_CONFIG.statBonusPercentPerStar, 3, 'Star bonus remains +3% per star (not duplicated)');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 47-53: Phase 03.5.3-C2 Batch 02 Awakening Data Validation Suite
+  // ---------------------------------------------------------------------------
+  test('T47', 'Batch 02 has 25 unique declarative records (50 total with Batch 01) covering Stars 1–5', () => {
+    assertEqual(AWAKENING_BATCH_02.length, 25, 'Exactly 25 Batch 02 definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 50, 'Exactly 50 combined definitions');
+
+    const seenCombinedIds = new Set<string>();
+    for (const def of AWAKENING_REGISTRY) {
+      assert(!seenCombinedIds.has(def.awakeningId), `Duplicate awakeningId across registry: ${def.awakeningId}`);
+      seenCombinedIds.add(def.awakeningId);
+    }
+
+    const countsByRider: Record<string, number[]> = {};
+    for (const def of AWAKENING_BATCH_02) {
+      assertEqual(def.implementationStatus, 'DEFINED', `${def.awakeningId} must be DEFINED`);
+      assertEqual(def.awakeningRulesVersion, AWAKENING_RULES_VERSION, 'Rules version mismatch');
+      assertEqual(def.awakeningTier, def.requiredStar, `${def.awakeningId} tier must match requiredStar`);
+
+      for (const value of Object.values(def)) {
+        assert(typeof value !== 'function', `${def.awakeningId} must not contain functions`);
+      }
+      if (def.conditionParameters) {
+        for (const value of Object.values(def.conditionParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} conditionParameters must be declarative`);
+        }
+      }
+      if (def.effectParameters) {
+        for (const value of Object.values(def.effectParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} effectParameters must be declarative`);
+        }
+      }
+
+      const list = countsByRider[def.collectibleId] ?? [];
+      list.push(def.requiredStar);
+      countsByRider[def.collectibleId] = list;
+    }
+
+    const expectedRiders = [
+      'heisei_06_hibiki',
+      'heisei_07_kabuto',
+      'heisei_08_den_o',
+      'heisei_09_kiva',
+      'heisei_10_decade',
+    ];
+    assertEqual(Object.keys(countsByRider).length, 5, 'Exactly 5 Riders in Batch 02');
+    for (const riderId of expectedRiders) {
+      const stars = (countsByRider[riderId] ?? []).slice().sort((a, b) => a - b);
+      assertEqual(stars.join(','), '1,2,3,4,5', `${riderId} must have exactly Stars 1,2,3,4,5`);
+      assert(
+        Boolean(AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST[riderId]?.length),
+        `${riderId} must have PvP balance watchlist metadata`
+      );
+    }
+  });
+
+  test('T48', 'All Batch 02 collectibleId and target skill references (incl. multi-target Kiva 3★) resolve cleanly', () => {
+    for (const def of AWAKENING_BATCH_02) {
+      const rider = RIDER_BY_ID[def.collectibleId];
+      assert(Boolean(rider), `Missing RIDER_BY_ID entry for ${def.collectibleId}`);
+      const targetIds = getAwakeningTargetSkillIds(def);
+      assert(targetIds.length >= 1, `${def.awakeningId} must reference at least one skill`);
+      for (const skillId of targetIds) {
+        const skill = SKILL_BY_ID[skillId];
+        assert(Boolean(skill), `Missing SKILL_BY_ID entry for ${skillId}`);
+        assertEqual(
+          skill?.riderId,
+          def.collectibleId,
+          `Skill ${skillId} does not belong to ${def.collectibleId}`
+        );
+      }
+    }
+
+    const kiva3 = getAwakeningAbilitiesForRider('heisei_09_kiva').find((d) => d.requiredStar === 3);
+    assert(Boolean(kiva3), 'Kiva 3★ definition missing');
+    const kiva3Skills = getAwakeningTargetSkillIds(kiva3!);
+    assertEqual(kiva3Skills.length, 2, 'Kiva Vampire’s Curse must reference 2 skills in one definition');
+    assert(kiva3Skills.includes(BATCH_02_SKILL_IDS.kiva.activeSkill), 'Kiva 3★ must target Vampire Assault');
+    assert(kiva3Skills.includes(BATCH_02_SKILL_IDS.kiva.passiveSkill), 'Kiva 3★ must target Fangire Blood');
+  });
+
+  test('T49', 'Every Batch 02 Rider unlocks 0/1/2/3/4/5 tiers cumulatively with 0 implemented combat effects', () => {
+    const batch02Riders = [
+      'heisei_06_hibiki',
+      'heisei_07_kabuto',
+      'heisei_08_den_o',
+      'heisei_09_kiva',
+      'heisei_10_decade',
+    ];
+    for (const riderId of batch02Riders) {
+      for (let star = 0; star <= 5; star++) {
+        const tiers = getAwakeningTierStates(riderId, star);
+        assertEqual(tiers.filter((t) => t.starRequirementMet).length, star, `${riderId} at ${star}★ unlocked count`);
+        assertEqual(tiers.filter((t) => t.effectImplemented).length, 0, `${riderId} at ${star}★ implemented count`);
+        assertEqual(resolveEligibleAwakeningAbilitiesForBattle(riderId, star).length, 0, `${riderId} at ${star}★ battle hook`);
+      }
+    }
+  });
+
+  test('T50', 'Batch 02 resolved declarative values match exact specification for Hibiki, Kabuto, Den-O, Kiva, Decade', () => {
+    const byKey = (riderId: string, star: number) => {
+      const def = getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star);
+      assert(Boolean(def), `Missing Awakening for ${riderId} ${star}★`);
+      return resolveAwakeningParameters(def!, 'pve').effectParameters;
+    };
+
+    // Hibiki
+    assertEqual(byKey('heisei_06_hibiki', 1).scalingMultiplier, 1.15, 'Hibiki 1★ Basic 115% ATK');
+    assertEqual(byKey('heisei_06_hibiki', 2).healMaxHpPercent, 18, 'Hibiki 2★ Heal 18% Max HP');
+    assertEqual(byKey('heisei_06_hibiki', 3).healingBonusPoints, 25, 'Hibiki 3★ +25 pp Healing Bonus');
+    assertEqual(byKey('heisei_06_hibiki', 4).defBonusPercent, 30, 'Hibiki 4★ +30% team DEF');
+    assertEqual(byKey('heisei_06_hibiki', 5).additionalLowHpHealMaxHpPercent, 5, 'Hibiki 5★ +5% low-HP bonus');
+    assertEqual(byKey('heisei_06_hibiki', 5).totalLowHpBaseHealMaxHpPercent, 23, 'Hibiki 5★ 23% total low-HP heal');
+
+    // Kabuto
+    assertEqual(byKey('heisei_07_kabuto', 1).scalingMultiplier, 1.1, 'Kabuto 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_07_kabuto', 2).spdBonusPercent, 40, 'Kabuto 2★ SPD bonus unchanged 40%');
+    assertEqual(byKey('heisei_07_kabuto', 2).durationSeconds, 10, 'Kabuto 2★ Clock Up 10s duration');
+    assertEqual(byKey('heisei_07_kabuto', 3).conditionalDamageBonusPercent, 25, 'Kabuto 3★ 25% vs slower');
+    assertEqual(byKey('heisei_07_kabuto', 4).actionAdvancePercent, 35, 'Kabuto 4★ 35% Action Advance');
+    assertEqual(byKey('heisei_07_kabuto', 4).actionAdvanceFraction, 0.35, 'Kabuto 4★ 0.35 Action Advance');
+    assertEqual(byKey('heisei_07_kabuto', 5).directDamageBonusPercent, 10, 'Kabuto 5★ +10% Direct DMG during Clock Up');
+
+    // Den-O
+    assertEqual(byKey('heisei_08_den_o', 1).scalingMultiplier, 1.1, 'Den-O 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_08_den_o', 2).atkBonusPercent, 30, 'Den-O 2★ +30% team ATK');
+    assertEqual(byKey('heisei_08_den_o', 3).durationSeconds, 12, 'Den-O 3★ 12s ATK buff duration');
+    assertEqual(byKey('heisei_08_den_o', 4).bonusCritRatePoints, 25, 'Den-O 4★ +25 pp team CRIT Rate');
+    assertEqual(byKey('heisei_08_den_o', 5).damageDealtBonusPercent, 15, 'Den-O 5★ +15% team DMG Dealt aura');
+
+    // Kiva
+    assertEqual(byKey('heisei_09_kiva', 1).scalingMultiplier, 1.15, 'Kiva 1★ Basic 115% ATK');
+    assertEqual(byKey('heisei_09_kiva', 2).activationProbability, 65, 'Kiva 2★ 65% Bleed chance');
+    assertEqual(byKey('heisei_09_kiva', 3).durationSeconds, 12, 'Kiva 3★ 12s Bleed duration');
+    assertEqual(byKey('heisei_09_kiva', 3).stackLimit, 5, 'Kiva 3★ max stacks unchanged 5');
+    assertEqual(byKey('heisei_09_kiva', 4).perStackBonusFactor, 0.1, 'Kiva 4★ +10%/stack');
+    assertEqual(byKey('heisei_09_kiva', 4).maxStackPercentAt5, 630, 'Kiva 4★ 630% ATK at 5 stacks');
+    assertEqual(byKey('heisei_09_kiva', 5).directDamageBonusPercent, 15, 'Kiva 5★ +15% conditional bonus');
+    assertEqual(byKey('heisei_09_kiva', 5).equivalentPercentAt5Stacks, 724.5, 'Kiva 5★ 724.5% isolated max coeff');
+
+    // Decade
+    assertEqual(byKey('heisei_10_decade', 1).scalingMultiplier, 1.1, 'Decade 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_10_decade', 2).scalingMultiplier, 3.0, 'Decade 2★ Active 300% ATK');
+    assertEqual(byKey('heisei_10_decade', 3).stackLimit, 4, 'Decade 3★ max 4 combat Rider Card stacks');
+    assertEqual(byKey('heisei_10_decade', 4).defIgnorePercent, 35, 'Decade 4★ 35% DEF pen');
+    assertEqual(byKey('heisei_10_decade', 4).perStackBonusFactor, 0.1, 'Decade 4★ +10%/stack unchanged');
+    assertEqual(byKey('heisei_10_decade', 4).maxStackPercentAt4, 770, 'Decade 4★ 770% ATK at 4 stacks');
+    assertEqual(byKey('heisei_10_decade', 5).directDamageBonusPercent, 15, 'Decade 5★ +15% conditional bonus');
+    assertEqual(byKey('heisei_10_decade', 5).equivalentPercentAt4Stacks, 885.5, 'Decade 5★ 885.5% isolated max coeff');
+  });
+
+  test('T51', 'Batch 02 PvP parameter overrides resolve cleanly without mutation or duplication', () => {
+    const decadeUltDef = getAwakeningAbilitiesForRider('heisei_10_decade').find((d) => d.requiredStar === 4)!;
+    const defaultRes = resolveAwakeningParameters(decadeUltDef, 'pvp');
+    assertEqual(defaultRes.overrideApplied, false, 'Batch 02 ships with zero active PvP overrides');
+    assertEqual(defaultRes.effectParameters.defIgnorePercent, 35, 'PvP inherits default 35% DEF pen');
+
+    const isolatedOverride: AwakeningAbilityDefinition = {
+      ...decadeUltDef,
+      optionalModeOverrides: {
+        fair_arena: {
+          effectParameters: {
+            defIgnorePercent: 25,
+          },
+        },
+      },
+    };
+    const fairRes = resolveAwakeningParameters(isolatedOverride, 'fair_arena');
+    assertEqual(fairRes.overrideApplied, true, 'Fair Arena override applied');
+    assertEqual(fairRes.effectParameters.defIgnorePercent, 25, 'Override replaces key without stacking');
+    assertEqual(fairRes.effectParameters.baseScalingMultiplier, 5.5, 'Unoverridden keys inherited');
+    assertEqual(decadeUltDef.effectParameters?.defIgnorePercent, 35, 'Base Batch 02 record unmutated');
+  });
+
+  test('T52', 'Original Batch 02 SKILL_DATABASE, global BLEED duration, and DECADE_RIDER_CARD remain untouched', () => {
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.hibiki.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Hibiki Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.hibiki.activeSkill]?.effects[0]?.scalingMultiplier, 0.15, 'Hibiki Active heal base 0.15');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.hibiki.passiveSkill]?.effects[0]?.healingBonusPoints, 20, 'Hibiki Passive base +20 pp');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.hibiki.ultimateSkill]?.effects[1]?.flatValue, 25, 'Hibiki Ult DEF base 25%');
+
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kabuto.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Kabuto Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kabuto.activeSkill]?.effects[1]?.durationSeconds, 8, 'Kabuto Clock Up base 8s');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kabuto.activeSkill]?.effects[1]?.flatValue, 40, 'Kabuto Clock Up base +40% SPD');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kabuto.ultimateSkill]?.effects[1]?.actionAdvanceFraction, 0.3, 'Kabuto Ult AA base 0.3');
+
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.denO.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Den-O Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.denO.activeSkill]?.effects[0]?.flatValue, 25, 'Den-O Active ATK base 25%');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.denO.activeSkill]?.effects[0]?.durationSeconds, 10, 'Den-O Active duration base 10s');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.denO.ultimateSkill]?.effects[1]?.bonusCritRatePoints, 20, 'Den-O Ult CRIT Rate base +20 pp');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.denO.passiveSkill]?.effects[0]?.damageDealtBonusPoints, 10, 'Den-O Aura base 10%');
+
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kiva.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Kiva Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kiva.passiveSkill]?.effects[0]?.activationProbability, 50, 'Kiva Passive Bleed base 50%');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.kiva.ultimateSkill]?.effects[0]?.perStackBonusFactor, 0.08, 'Kiva Ult Bleed bonus base 0.08');
+    assertEqual(STATUS_EFFECT_BY_ID.BLEED.duration, 10, 'Global BLEED duration stays 10s');
+    assertEqual(STATUS_EFFECT_BY_ID.BLEED.stackLimit, 5, 'Global BLEED max stacks stays 5');
+
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.decade.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Decade Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.decade.activeSkill]?.effects[0]?.scalingMultiplier, 2.8, 'Decade Active base 2.8');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.decade.activeSkill]?.effects[0]?.attributeResolution?.mode, 'ADVANTAGE_AGAINST_LOCKED_TARGET', 'Decade adaptive attribute preserved');
+    assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.decade.ultimateSkill]?.effects[0]?.defIgnorePercent, 30, 'Decade Ult DEF pen base 30%');
+    assertEqual(COMBAT_RESOURCES.DECADE_RIDER_CARD.maxValue, 3, 'Combat Rider Card base max stays 3');
+    assertEqual(COMBAT_RESOURCES.DECADE_RIDER_CARD.persistentInPlayerSave, false, 'Combat Rider Card never persisted in save');
   });
 
   const passed = results.filter((r) => r.passed).length;

@@ -34,6 +34,7 @@ import {
   AWAKENING_COMBAT_PENDING_LABEL,
   STAR_ENHANCEMENT_CONFIG,
   executeStarEnhancement,
+  getAwakeningTargetSkillIds,
   previewStarEnhancement,
 } from './progression/starEnhancement';
 import type {
@@ -189,9 +190,10 @@ export interface AwakeningProgressionListProps {
 
 /**
  * Shared 5-tier Awakening progression overview (Awakening I–IV + True Awakening).
- * Displays declarative Batch 01 ability details, affected skill icon (reusing SkillIcon),
- * original → awakened comparison values, Star eligibility (LOCKED / UNLOCKED), and
- * explicit implementation status (COMING SOON vs COMBAT IMPLEMENTATION PENDING).
+ * Displays declarative Batch 01 & Batch 02 ability details, affected skill icon(s)
+ * (reusing SkillIcon), original → awakened comparison values, Star eligibility
+ * (LOCKED / UNLOCKED), and explicit implementation status (COMING SOON vs
+ * COMBAT IMPLEMENTATION PENDING).
  * Strictly static — zero animations and zero combat execution triggers.
  */
 export function AwakeningProgressionList({
@@ -203,8 +205,11 @@ export function AwakeningProgressionList({
     <div className="awk-list" aria-label="Rider Awakening tiers">
       {tiers.map((tier) => {
         const def = tier.definitionAvailable ? tier.definition : null;
-        const targetSkill =
-          def?.targetSkillId ? SKILL_BY_ID[def.targetSkillId] ?? null : null;
+        const targetSkills = def
+          ? getAwakeningTargetSkillIds(def)
+              .map((skillId) => SKILL_BY_ID[skillId] ?? null)
+              .filter((s): s is NonNullable<typeof s> => s !== null)
+          : [];
         const statusText = def
           ? tier.effectImplemented
             ? 'IMPLEMENTED'
@@ -255,9 +260,9 @@ export function AwakeningProgressionList({
 
             {def ? (
               <div className="awk-row-body">
-                {/* Affected Skill Reference (reusing SkillIcon + SKILL_BY_ID) */}
-                {targetSkill && (
-                  <div className="awk-skill-ref">
+                {/* Affected Skill Reference(s) (reusing SkillIcon + SKILL_BY_ID) */}
+                {targetSkills.map((targetSkill) => (
+                  <div key={targetSkill.skillId} className="awk-skill-ref">
                     <span className="awk-skill-icon-box">
                       <SkillIcon
                         skillId={targetSkill.skillId}
@@ -275,7 +280,7 @@ export function AwakeningProgressionList({
                       {SKILL_TYPE_SHORT_LABEL[targetSkill.skillType]}
                     </span>
                   </div>
-                )}
+                ))}
 
                 {/* Declarative Awakening Description */}
                 <p className="awk-desc">{def.description}</p>
@@ -803,10 +808,11 @@ export default function StarEnhancementModal({
                         tier.requiredStar === preview.nextAwakeningTier!.requiredStar
                     ) ?? null;
                   const nextDef = nextTierState?.definition ?? null;
-                  const nextSkill =
-                    nextDef?.targetSkillId
-                      ? SKILL_BY_ID[nextDef.targetSkillId] ?? null
-                      : null;
+                  const nextSkills = nextDef
+                    ? getAwakeningTargetSkillIds(nextDef)
+                        .map((skillId) => SKILL_BY_ID[skillId] ?? null)
+                        .filter((s): s is NonNullable<typeof s> => s !== null)
+                    : [];
                   return (
                     <div className="ru-section-box">
                       <div className="ru-section-title">
@@ -820,8 +826,11 @@ export default function StarEnhancementModal({
                       </div>
                       {nextDef ? (
                         <div className="flex flex-col gap-1">
-                          {nextSkill && (
-                            <div className="flex items-center gap-1.5 text-[9.5px] text-[#E8E9ED]">
+                          {nextSkills.map((nextSkill) => (
+                            <div
+                              key={nextSkill.skillId}
+                              className="flex items-center gap-1.5 text-[9.5px] text-[#E8E9ED]"
+                            >
                               <span className="awk-skill-icon-box">
                                 <SkillIcon
                                   skillId={nextSkill.skillId}
@@ -839,7 +848,7 @@ export default function StarEnhancementModal({
                                 {SKILL_TYPE_SHORT_LABEL[nextSkill.skillType]}
                               </span>
                             </div>
-                          )}
+                          ))}
                           <div className="text-[9.5px] leading-snug text-[#9299A6]">
                             {nextDef.description}
                           </div>
