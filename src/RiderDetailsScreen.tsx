@@ -18,6 +18,7 @@ import {
   getRiderUnlockableForms,
   resolveCanonicalRiderId,
   resolveEffectiveFormTraits,
+  resolveRiderCurrentRarity,
   resolveRiderSkills,
 } from './riderDatabase';
 import type {
@@ -47,6 +48,7 @@ import type {
 } from './skillDatabase';
 import { SkillIcon, StatusIcon } from './SkillIcon';
 import SkillReservationModal from './SkillReservationModal';
+import RarityUpgradeModal from './RarityUpgradeModal';
 import { RarityFrame } from './RarityFrame';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
@@ -435,6 +437,7 @@ export default function RiderDetailsScreen({
   const [previewFormId, setPreviewFormId] = useState<string | null>(null);
   const [selectedSkillSlot, setSelectedSkillSlot] = useState<SkillSlotKey>('basicAttack');
   const [reservationOpen, setReservationOpen] = useState(false);
+  const [rarityUpgradeOpen, setRarityUpgradeOpen] = useState(false);
 
   const selectorRef = useRef<HTMLDivElement | null>(null);
 
@@ -443,7 +446,7 @@ export default function RiderDetailsScreen({
   const playerRecord = roster.ownedRiders[rider.id];
   const isOwned = playerRecord?.ownershipStatus === 'OWNED';
 
-  const displayRarity = resolveDisplayRarity(rider, previewRarities);
+  const displayRarity = resolveDisplayRarity(rider, previewRarities, roster);
   const isPreviewRarity = Boolean(!rider.rarity && previewRarities && displayRarity);
 
   const baseForm = useMemo(() => getRiderBaseForm(rider.id), [rider.id]);
@@ -487,6 +490,7 @@ export default function RiderDetailsScreen({
     setFullArtFailed(false);
     setPreviewFormId(null);
     setAdvancedOpen(false);
+    setRarityUpgradeOpen(false);
     setSelectedSkillSlot('basicAttack');
   }, [rider.id]);
 
@@ -556,6 +560,16 @@ export default function RiderDetailsScreen({
   );
   const isProgressionTargetOwned =
     roster.ownedRiders[statCalc.progressionRiderId]?.ownershipStatus === 'OWNED';
+  const activeDisplayRarity = useMemo(() => {
+    if (activePreviewForm) {
+      return resolveRiderCurrentRarity(rider, roster, activePreviewForm);
+    }
+    return displayRarity;
+  }, [activePreviewForm, displayRarity, rider, roster]);
+  const activeOriginalRarity = statCalc.originalRarity;
+  const isRarityUpgraded = Boolean(
+    activeDisplayRarity && activeDisplayRarity !== activeOriginalRarity
+  );
   const selectedSlotMeta =
     SKILL_SLOT_ORDER.find((s) => s.slotKey === selectedSkillSlot) ?? SKILL_SLOT_ORDER[0];
   const selectedSkill = resolvedSkills[selectedSkillSlot];
@@ -693,7 +707,7 @@ export default function RiderDetailsScreen({
           {RIDER_DATABASE.map((entry) => {
             const rec = roster.ownedRiders[entry.id];
             const entryOwned = rec?.ownershipStatus === 'OWNED';
-            const entryRarity = resolveDisplayRarity(entry, previewRarities);
+            const entryRarity = resolveDisplayRarity(entry, previewRarities, roster);
             return (
               <SelectorPortraitItem
                 key={entry.id}
@@ -720,6 +734,7 @@ export default function RiderDetailsScreen({
                     setActiveTab(tab.id);
                     if (tab.id !== 'STATUS') {
                       setAdvancedOpen(false);
+                      setRarityUpgradeOpen(false);
                     }
                   }}
                   aria-current={isActive ? 'page' : undefined}
@@ -837,22 +852,29 @@ export default function RiderDetailsScreen({
                     )}
                   </div>
 
-                  {/* Compact static Rarity emblem */}
-                  <div
-                    className="details-rarity-chip"
-                    style={
-                      displayRarity
-                        ? {
-                            borderColor: RARITIES[displayRarity].primaryColor,
-                            color: RARITIES[displayRarity].highlightColor,
-                          }
-                        : undefined
-                    }
-                    title={isPreviewRarity ? 'Development frame preview tier' : undefined}
-                  >
-                    <span className="font-pixel text-[8px] leading-none">
-                      {displayRarity ?? 'TBD'}
-                    </span>
+                  {/* Compact static Rarity emblem + Rarity Upgrade action */}
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <div
+                      className="details-rarity-chip"
+                      style={
+                        activeDisplayRarity
+                          ? {
+                              borderColor: RARITIES[activeDisplayRarity].primaryColor,
+                              color: RARITIES[activeDisplayRarity].highlightColor,
+                            }
+                          : undefined
+                      }
+                      title={isPreviewRarity ? 'Development frame preview tier' : undefined}
+                    >
+                      <span className="font-pixel text-[8px] leading-none">
+                        {activeDisplayRarity ?? 'TBD'}
+                      </span>
+                    </div>
+                    {isRarityUpgraded && (
+                      <span className="text-[9px] text-[#9299A6]">
+                        {t.originalRarity}: {activeOriginalRarity}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -886,6 +908,22 @@ export default function RiderDetailsScreen({
                       <span className="text-[10px] text-[#9299A6]">{t.framePreview}</span>
                     </>
                   )}
+                </div>
+
+                {/* Focused Rarity Upgrade action (Phase 03.5.3-A) */}
+                <div className="mt-2.5 border-t border-[#303642]/70 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setRarityUpgradeOpen(true)}
+                    className="prog-action-btn prog-action-btn-gold w-full"
+                    data-action="open-rarity-upgrade"
+                  >
+                    {t.rarityUpgrade}
+                    {activeDisplayRarity ? ` · ${activeDisplayRarity}` : ''}
+                    {isRarityUpgraded && statCalc.rarityBonusPercent > 0
+                      ? ` (+${statCalc.rarityBonusPercent}%)`
+                      : ''}
+                  </button>
                 </div>
               </div>
 
@@ -1705,6 +1743,18 @@ export default function RiderDetailsScreen({
           maxReservations={DEFAULT_MAX_SKILL_RESERVATIONS}
           onChangeReservations={handleChangeReservations}
           onClose={() => setReservationOpen(false)}
+        />
+      )}
+
+      {/* 5. RARITY UPGRADE MODAL (Phase 03.5.3-A — Static Dark Premium Pixel RPG) */}
+      {rarityUpgradeOpen && (
+        <RarityUpgradeModal
+          rider={rider}
+          activeForm={activePreviewForm}
+          roster={roster}
+          inventory={effectiveInventory}
+          onCommitProgression={effectiveCommitProgression}
+          onClose={() => setRarityUpgradeOpen(false)}
         />
       )}
     </section>

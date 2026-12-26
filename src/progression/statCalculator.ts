@@ -10,11 +10,11 @@
  *   1. Resolved Base Stats (Level 1 Rider or Form/Variant overrides)
  *   2. Level Growth (Class-Based: HP / ATK / DEF only)
  *   3. Limit Break Bonus (+5% Base HP/ATK/DEF per unlocked stage 0..4, non-compounding)
- *   4. Future Rarity Bonus (Phase 03.5.3 — strictly zero in Phase 03.5.2)
- *   5. Future Equipment Bonus (strictly zero in Phase 03.5.2)
- *   6. Future Crest Bonus (strictly zero in Phase 03.5.2)
- *   7. Future Potential Bonus (strictly zero in Phase 03.5.2)
- *   8. Final Character Stats (rounded ONCE after complete growth calculation)
+ *   4. Rarity Upgrade Bonus (Phase 03.5.3-A: additive % applied only to HP/ATK/DEF)
+ *   5. Future Equipment Bonus (strictly zero)
+ *   6. Future Crest Bonus (strictly zero)
+ *   7. Future Potential Bonus (strictly zero)
+ *   8. Final Character Stats (Growth Stat rounded once, then Rarity Bonus rounded once)
  *   9. Effective Battle Stats (isolated copy ready for runtime Buff/Debuff/Passive layer)
  *
  * Never mutates base definitions, never infers Limit Break Stage from Level,
@@ -23,16 +23,20 @@
 
 import {
   RIDER_BY_ID,
+  normalizeCurrentRarity,
   resolveEffectiveFormTraits,
+  resolveRiderCurrentRarity,
 } from '../riderDatabase';
 import type {
   PlayerRosterSaveData,
+  RarityId,
   RiderClassId,
   RiderDefinition,
   RiderFormDefinition,
   RiderStats,
 } from '../riderDatabase';
 import { resolveProgressionRiderId } from './progressionConfig';
+import { getAccumulatedRarityBonusPercent } from './rarityUpgradeConfig';
 import {
   STAT_GROWTH_CONFIG,
   getClassGrowthCoefficients,
@@ -65,15 +69,15 @@ export interface CharacterStatLayers {
   readonly levelGrowthRaw: GrowthStatDelta;
   /** Layer 3: Unrounded Limit Break contribution (Base * 0.05 * LimitBreakStage). */
   readonly limitBreakBonusRaw: GrowthStatDelta;
-  /** Layer 4: Reserved for Phase 03.5.3 Rarity Upgrade System (0 in 03.5.2). */
+  /** Layer 4: Phase 03.5.3-A Rarity Upgrade bonus applied to HP/ATK/DEF only. */
   readonly rarityBonus: FutureStatBonusLayer;
-  /** Layer 5: Reserved for Equipment System (0 in 03.5.2). */
+  /** Layer 5: Reserved for Equipment System (0 in 03.5.3-A). */
   readonly equipmentBonus: FutureStatBonusLayer;
-  /** Layer 6: Reserved for Crest System (0 in 03.5.2). */
+  /** Layer 6: Reserved for Crest System (0 in 03.5.3-A). */
   readonly crestBonus: FutureStatBonusLayer;
-  /** Layer 7: Reserved for Potential System (0 in 03.5.2). */
+  /** Layer 7: Reserved for Potential System (0 in 03.5.3-A). */
   readonly potentialBonus: FutureStatBonusLayer;
-  /** Layer 8: Authoritative Final Character Stats (rounded once after full calculation). */
+  /** Layer 8: Authoritative Final Character Stats (Growth + Rarity Bonus). */
   readonly finalStats: RiderStats;
   /** Layer 9: Isolated battle-entry Effective Stats clone (base for Buff/Debuff/Passive runtime). */
   readonly effectiveBattleStats: RiderStats;
@@ -86,6 +90,9 @@ export interface CharacterStatCalculationResult {
   readonly effectiveClass: RiderClassId;
   readonly level: number;
   readonly limitBreakStage: number;
+  readonly originalRarity: RarityId | null;
+  readonly currentRarity: RarityId | null;
+  readonly rarityBonusPercent: number;
   readonly growthCoefficients: ClassGrowthCoefficients;
   /** Convenience alias matching layers.finalStats. */
   readonly finalStats: RiderStats;
@@ -101,6 +108,10 @@ export interface CalculateCharacterStatsOptions {
   readonly level?: number;
   /** Actual unlocked Limit Break stage (clamped safely to integer 0..4; NEVER inferred from level). */
   readonly limitBreakStage?: number;
+  /** Optional immutable Original Rarity override (defaults to source Rider database rarity). */
+  readonly originalRarity?: RarityId | null;
+  /** Optional Current upgraded Rarity (normalized safely against Original Rarity; defaults to Original). */
+  readonly currentRarity?: RarityId | null;
 }
 
 export interface StatComparisonDelta {
@@ -223,8 +234,22 @@ export function computeGrowthStatValue(
 }
 
 /**
+ * Phase 03.5.3-A Rarity Upgrade stat adjustment formula:
+ *   Rarity-Adjusted Stat = round(Growth Stat * (100 + Rarity Bonus Percent) / 100)
+ * Uses integer numerator arithmetic to prevent IEEE 754 drift (e.g., 1550 * 1.15 -> 1783).
+ */
+export function applyRarityBonusToStat(growthStat: number, bonusPercent: number): number {
+  const safeGrowth = typeof growthStat === 'number' && Number.isFinite(growthStat) && growthStat >= 0 ? growthStat : 0;
+  const safeBonus = typeof bonusPercent === 'number' && Number.isFinite(bonusPercent) && bonusPercent > 0 ? bonusPercent : 0;
+  if (safeBonus === 0) {
+    return Math.round(safeGrowth);
+  }
+  return Math.round((safeGrowth * (100 + safeBonus)) / 100);
+}
+
+/**
  * Calculates all 9 layered Character Stats for a Rider + optional Form + explicit
- * `(level, limitBreakStage)`. Identical Class Growth rules apply to every Rarity.
+ * `(level, limitBreakStage, currentRarity)`. Identical Class Growth rules apply to every Rarity.
  */
 export function calculateCharacterStats(
   rider: RiderDefinition,
@@ -236,6 +261,19 @@ export function calculateCharacterStats(
   const progressionRiderId = resolveProgressionRiderId(rider.id, form);
   const effectiveClass = resolveEffectiveClassForForm(rider, form);
   const growthCoefficients = getClassGrowthCoefficients(effectiveClass);
+
+  const sourceRider =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? RIDER_BY_ID[form.independentRiderId]
+      : rider;
+  const originalRarity: RarityId | null = options?.originalRarity ?? sourceRider.rarity;
+  const currentRarity: RarityId | null = normalizeCurrentRarity(
+    originalRarity,
+    options?.currentRarity ?? originalRarity
+  );
+  const rarityBonusPercent = getAccumulatedRarityBonusPercent(originalRarity, currentRarity);
 
   // Layer 1: Resolved Base Stats (Level 1)
   const resolvedBaseStats = resolveBaseStatsForForm(rider, form);
@@ -256,18 +294,36 @@ export function calculateCharacterStats(
     defense: resolvedBaseStats.defense * lbRatio,
   };
 
-  // Layers 4–7: Explicitly zero placeholders for future progression systems
-  const rarityBonus = ZERO_FUTURE_STAT_BONUS;
+  // Growth Stats (Base + Class Level Growth + Limit Break, rounded once)
+  const growthHp = computeGrowthStatValue(resolvedBaseStats.hp, growthCoefficients.hp, level, limitBreakStage);
+  const growthAttack = computeGrowthStatValue(resolvedBaseStats.attack, growthCoefficients.attack, level, limitBreakStage);
+  const growthDefense = computeGrowthStatValue(resolvedBaseStats.defense, growthCoefficients.defense, level, limitBreakStage);
+
+  // Layer 4: Phase 03.5.3-A Additive Rarity Upgrade Bonus (HP, ATK, DEF only)
+  const finalHp = applyRarityBonusToStat(growthHp, rarityBonusPercent);
+  const finalAttack = applyRarityBonusToStat(growthAttack, rarityBonusPercent);
+  const finalDefense = applyRarityBonusToStat(growthDefense, rarityBonusPercent);
+
+  const rarityBonus: FutureStatBonusLayer =
+    rarityBonusPercent > 0
+      ? {
+          hp: finalHp - growthHp,
+          attack: finalAttack - growthAttack,
+          defense: finalDefense - growthDefense,
+        }
+      : ZERO_FUTURE_STAT_BONUS;
+
+  // Layers 5–7: Explicitly zero placeholders for future progression systems
   const equipmentBonus = ZERO_FUTURE_STAT_BONUS;
   const crestBonus = ZERO_FUTURE_STAT_BONUS;
   const potentialBonus = ZERO_FUTURE_STAT_BONUS;
 
-  // Layer 8: Final Character Stats — rounded ONCE after complete formula
+  // Layer 8: Final Character Stats
   // Non-growing stats (SPD + all Advanced Stats) are preserved unchanged.
   const finalStats: RiderStats = {
-    hp: computeGrowthStatValue(resolvedBaseStats.hp, growthCoefficients.hp, level, limitBreakStage),
-    attack: computeGrowthStatValue(resolvedBaseStats.attack, growthCoefficients.attack, level, limitBreakStage),
-    defense: computeGrowthStatValue(resolvedBaseStats.defense, growthCoefficients.defense, level, limitBreakStage),
+    hp: finalHp,
+    attack: finalAttack,
+    defense: finalDefense,
     speed: resolvedBaseStats.speed,
     criticalRate: resolvedBaseStats.criticalRate,
     criticalDamage: resolvedBaseStats.criticalDamage,
@@ -299,6 +355,9 @@ export function calculateCharacterStats(
     effectiveClass,
     level,
     limitBreakStage,
+    originalRarity,
+    currentRarity,
+    rarityBonusPercent,
     growthCoefficients,
     finalStats,
     baseStats: resolvedBaseStats,
@@ -309,8 +368,8 @@ export function calculateCharacterStats(
 /**
  * Roster-aware convenience helper:
  *  - Resolves Hybrid Form shared parent progression or Independent Variant progression.
- *  - Uses Level 1 / LB Stage 0 for unowned Riders (read-only preview).
- *  - Reads actual stored `level` and `limitBreakStage` (NEVER infers LB from level).
+ *  - Uses Level 1 / LB Stage 0 / Original Rarity for unowned Riders (read-only preview).
+ *  - Reads actual stored `level`, `limitBreakStage`, and `currentRarity` (NEVER infers LB from level).
  */
 export function calculateCharacterStatsForRoster(
   rider: RiderDefinition,
@@ -319,12 +378,21 @@ export function calculateCharacterStatsForRoster(
     readonly form?: RiderFormDefinition | null;
     readonly overrideLevel?: number;
     readonly overrideLimitBreakStage?: number;
+    readonly overrideCurrentRarity?: RarityId | null;
   }
 ): CharacterStatCalculationResult {
   const form = options?.form ?? null;
   const progressionRiderId = resolveProgressionRiderId(rider.id, form);
   const record = roster.ownedRiders[progressionRiderId];
   const isOwned = record?.ownershipStatus === 'OWNED';
+
+  const sourceRider =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? RIDER_BY_ID[form.independentRiderId]
+      : rider;
+  const originalRarity: RarityId | null = sourceRider.rarity;
 
   const level =
     options?.overrideLevel !== undefined
@@ -340,10 +408,19 @@ export function calculateCharacterStatsForRoster(
         ? record?.limitBreakStage
         : STAT_GROWTH_CONFIG.minLimitBreakStage;
 
+  const currentRarity: RarityId | null =
+    options?.overrideCurrentRarity !== undefined && options.overrideCurrentRarity !== null
+      ? normalizeCurrentRarity(originalRarity, options.overrideCurrentRarity)
+      : isOwned
+        ? resolveRiderCurrentRarity(rider, roster, form)
+        : originalRarity;
+
   return calculateCharacterStats(rider, {
     form,
     level,
     limitBreakStage,
+    originalRarity,
+    currentRarity,
   });
 }
 

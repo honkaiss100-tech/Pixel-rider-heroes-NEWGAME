@@ -323,6 +323,8 @@ export interface PlayerRiderRecord {
   experience?: number;
   /** @deprecated Legacy v1 save read-compat only — omitted after migration. */
   ascensionStage?: number;
+  /** Player's current upgraded Rarity (Phase 03.5.3-A). Immutable Original Rarity stays in RIDER_DATABASE. */
+  currentRarity?: RarityId | null;
   skillLevels?: Partial<Record<keyof RiderSkillReferences, number>>;
   equipmentReferences?: Readonly<Record<string, string | null>>;
   crestReferences?: Readonly<Record<string, string | null>>;
@@ -497,6 +499,66 @@ export function getRaritySortPriority(rarity: RarityId | null | undefined): numb
     return 0;
   }
   return RARITIES[rarity].sortPriority;
+}
+
+/**
+ * Normalizes a candidate Current Rarity against an immutable Original Rarity.
+ *  - Original SECRET stays SECRET (cannot be upgraded/downgraded via normal path).
+ *  - Normal Rarities (R/SR/SSR/UR) never downgrade below Original Rarity and never become SECRET.
+ *  - Unassigned/invalid values safely fall back to Original Rarity.
+ */
+export function normalizeCurrentRarity(
+  originalRarity: RarityId | null | undefined,
+  candidateRarity: unknown
+): RarityId | null {
+  if (!originalRarity || !isValidRarity(originalRarity)) {
+    return null;
+  }
+  if (originalRarity === 'SECRET') {
+    return 'SECRET';
+  }
+  if (!isValidRarity(candidateRarity) || candidateRarity === 'SECRET') {
+    return originalRarity;
+  }
+  if (RARITIES[candidateRarity].sortPriority < RARITIES[originalRarity].sortPriority) {
+    return originalRarity;
+  }
+  return candidateRarity;
+}
+
+/**
+ * Resolves the authoritative Current Rarity for a Rider (optionally via Hybrid Form / Variant):
+ *  - Owned Rider (or shared-progression parent / independent variant owner): normalized `record.currentRarity`.
+ *  - Unowned Rider: immutable Original Rarity from RIDER_DATABASE.
+ */
+export function resolveRiderCurrentRarity(
+  rider: RiderDefinition,
+  roster: PlayerRosterSaveData | null | undefined,
+  form?: RiderFormDefinition | null
+): RarityId | null {
+  const sourceRider =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? RIDER_BY_ID[form.independentRiderId]
+      : rider;
+  const originalRarity = sourceRider.rarity;
+  if (!roster || !originalRarity) {
+    return originalRarity ?? null;
+  }
+  const progressionId =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? form.independentRiderId
+      : form
+        ? resolveCanonicalRiderId(form.parentRiderId)
+        : resolveCanonicalRiderId(rider.id);
+  const record = roster.ownedRiders[progressionId];
+  if (!record || record.ownershipStatus !== 'OWNED') {
+    return originalRarity;
+  }
+  return normalizeCurrentRarity(originalRarity, record.currentRarity);
 }
 
 // =============================================================================
@@ -1925,6 +1987,7 @@ export function createDefaultStarterRoster(): PlayerRosterSaveData {
         currentExp: 0,
         limitBreakStage: 0,
         pendingBattleExp: 0,
+        currentRarity: RIDER_BY_ID[STARTER_RIDER_ID]?.rarity ?? null,
         unlockedForms: ['Mighty Form'],
       },
     },
@@ -2024,6 +2087,12 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
           ? Math.floor(record.pendingBattleExp)
           : 0;
 
+      const originalRarity = RIDER_BY_ID[canonicalId]?.rarity ?? null;
+      const safeCurrentRarity = normalizeCurrentRarity(
+        originalRarity,
+        record?.currentRarity
+      );
+
       migrated[canonicalId] = {
         riderId: canonicalId,
         ownershipStatus: record?.ownershipStatus === 'OWNED' ? 'OWNED' : 'UNOWNED',
@@ -2031,6 +2100,7 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         currentExp: level >= 100 ? 0 : safeExp,
         limitBreakStage,
         pendingBattleExp: level >= 100 ? 0 : safePending,
+        currentRarity: safeCurrentRarity,
         skillLevels: migratedSkillLevels,
         equipmentReferences: record?.equipmentReferences,
         crestReferences: record?.crestReferences,
@@ -2133,6 +2203,7 @@ export function createDevAllRidersRoster(
         typeof existing?.pendingBattleExp === 'number' && existing.pendingBattleExp >= 0
           ? existing.pendingBattleExp
           : 0,
+      currentRarity: normalizeCurrentRarity(rider.rarity, existing?.currentRarity),
       unlockedForms: existing?.unlockedForms?.includes(rider.baseForm)
         ? existing.unlockedForms
         : [...(existing?.unlockedForms ?? []), rider.baseForm],

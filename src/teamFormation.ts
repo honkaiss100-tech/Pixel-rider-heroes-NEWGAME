@@ -34,12 +34,14 @@ import {
   resolveCanonicalRiderId,
   resolveEffectiveFormTraits,
   resolveRiderBattleSprite,
+  resolveRiderCurrentRarity,
   resolveRiderSkills,
 } from './riderDatabase';
 import type {
   ElementId,
   PlayerRiderRecord,
   PlayerRosterSaveData,
+  RarityId,
   RiderAttribute,
   RiderClassId,
   RiderDefinition,
@@ -149,6 +151,8 @@ export interface DeployedBattleMember {
   readonly formName: string;
   readonly level: number;
   readonly limitBreakStage?: number;
+  readonly originalRarity?: RarityId | null;
+  readonly currentRarity?: RarityId | null;
   readonly resolvedStats: RiderStats;
   /** Resolved Phase 03.4.2-C Attribute snapshot for battle initialization. */
   readonly attribute?: RiderAttribute;
@@ -1044,10 +1048,20 @@ export function buildBattleEntrySnapshot(
         };
     const progressionRiderId = resolveProgressionRiderId(rider.id, form, forms);
     const progressionRecord = roster.ownedRiders[progressionRiderId] ?? record;
+    const sourceRider =
+      form?.formType === 'INDEPENDENT_VARIANT' &&
+      form.independentRiderId &&
+      RIDER_BY_ID[form.independentRiderId]
+        ? RIDER_BY_ID[form.independentRiderId]
+        : rider;
+    const originalRarity = sourceRider.rarity;
+    const currentRarity = resolveRiderCurrentRarity(rider, roster, form);
     const statCalc = calculateCharacterStats(rider, {
       form,
       level: progressionRecord.level,
       limitBreakStage: progressionRecord.limitBreakStage,
+      originalRarity,
+      currentRarity,
     });
     const resolvedStats: RiderStats = { ...statCalc.finalStats };
     const resolvedSkills = resolveRiderSkills(rider, form);
@@ -1062,6 +1076,8 @@ export function buildBattleEntrySnapshot(
       formName: form?.formName ?? rider.baseForm,
       level: statCalc.level,
       limitBreakStage: statCalc.limitBreakStage,
+      originalRarity: statCalc.originalRarity,
+      currentRarity: statCalc.currentRarity,
       resolvedStats,
       attribute: effective.attribute,
       element: effective.attribute,

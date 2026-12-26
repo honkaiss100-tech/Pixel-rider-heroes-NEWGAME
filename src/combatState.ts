@@ -1422,6 +1422,8 @@ export function initializeCombatSessionFromSnapshot(
         form: resolvedForm,
         level: resolvedLevel,
         limitBreakStage: resolvedLimitBreakStage,
+        originalRarity: member.originalRarity ?? rider.rarity,
+        currentRarity: member.currentRarity ?? rosterRecord?.currentRarity ?? member.originalRarity ?? rider.rarity,
       }).finalStats;
     const statDiagnostics = validateCombatStats(statSource, `${slotId} (${rider.name})`, slotId);
     diagnostics.push(...statDiagnostics);

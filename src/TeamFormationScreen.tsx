@@ -17,6 +17,7 @@ import {
   getRiderById,
   migrateAttributeFilter,
   resolveEffectiveFormTraits,
+  resolveRiderCurrentRarity,
 } from './riderDatabase';
 import type {
   PlayerRosterSaveData,
@@ -149,7 +150,10 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
 
   const attributeMeta = effective ? ATTRIBUTES[effective.attribute] : null;
   const classMeta = effective ? RIDER_CLASSES[effective.riderClass] : null;
-  const rarityMeta = rider?.rarity ? RARITIES[rider.rarity] : null;
+  const currentRarity = rider
+    ? resolveRiderCurrentRarity(rider, roster, form)
+    : null;
+  const rarityMeta = currentRarity ? RARITIES[currentRarity] : null;
   const isInvalid = Boolean(member && (!rider || !record));
 
   return (
@@ -550,7 +554,7 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
       }`}
     >
       <RarityFrame
-        rarity={rider.rarity}
+        rarity={owned ? resolveRiderCurrentRarity(rider, roster) : rider.rarity}
         size="compact"
         animated={false}
         owned={owned}
@@ -675,14 +679,19 @@ export default function TeamFormationScreen({
       const normalizedAttrFilter = migrateAttributeFilter(attributeFilter);
       if (normalizedAttrFilter !== 'ALL' && rider.attribute !== normalizedAttrFilter) return false;
       if (classFilter !== 'ALL' && rider.class !== classFilter) return false;
-      if (rarityFilter !== 'ALL' && rider.rarity !== rarityFilter) return false;
+      const displayRarity = owned
+        ? resolveRiderCurrentRarity(rider, roster)
+        : rider.rarity;
+      if (rarityFilter !== 'ALL' && displayRarity !== rarityFilter) return false;
       return true;
     }).sort((a, b) => {
       const ownA = isRiderOwned(a.id, roster);
       const ownB = isRiderOwned(b.id, roster);
       if (ownA !== ownB) return ownA ? -1 : 1;
+      const rarA = ownA ? resolveRiderCurrentRarity(a, roster) : a.rarity;
+      const rarB = ownB ? resolveRiderCurrentRarity(b, roster) : b.rarity;
       const rarDiff =
-        getRaritySortPriority(b.rarity) - getRaritySortPriority(a.rarity);
+        getRaritySortPriority(rarB) - getRaritySortPriority(rarA);
       if (rarDiff !== 0) return rarDiff;
       return a.eraIndex - b.eraIndex;
     });

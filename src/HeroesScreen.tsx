@@ -13,6 +13,7 @@ import {
   RIDER_DATABASE,
   getRaritySortPriority,
   migrateAttributeFilter,
+  resolveRiderCurrentRarity,
 } from './riderDatabase';
 import type {
   PlayerRosterSaveData,
@@ -105,9 +106,13 @@ const SORT_OPTIONS: readonly { value: ArchiveSortMode; label: string }[] = [
 
 export function resolveDisplayRarity(
   rider: RiderDefinition,
-  previewEnabled: boolean
+  previewEnabled: boolean,
+  roster?: PlayerRosterSaveData | null
 ): RarityId | null {
   if (rider.rarity) {
+    if (roster) {
+      return resolveRiderCurrentRarity(rider, roster);
+    }
     return rider.rarity;
   }
   if (previewEnabled) {
@@ -141,7 +146,7 @@ export function filterAndSortRiders(
     if (state.ownershipFilter === 'UNOWNED' && isOwned) {
       return false;
     }
-    const effectiveRarity = resolveDisplayRarity(rider, state.previewRarities);
+    const effectiveRarity = resolveDisplayRarity(rider, state.previewRarities, roster);
     if (state.rarityFilter !== 'ALL' && effectiveRarity !== state.rarityFilter) {
       return false;
     }
@@ -171,13 +176,13 @@ export function filterAndSortRiders(
         return lvlA - lvlB || a.eraIndex - b.eraIndex;
       }
       case 'RARITY_DESC': {
-        const priA = getRaritySortPriority(resolveDisplayRarity(a, state.previewRarities));
-        const priB = getRaritySortPriority(resolveDisplayRarity(b, state.previewRarities));
+        const priA = getRaritySortPriority(resolveDisplayRarity(a, state.previewRarities, roster));
+        const priB = getRaritySortPriority(resolveDisplayRarity(b, state.previewRarities, roster));
         return priB - priA || a.eraIndex - b.eraIndex;
       }
       case 'RARITY_ASC': {
-        const priA = getRaritySortPriority(resolveDisplayRarity(a, state.previewRarities));
-        const priB = getRaritySortPriority(resolveDisplayRarity(b, state.previewRarities));
+        const priA = getRaritySortPriority(resolveDisplayRarity(a, state.previewRarities, roster));
+        const priB = getRaritySortPriority(resolveDisplayRarity(b, state.previewRarities, roster));
         const hasA = priA > 0;
         const hasB = priB > 0;
         if (hasA !== hasB) return hasA ? -1 : 1;
@@ -886,7 +891,7 @@ export default function HeroesScreen({
               {displayedRiders.map((rider) => {
                 const record = roster.ownedRiders[rider.id];
                 const isSelected = archiveState.selectedRiderId === rider.id;
-                const displayRarity = resolveDisplayRarity(rider, archiveState.previewRarities);
+                const displayRarity = resolveDisplayRarity(rider, archiveState.previewRarities, roster);
                 const isPreviewRarity = Boolean(
                   !rider.rarity && archiveState.previewRarities && displayRarity
                 );

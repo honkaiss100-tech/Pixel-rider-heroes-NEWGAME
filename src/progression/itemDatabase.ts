@@ -19,7 +19,11 @@
 import { ATTRIBUTES, ATTRIBUTE_ORDER } from '../attributeSystem';
 import type { RiderAttribute } from '../attributeSystem';
 
-export type ItemCategory = 'CURRENCY' | 'EXP_MATERIAL' | 'LIMIT_BREAK_MATERIAL';
+export type ItemCategory =
+  | 'CURRENCY'
+  | 'EXP_MATERIAL'
+  | 'LIMIT_BREAK_MATERIAL'
+  | 'EVOLUTION_MATERIAL';
 
 export type ExpMaterialId =
   | 'rider_memory_basic'
@@ -33,10 +37,16 @@ export type AttributeCrystalId =
   | 'crystal_cosmic'
   | 'crystal_mystic';
 
+export type EvolutionCoreId =
+  | 'evolution_core_sr'
+  | 'evolution_core_ssr'
+  | 'evolution_core_ur';
+
 export type ProgressionItemId =
   | ExpMaterialId
   | 'rider_core'
-  | AttributeCrystalId;
+  | AttributeCrystalId
+  | EvolutionCoreId;
 
 export interface ItemDefinition {
   readonly id: string;
@@ -54,13 +64,20 @@ export interface ItemDefinition {
   readonly expValue?: number;
   /** Linked official RiderAttribute (only set on Attribute Crystals). */
   readonly attribute?: RiderAttribute;
+  /** Target Rarity tier (only set on Evolution Core materials). */
+  readonly targetRarity?: 'SR' | 'SSR' | 'UR';
+  /** Planned future gameplay acquisition sources (metadata only; no drop economy yet). */
+  readonly plannedGameplaySources?: readonly string[];
   readonly iconKey:
     | 'gold'
     | 'memory_basic'
     | 'memory_advanced'
     | 'memory_premium'
     | 'rider_core'
-    | 'crystal';
+    | 'crystal'
+    | 'evolution_core_sr'
+    | 'evolution_core_ssr'
+    | 'evolution_core_ur';
   readonly sortOrder: number;
 }
 
@@ -85,6 +102,18 @@ export const ATTRIBUTE_CRYSTAL_ITEM_ID: Readonly<
 
 export const ATTRIBUTE_CRYSTAL_ORDER: readonly AttributeCrystalId[] =
   ATTRIBUTE_ORDER.map((attr) => ATTRIBUTE_CRYSTAL_ITEM_ID[attr]);
+
+export const EVOLUTION_CORE_ITEM_ID = {
+  SR: 'evolution_core_sr',
+  SSR: 'evolution_core_ssr',
+  UR: 'evolution_core_ur',
+} as const;
+
+export const EVOLUTION_CORE_ORDER: readonly EvolutionCoreId[] = [
+  'evolution_core_sr',
+  'evolution_core_ssr',
+  'evolution_core_ur',
+];
 
 export const ITEM_DATABASE: readonly ItemDefinition[] = [
   {
@@ -215,6 +244,63 @@ export const ITEM_DATABASE: readonly ItemDefinition[] = [
     iconKey: 'crystal',
     sortOrder: 34,
   },
+  {
+    id: 'evolution_core_sr',
+    name: 'SR Evolution Core',
+    shortName: 'SR Evo Core',
+    category: 'EVOLUTION_MATERIAL',
+    description: 'Universal evolution core required to upgrade an owned Rider from R to SR.',
+    color: '#9967D5',
+    accentColor: '#DCC9FF',
+    iconAsset: '/assets/ui/items/evolution_core_sr.png',
+    targetRarity: 'SR',
+    plannedGameplaySources: [
+      'Evolution Dungeon I',
+      'Gameplay Missions',
+      'Challenge Rewards',
+      'Event Rewards',
+    ],
+    iconKey: 'evolution_core_sr',
+    sortOrder: 40,
+  },
+  {
+    id: 'evolution_core_ssr',
+    name: 'SSR Evolution Core',
+    shortName: 'SSR Evo Core',
+    category: 'EVOLUTION_MATERIAL',
+    description: 'Universal evolution core required to upgrade an owned Rider from SR to SSR.',
+    color: '#D4A43F',
+    accentColor: '#FFF0B2',
+    iconAsset: '/assets/ui/items/evolution_core_ssr.png',
+    targetRarity: 'SSR',
+    plannedGameplaySources: [
+      'Evolution Dungeon II',
+      'Gameplay Missions',
+      'Challenge Rewards',
+      'Event Rewards',
+    ],
+    iconKey: 'evolution_core_ssr',
+    sortOrder: 41,
+  },
+  {
+    id: 'evolution_core_ur',
+    name: 'UR Evolution Core',
+    shortName: 'UR Evo Core',
+    category: 'EVOLUTION_MATERIAL',
+    description: 'Universal evolution core required to upgrade an owned Rider from SSR to UR.',
+    color: '#B91C32',
+    accentColor: '#FFE4A1',
+    iconAsset: '/assets/ui/items/evolution_core_ur.png',
+    targetRarity: 'UR',
+    plannedGameplaySources: [
+      'Evolution Dungeon III',
+      'Gameplay Missions',
+      'Challenge Rewards',
+      'Event Rewards',
+    ],
+    iconKey: 'evolution_core_ur',
+    sortOrder: 42,
+  },
 ];
 
 export const ITEM_BY_ID: Readonly<Record<string, ItemDefinition>> =
@@ -224,6 +310,7 @@ export const ALL_PROGRESSION_ITEM_IDS: readonly ProgressionItemId[] = [
   ...EXP_MATERIAL_ORDER,
   RIDER_CORE_ITEM_ID,
   ...ATTRIBUTE_CRYSTAL_ORDER,
+  ...EVOLUTION_CORE_ORDER,
 ];
 
 export function getItemById(id: string): ItemDefinition | undefined {
@@ -292,6 +379,9 @@ export function createEmptyInventory(): PlayerInventoryState {
       crystal_nature: 0,
       crystal_cosmic: 0,
       crystal_mystic: 0,
+      evolution_core_sr: 0,
+      evolution_core_ssr: 0,
+      evolution_core_ur: 0,
     },
     claimedBattleSessionIds: [],
   };

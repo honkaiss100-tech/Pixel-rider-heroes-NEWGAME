@@ -93,6 +93,61 @@ const ProgressionItemFallbackSvg = memo(function ProgressionItemFallbackSvg({
         </svg>
       );
 
+    case 'evolution_core_sr':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="4" y="1" width="8" height="14" fill="#0C0E12" />
+          <rect x="1" y="4" width="14" height="8" fill="#0C0E12" />
+          <rect x="2" y="5" width="12" height="6" fill="#BFC7D8" />
+          <rect x="5" y="2" width="6" height="12" fill="#BFC7D8" />
+          <rect x="3" y="3" width="10" height="10" fill="#6D3FA5" />
+          <rect x="4" y="4" width="8" height="8" fill="#2C1B47" />
+          <rect x="5" y="5" width="6" height="6" fill="#9967D5" />
+          <rect x="6" y="6" width="4" height="4" fill="#DCC9FF" />
+          <rect x="6" y="6" width="2" height="2" fill="#F5E7FF" />
+          <rect x="7" y="1" width="2" height="2" fill="#DCC9FF" />
+          <rect x="7" y="13" width="2" height="2" fill="#6D3FA5" />
+        </svg>
+      );
+
+    case 'evolution_core_ssr':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="4" y="1" width="8" height="14" fill="#0C0E12" />
+          <rect x="1" y="4" width="14" height="8" fill="#0C0E12" />
+          <rect x="5" y="2" width="6" height="12" fill="#F0BE59" />
+          <rect x="2" y="5" width="12" height="6" fill="#F0BE59" />
+          <rect x="3" y="3" width="10" height="10" fill="#76511F" />
+          <rect x="4" y="4" width="8" height="8" fill="#442D0F" />
+          <rect x="5" y="5" width="6" height="6" fill="#D4A43F" />
+          <rect x="6" y="6" width="4" height="4" fill="#FFF0B2" />
+          <rect x="6" y="6" width="2" height="2" fill="#FFFFFF" />
+          <rect x="7" y="1" width="2" height="2" fill="#FFF0B2" />
+          <rect x="7" y="13" width="2" height="2" fill="#D4A43F" />
+          <rect x="1" y="7" width="2" height="2" fill="#FFF0B2" />
+          <rect x="13" y="7" width="2" height="2" fill="#FFF0B2" />
+        </svg>
+      );
+
+    case 'evolution_core_ur':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="4" y="1" width="8" height="14" fill="#0C0E12" />
+          <rect x="1" y="4" width="14" height="8" fill="#0C0E12" />
+          <rect x="5" y="2" width="6" height="12" fill="#EBC16B" />
+          <rect x="2" y="5" width="12" height="6" fill="#EBC16B" />
+          <rect x="3" y="3" width="10" height="10" fill="#1E060B" />
+          <rect x="4" y="4" width="8" height="8" fill="#5C0D1B" />
+          <rect x="5" y="5" width="6" height="6" fill="#B91C32" />
+          <rect x="6" y="6" width="4" height="4" fill="#EF5364" />
+          <rect x="6" y="6" width="2" height="2" fill="#FFE4A1" />
+          <rect x="7" y="1" width="2" height="2" fill="#EF5364" />
+          <rect x="7" y="13" width="2" height="2" fill="#EBC16B" />
+          <rect x="1" y="7" width="2" height="2" fill="#EF5364" />
+          <rect x="13" y="7" width="2" height="2" fill="#EF5364" />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">

@@ -117,6 +117,9 @@ function makeRichInventory(overrides?: Partial<PlayerInventoryState>): PlayerInv
       crystal_nature: 200,
       crystal_cosmic: 200,
       crystal_mystic: 200,
+      evolution_core_sr: 0,
+      evolution_core_ssr: 0,
+      evolution_core_ur: 0,
     },
     ...overrides,
   };
