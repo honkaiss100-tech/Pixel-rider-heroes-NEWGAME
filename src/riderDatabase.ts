@@ -19,6 +19,7 @@ import {
   BATCH_01_SKILL_IDS,
   BATCH_02_SKILL_IDS,
   BATCH_03_SKILL_IDS,
+  BATCH_04_SKILL_IDS,
   getSkillById,
 } from './skillDatabase';
 import type { SkillDefinition, SkillSlotKey } from './skillDatabase';
@@ -945,14 +946,14 @@ export const HEISEI_BATCH_03_BATTLE_SPRITES: Readonly<
       anchorX: 0.5,
       anchorY: 0.90625,
       baselineY: 464,
-      contentBounds: { x: 80, y: 60, width: 336, height: 405 },
+      contentBounds: { x: 102, y: 60, width: 336, height: 405 },
       facing: 'right',
       view: 'three-quarter',
       style: 'battle-chibi',
       frameCount: 1,
       animated: false,
       mirrorAllowed: false,
-      sourceNotes: 'Asymmetric Tora Claws & OOO Driver Core Medals; processed from 1024x1024 RGBA PNG (scale 0.432, footY 464).',
+      sourceNotes: 'Updated 3/4 right-facing TaToBa model with Tora Claws & OOO Driver Core Medals; processed from IMG_3530 1024x1024 RGBA PNG (scale 0.432, footY 464).',
     },
   },
   heisei_13_fourze: {
@@ -1013,6 +1014,125 @@ export const HEISEI_BATCH_03_BATTLE_SPRITES: Readonly<
       animated: false,
       mirrorAllowed: false,
       sourceNotes: 'Asymmetric Daidaimaru, helmet horn & Sengoku Driver; processed from 512x512 RGBA PNG (scale 0.900, footY 464).',
+    },
+  },
+};
+
+export const BATCH_04_BATTLE_RIDER_IDS = [
+  'heisei_16_drive',
+  'heisei_17_ghost',
+  'heisei_18_ex_aid',
+  'heisei_19_build',
+  'heisei_20_zi_o',
+] as const;
+
+/**
+ * Verified Phase 03.4.5-C Battle Chibi idle sprite metadata.
+ * Processed from individual transparent 1024x1024 RGBA PNGs (scale 0.460)
+ * to match Batch 01–03 proportions, pixel clarity, and exact foot anchor
+ * (0.5, 0.90625, baselineY 464).
+ */
+export const HEISEI_BATCH_04_BATTLE_SPRITES: Readonly<
+  Record<(typeof BATCH_04_BATTLE_RIDER_IDS)[number], BattleSpriteAnimationMap>
+> = {
+  heisei_16_drive: {
+    idle: {
+      assetPath: '/assets/riders/drive/type_speed/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 110, y: 61, width: 299, height: 404 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Type Speed tire sash, rear spoiler, Drive Driver & Shift Car; processed from 1024x1024 RGBA PNG (scale 0.460, footY 464).',
+    },
+  },
+  heisei_17_ghost: {
+    idle: {
+      assetPath: '/assets/riders/ghost/ore/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 112, y: 57, width: 277, height: 408 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Ore Damashii parka, Ghost Driver & Gan Gun Saber; processed from 1024x1024 RGBA PNG (scale 0.460, footY 464).',
+    },
+  },
+  heisei_18_ex_aid: {
+    idle: {
+      assetPath: '/assets/riders/ex_aid/action_gamer_lv2/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 61, y: 44, width: 339, height: 421 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Action Gamer Level 2 visor, chest controller, Gamer Driver & Gashacon Breaker; processed from 1024x1024 RGBA PNG (scale 0.460, footY 464).',
+    },
+  },
+  heisei_19_build: {
+    idle: {
+      assetPath: '/assets/riders/build/rabbittank/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 80, y: 61, width: 321, height: 404 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Asymmetric RabbitTank armor, Build Driver & Drill Crusher; processed from 1024x1024 RGBA PNG (scale 0.460, footY 464).',
+    },
+  },
+  heisei_20_zi_o: {
+    idle: {
+      assetPath: '/assets/riders/zi_o/base/battle/idle.png',
+      width: 512,
+      height: 512,
+      nativeReferenceWidth: 128,
+      nativeReferenceHeight: 128,
+      anchorX: 0.5,
+      anchorY: 0.90625,
+      baselineY: 464,
+      contentBounds: { x: 118, y: 63, width: 269, height: 402 },
+      facing: 'right',
+      view: 'three-quarter',
+      style: 'battle-chibi',
+      frameCount: 1,
+      animated: false,
+      mirrorAllowed: false,
+      sourceNotes: 'Zi-O Base Form katakana visor, Ziku-Driver & Zikan Girade; processed from 1024x1024 RGBA PNG (scale 0.460, footY 464).',
     },
   },
 };
@@ -1410,8 +1530,12 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       'A two-in-one detective Rider who accelerates allies and weakens enemy defenses with tactical precision.',
     skills: BATCH_03_SKILL_IDS.w,
     assets: {
+      fullArt: '/assets/w_cyclonejoker_transparent.png',
+      portrait: '/assets/w_cyclonejoker_portrait.png',
       battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_11_w.idle?.assetPath ?? null,
       battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_11_w,
+      fullArtWidth: 864,
+      fullArtHeight: 1117,
     },
     locationId: 'fuuto-city',
     locationName: 'Fuuto City',
@@ -1444,8 +1568,11 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       'An agile striker who collects Core Medals through Basic and Active attacks to empower Critical Finishing Hits.',
     skills: BATCH_03_SKILL_IDS.ooo,
     assets: {
+      fullArt: '/assets/ooo_tatoba_transparent.png',
       battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_12_ooo.idle?.assetPath ?? null,
       battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_12_ooo,
+      fullArtWidth: 730,
+      fullArtHeight: 1094,
     },
     locationId: 'cous-coussier',
     locationName: 'Cous Coussier',
@@ -1478,8 +1605,11 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       'A steadfast space-themed guardian who protects the whole team with Shields, Taunt, and a DEF aura.',
     skills: BATCH_03_SKILL_IDS.fourze,
     assets: {
+      fullArt: '/assets/fourze_base_transparent.png',
       battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_13_fourze.idle?.assetPath ?? null,
       battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_13_fourze,
+      fullArtWidth: 700,
+      fullArtHeight: 1152,
     },
     locationId: 'rabbit-hatch',
     locationName: 'Rabbit Hatch',
@@ -1512,8 +1642,11 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       'A ring-bearing mage who restores allies, cleanses debuffs, boosts resistance, and guards the team with The Last Hope.',
     skills: BATCH_03_SKILL_IDS.wizard,
     assets: {
+      fullArt: '/assets/wizard_flame_transparent.png',
       battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_14_wizard.idle?.assetPath ?? null,
       battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_14_wizard,
+      fullArtWidth: 660,
+      fullArtHeight: 1137,
     },
     locationId: 'omokagedo',
     locationName: 'Omokagedo',
@@ -1546,17 +1679,190 @@ export const RIDER_DATABASE: readonly RiderDefinition[] = [
       'A resolute Armored Rider who builds Armor Stacks under fire and unleashes DEF-scaling area strikes.',
     skills: BATCH_03_SKILL_IDS.gaim,
     assets: {
+      fullArt: '/assets/gaim_orange_transparent.png',
       battleSprite: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_15_gaim.idle?.assetPath ?? null,
       battleSprites: HEISEI_BATCH_03_BATTLE_SPRITES.heisei_15_gaim,
+      fullArtWidth: 698,
+      fullArtHeight: 1144,
     },
     locationId: 'helheim-forest',
     locationName: 'Helheim Forest',
   }),
-  createRider({ id: 'heisei_16_drive', name: 'Drive', fullName: 'Kamen Rider Drive', eraIndex: 16, series: 'Kamen Rider Drive', baseForm: 'Type Speed', attribute: 'TECH', class: 'DPS', locationId: 'drive-pit', locationName: 'Drive Pit' }),
-  createRider({ id: 'heisei_17_ghost', name: 'Ghost', fullName: 'Kamen Rider Ghost', eraIndex: 17, series: 'Kamen Rider Ghost', baseForm: 'Ore Damashii', attribute: 'FORCE', class: 'SUPPORT', locationId: 'daitenku-temple', locationName: 'Daitenku Temple' }),
-  createRider({ id: 'heisei_18_ex_aid', name: 'Ex-Aid', fullName: 'Kamen Rider Ex-Aid', eraIndex: 18, series: 'Kamen Rider Ex-Aid', baseForm: 'Action Gamer Level 2', attribute: 'TECH', class: 'SUPPORT', locationId: 'cr-center', locationName: 'CR Center' }),
-  createRider({ id: 'heisei_19_build', name: 'Build', fullName: 'Kamen Rider Build', eraIndex: 19, series: 'Kamen Rider Build', baseForm: 'RabbitTank', attribute: 'TECH', class: 'TANK', locationId: 'nascita-laboratory', locationName: 'Nascita Laboratory' }),
-  createRider({ id: 'heisei_20_zi_o', name: 'Zi-O', fullName: 'Kamen Rider Zi-O', eraIndex: 20, series: 'Kamen Rider Zi-O', baseForm: 'Zi-O', attribute: 'MYSTIC', class: 'TANK', locationId: 'kujigojido', locationName: 'Kujigojido' }),
+  createRider({
+    id: 'heisei_16_drive',
+    name: 'Drive',
+    fullName: 'Kamen Rider Drive',
+    eraIndex: 16,
+    series: 'Kamen Rider Drive',
+    baseForm: 'Type Speed',
+    title: 'Acceleration Striker',
+    combatIdentity: 'Acceleration Striker',
+    attribute: 'TECH',
+    class: 'DPS',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1300,
+      attack: 310,
+      defense: 115,
+      speed: 125,
+      criticalRate: 15,
+      criticalDamage: 160,
+      effectHitRate: 0,
+      effectResistance: 0,
+      blockRate: 0,
+      healingBonus: 0,
+    },
+    description:
+      'A high-speed striker who slows targets with Speed Overdrive, builds Gear Stacks for up to +25% SPD, and finishes slowed foes with Speed Drop.',
+    skills: BATCH_04_SKILL_IDS.drive,
+    assets: {
+      fullArt: '/assets/drive_type_speed_transparent.png',
+      battleSprite: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_16_drive.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_16_drive,
+    },
+    locationId: 'drive-pit',
+    locationName: 'Drive Pit',
+  }),
+  createRider({
+    id: 'heisei_17_ghost',
+    name: 'Ghost',
+    fullName: 'Kamen Rider Ghost',
+    eraIndex: 17,
+    series: 'Kamen Rider Ghost',
+    baseForm: 'Ore Damashii',
+    title: 'Immortal Soul',
+    combatIdentity: 'Immortal Soul',
+    attribute: 'FORCE',
+    class: 'SUPPORT',
+    rarity: 'SR',
+    baseStats: {
+      hp: 1350,
+      attack: 210,
+      defense: 145,
+      speed: 100,
+      criticalRate: 5,
+      criticalDamage: 150,
+      effectHitRate: 15,
+      effectResistance: 10,
+      blockRate: 5,
+      healingBonus: 15,
+    },
+    description:
+      'A spectral support who heals allies, boosts Effect Resistance, and revives himself once per battle with Undying Soul (Self-Revive only).',
+    skills: BATCH_04_SKILL_IDS.ghost,
+    assets: {
+      fullArt: '/assets/ghost_ore_transparent.png',
+      battleSprite: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_17_ghost.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_17_ghost,
+    },
+    locationId: 'daitenku-temple',
+    locationName: 'Daitenku Temple',
+  }),
+  createRider({
+    id: 'heisei_18_ex_aid',
+    name: 'Ex-Aid',
+    fullName: 'Kamen Rider Ex-Aid',
+    eraIndex: 18,
+    series: 'Kamen Rider Ex-Aid',
+    baseForm: 'Action Gamer Level 2',
+    title: 'Game Master Healer',
+    combatIdentity: 'Game Master Healer',
+    attribute: 'TECH',
+    class: 'SUPPORT',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1400,
+      attack: 230,
+      defense: 140,
+      speed: 110,
+      criticalRate: 10,
+      criticalDamage: 150,
+      effectHitRate: 15,
+      effectResistance: 10,
+      blockRate: 5,
+      healingBonus: 15,
+    },
+    description:
+      'A brilliant gamer doctor who restores the team with Recovery Item, shortens allies’ Active Skill cooldowns, and grants a +15 pp Healing Bonus aura.',
+    skills: BATCH_04_SKILL_IDS.exAid,
+    assets: {
+      fullArt: '/assets/ex_aid_action_gamer_transparent.png',
+      battleSprite: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_18_ex_aid.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_18_ex_aid,
+    },
+    locationId: 'cr-center',
+    locationName: 'CR Center',
+  }),
+  createRider({
+    id: 'heisei_19_build',
+    name: 'Build',
+    fullName: 'Kamen Rider Build',
+    eraIndex: 19,
+    series: 'Kamen Rider Build',
+    baseForm: 'RabbitTank',
+    title: 'Adaptive Defender',
+    combatIdentity: 'Adaptive Defender',
+    attribute: 'TECH',
+    class: 'TANK',
+    rarity: 'SSR',
+    baseStats: {
+      hp: 1800,
+      attack: 220,
+      defense: 210,
+      speed: 100,
+      criticalRate: 5,
+      criticalDamage: 150,
+      effectHitRate: 10,
+      effectResistance: 15,
+      blockRate: 20,
+      healingBonus: 0,
+    },
+    description:
+      'A calculating defender who shields himself and taunts enemies, unleashes DEF-scaling Vortex Finish with team Shields, and builds Analysis Stacks to reduce incoming damage.',
+    skills: BATCH_04_SKILL_IDS.build,
+    assets: {
+      fullArt: '/assets/build_rabbittank_transparent.png',
+      battleSprite: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_19_build.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_19_build,
+    },
+    locationId: 'nascita-laboratory',
+    locationName: 'Nascita Laboratory',
+  }),
+  createRider({
+    id: 'heisei_20_zi_o',
+    name: 'Zi-O',
+    fullName: 'Kamen Rider Zi-O',
+    eraIndex: 20,
+    series: 'Kamen Rider Zi-O',
+    baseForm: 'Zi-O Base Form',
+    title: 'Guardian of Time',
+    combatIdentity: 'Guardian of Time',
+    attribute: 'MYSTIC',
+    class: 'TANK',
+    rarity: 'UR',
+    baseStats: {
+      hp: 2000,
+      attack: 260,
+      defense: 235,
+      speed: 105,
+      criticalRate: 10,
+      criticalDamage: 160,
+      effectHitRate: 10,
+      effectResistance: 15,
+      blockRate: 20,
+      healingBonus: 0,
+    },
+    description:
+      'The sovereign of time who delays enemy Action Timers, shields allies with damage reduction, scales AoE DEF damage with Time Break, and stacks up to +40% DEF.',
+    skills: BATCH_04_SKILL_IDS.ziO,
+    assets: {
+      fullArt: '/assets/zi_o_base_transparent.png',
+      battleSprite: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_20_zi_o.idle?.assetPath ?? null,
+      battleSprites: HEISEI_BATCH_04_BATTLE_SPRITES.heisei_20_zi_o,
+    },
+    locationId: 'kujigojido',
+    locationName: 'Kujigojido',
+  }),
 ];
 
 /** Fast O(1) lookup table keyed by stable Rider ID */
@@ -1690,6 +1996,41 @@ export function loadPlayerRoster(): PlayerRosterSaveData {
   } catch {
     return createDefaultStarterRoster();
   }
+}
+
+/**
+ * Dev-only in-memory roster overlay granting ownership of all 20 Heisei Riders
+ * while preserving existing player save records and leaving localStorage untouched.
+ */
+export function createDevAllRidersRoster(
+  baseRoster: PlayerRosterSaveData
+): PlayerRosterSaveData {
+  const ownedRiders: Record<string, PlayerRiderRecord> = {
+    ...baseRoster.ownedRiders,
+  };
+  for (const rider of RIDER_DATABASE) {
+    const existing = ownedRiders[rider.id];
+    if (existing && existing.ownershipStatus === 'OWNED') {
+      continue;
+    }
+    ownedRiders[rider.id] = {
+      ...(existing ?? {}),
+      riderId: rider.id,
+      ownershipStatus: 'OWNED',
+      level: existing?.level && existing.level >= 1 ? existing.level : 1,
+      experience: existing?.experience && existing.experience >= 0 ? existing.experience : 0,
+      ascensionStage:
+        existing?.ascensionStage && existing.ascensionStage >= 0 ? existing.ascensionStage : 0,
+      unlockedForms: existing?.unlockedForms?.includes(rider.baseForm)
+        ? existing.unlockedForms
+        : [...(existing?.unlockedForms ?? []), rider.baseForm],
+    };
+  }
+  return {
+    version: baseRoster.version,
+    starterRiderId: baseRoster.starterRiderId,
+    ownedRiders,
+  };
 }
 
 // =============================================================================

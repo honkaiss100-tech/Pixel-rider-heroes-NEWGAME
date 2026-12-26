@@ -13,6 +13,7 @@
  *  - Heisei Rider Batch 01 complete skill sets (Kuuga, Agito, Ryuki, Faiz, Blade — 20 skills)
  *  - Heisei Rider Batch 02 complete skill sets (Hibiki, Kabuto, Den-O, Kiva, Decade — 20 skills)
  *  - Heisei Rider Batch 03 complete skill sets (W, OOO, Fourze, Wizard, Gaim — 20 skills)
+ *  - Heisei Rider Batch 04 complete skill sets (Drive, Ghost, Ex-Aid, Build, Zi-O — 20 skills)
  *  - Three-Rider Team & Skill Reservation foundation (max 3 reservations, no Priority/Loop Queue)
  *
  * Removed combat concepts (NOT present in this schema):
@@ -66,14 +67,19 @@ export type SkillEffectType =
   | 'TEAM_AURA'
   | 'RESOURCE_GAIN'
   | 'RESOURCE_CONSUME'
-  | 'DEATH_PREVENTION';
+  | 'DEATH_PREVENTION'
+  | 'SELF_REVIVE'
+  | 'ACTION_DELAY';
 
 export type SkillScalingStat = 'HP' | 'ATK' | 'DEF' | 'SPD';
 
 export type CombatResourceId =
   | 'DECADE_RIDER_CARD'
   | 'OOO_CORE_MEDAL'
-  | 'GAIM_ARMOR_STACK';
+  | 'GAIM_ARMOR_STACK'
+  | 'DRIVE_GEAR_STACK'
+  | 'BUILD_ANALYSIS_STACK'
+  | 'ZIO_TIME_STACK';
 
 export type PassiveTriggerType =
   | 'BATTLE_START'
@@ -156,12 +162,15 @@ export interface CombatResourceDefinition {
   readonly persistentInPlayerSave: boolean;
   readonly generatedBySkillId: string;
   readonly additionalGeneratedBySkillIds?: readonly string[];
-  readonly consumedBySkillId: string;
+  readonly consumedBySkillId: string | null;
   readonly maxGainPerExecution: number;
   readonly countsShieldAbsorbedHit: boolean;
   readonly excludesDamageOverTime?: boolean;
+  readonly excludesAoEPerTargetBonus?: boolean;
   readonly resetOnNewBattle?: boolean;
   readonly perStackDefBonusPoints?: number;
+  readonly perStackSpdBonusPoints?: number;
+  readonly perStackDamageReductionPoints?: number;
   readonly description: string;
 }
 
@@ -182,6 +191,60 @@ export interface DeathPreventionRules {
   readonly isRevive: boolean;
   readonly multiHitEvaluation: 'SEQUENTIAL_PER_HIT';
   readonly aoeEvaluation: 'DETERMINISTIC_ORDER';
+}
+
+export interface SelfReviveRules {
+  readonly scope: 'SELF_ONLY';
+  readonly canReviveOtherAllies: false;
+  readonly maxActivationsPerBattle: number;
+  readonly initialAvailable: boolean;
+  readonly resetsOnNewBattle: boolean;
+  readonly persistentInPlayerSave: boolean;
+  readonly triggerCondition: 'FIRST_DEFEAT_IN_BATTLE';
+  readonly restoresHpFractionOfMaxHp: number;
+  readonly healScalingSource: 'CASTER_MAX_HP';
+  readonly removesRemovableBuffsAndDebuffs: boolean;
+  readonly clearsExistingShields: boolean;
+  readonly resetsActionTimerToFullInterval: boolean;
+  readonly preservesActiveSkillCooldown: boolean;
+  readonly preservesUltimateSkillCooldown: boolean;
+  readonly restoresFormationPosition: boolean;
+  readonly restoresBattleSprite: boolean;
+  readonly restoresControlPortrait: boolean;
+  readonly restoresActionOrderEligibility: boolean;
+  readonly grantsInvulnerability: boolean;
+  readonly grantsImmediateExtraAction: boolean;
+  readonly resolutionOrderAfterDeathPrevention: boolean;
+  readonly requiredResolutionOrder: readonly string[];
+}
+
+export interface CooldownReductionRules {
+  readonly targetSkillSlot: 'ACTIVE_SKILL';
+  readonly reductionSeconds: number;
+  readonly excludeCaster: boolean;
+  readonly excludeDefeatedAllies: boolean;
+  readonly affectsUltimateSkill: boolean;
+  readonly minRemainingCooldown: number;
+  readonly storesExcessReduction: boolean;
+  readonly autoExecutesOnReady: boolean;
+  readonly preservesSkillReservationOrder: boolean;
+  readonly grantsAdditionalCharges: boolean;
+}
+
+export interface ActionDelayRules {
+  readonly delayFractionOfFullActionInterval: number;
+  readonly actionIntervalFormula: '300 / Effective SPD';
+  readonly avConversionFormula: 'ceil(Remaining Action Time * 10000 / 300)';
+  readonly modifiesAuthoritativeTimer: boolean;
+  readonly directlyModifiesUiValues: boolean;
+  readonly readyUnitMayReturnToWaiting: boolean;
+  readonly interruptsExecutingAction: boolean;
+  readonly preservesSerialActionExecution: boolean;
+  readonly cancelsUnrelatedReservations: boolean;
+  readonly modifiesSpeed: boolean;
+  readonly usesSimulationTime: boolean;
+  readonly appliesOnlyToSurvivingTargets: boolean;
+  readonly finalizedInPhase: '04.4';
 }
 
 export interface AttributeResolutionPolicy {
@@ -249,8 +312,12 @@ export interface SkillEffectDefinition {
   readonly blockRateBonusPoints?: number | null;
   /** Bonus CRIT DMG in percentage points per conditional stack (e.g. OOO TaToBa Scanning Charge = 15). */
   readonly bonusCritDamagePointsPerStack?: number | null;
-  /** Passive DEF bonus in percentage points per stack (e.g. Gaim Armor Stack = 5). */
+  /** Passive DEF bonus in percentage points per stack (e.g. Gaim Armor Stack = 5, Zi-O Time Stack = 8). */
   readonly perStackDefBonusPoints?: number | null;
+  /** Passive SPD bonus in percentage points per stack (e.g. Drive Gear Stack = 5). */
+  readonly perStackSpdBonusPoints?: number | null;
+  /** Passive damage received reduction in percentage points per stack (e.g. Build Analysis Stack = 4). */
+  readonly perStackDamageReductionPoints?: number | null;
   /** Number of removable debuffs cleansed (e.g. Wizard Magic Restoration = 1). */
   readonly cleanseCount?: number | null;
   /** Selection order for Cleanse when multiple removable debuffs exist. */
@@ -261,8 +328,18 @@ export interface SkillEffectDefinition {
   readonly snapshotExecution?: boolean;
   /** Declarative Death Prevention configuration (e.g. Wizard The Last Hope). */
   readonly deathPreventionRules?: DeathPreventionRules;
+  /** Declarative Self-Revive configuration (e.g. Ghost Undying Soul — strictly self-only). */
+  readonly selfReviveRules?: SelfReviveRules;
+  /** Declarative Cooldown Reduction configuration (e.g. Ex-Aid Mighty Critical Strike). */
+  readonly cooldownReductionRules?: CooldownReductionRules;
+  /** Declarative Action Delay configuration (e.g. Zi-O Time Distortion / Time Break). */
+  readonly actionDelayRules?: ActionDelayRules;
   /** Fraction of full Action Interval to advance readiness (e.g. Kabuto Ultimate = 0.30). */
   readonly actionAdvanceFraction?: number | null;
+  /** Fraction of full Action Interval to delay remaining action time (e.g. Zi-O Active = 0.25, Ult = 0.30). */
+  readonly actionDelayFraction?: number | null;
+  /** Active Skill cooldown reduction in simulation seconds (e.g. Ex-Aid Ultimate = 5). */
+  readonly cooldownReductionSeconds?: number | null;
   /** Per-stack bonus scaling multiplier (e.g. Blade Lightning Blast = 0.4 per Rouse Stack) */
   readonly perStackScalingMultiplier?: number | null;
   readonly maxAdditionalScalingMultiplier?: number | null;
@@ -270,15 +347,25 @@ export interface SkillEffectDefinition {
   readonly perStackBonusFactor?: number | null;
   readonly maxConditionalStacks?: number | null;
   readonly conditionalMultiplierMode?: 'ADDITIVE_TO_BASE_COEFFICIENT' | 'MULTIPLICATIVE_TO_BASE_COEFFICIENT' | null;
+  /** Required status on target for conditional damage bonuses (e.g. Drive Speed Drop → SLOW / SPD Down). */
+  readonly conditionalRequiredStatusId?: StatusId | null;
+  /** Conditional bonus multiplier fraction (e.g. Drive Speed Drop = 0.25 → ×1.25 = 600% ATK). */
+  readonly conditionalDamageBonusFraction?: number | null;
+  /** Guarantees conditional bonus is never double-applied on the same execution. */
+  readonly doesNotDoubleApply?: boolean;
   /** Character-specific stack identifier (not global Energy/AP) */
   readonly stackMechanicName?: string | null;
   readonly consumesStacks?: boolean;
   readonly doesNotConsumeTargetStatus?: boolean;
   readonly doesNotResetTargetStatusDuration?: boolean;
   readonly includeCaster?: boolean;
+  readonly excludeCaster?: boolean;
   readonly livingTargetsOnly?: boolean;
+  readonly lowestHpMode?: 'HP_RATIO' | 'ABSOLUTE_HP' | null;
   readonly noRevive?: boolean;
   readonly appliesAfterDamage?: boolean;
+  readonly appliesAfterCurrentAbility?: boolean;
+  readonly nonRetroactive?: boolean;
   readonly excludesDamageOverTime?: boolean;
   readonly noExtraAction?: boolean;
   readonly auraSourceBound?: boolean;
@@ -289,6 +376,7 @@ export interface SkillEffectDefinition {
     | 'CRIT_RATE_UP'
     | 'HEALING_BONUS'
     | 'DAMAGE_DEALT'
+    | 'DAMAGE_RECEIVED_REDUCTION'
     | 'EFFECT_HIT_RATE'
     | 'EFFECT_RESISTANCE'
     | 'BLOCK_RATE'
@@ -450,6 +538,8 @@ export const SKILL_EFFECT_LABELS: Readonly<Record<SkillEffectType, string>> = {
   RESOURCE_GAIN: 'Resource Gain',
   RESOURCE_CONSUME: 'Resource Consume',
   DEATH_PREVENTION: 'Death Prevention',
+  SELF_REVIVE: 'Self-Revive',
+  ACTION_DELAY: 'Action Delay',
 };
 
 // =============================================================================
@@ -900,6 +990,66 @@ export const COMBAT_RESOURCES: Readonly<Record<CombatResourceId, CombatResourceD
     description:
       'Temporary battle-only stack accumulated when Gaim receives a successful direct attack ability execution (max 5, 1 per ability execution). Grants +5% DEF per stack (max +25%). Orange Charge snapshots stacks and effective DEF, adds +25% DEF scaling per stack (up to 375% DEF), and consumes all stacks upon successful resolution. Pending runtime implementation.',
   },
+  DRIVE_GEAR_STACK: {
+    resourceId: 'DRIVE_GEAR_STACK',
+    displayName: 'Gear Stack',
+    ownerRiderId: 'heisei_16_drive',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 5,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_16_drive_base_basic',
+    additionalGeneratedBySkillIds: ['skill_heisei_16_drive_base_active'],
+    consumedBySkillId: null,
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: true,
+    excludesDamageOverTime: true,
+    resetOnNewBattle: true,
+    perStackSpdBonusPoints: 5,
+    description:
+      'Temporary battle-only stack gained after Drive executes a successful Basic Attack or Active Skill (max 5, 1 per ability execution; multi-hit and DoT do not grant extra stacks). Grants +5% SPD per stack (max +25%; e.g. 125 × 1.25 = 156.25 SPD). Persists until battle end; not saved. Pending runtime implementation.',
+  },
+  BUILD_ANALYSIS_STACK: {
+    resourceId: 'BUILD_ANALYSIS_STACK',
+    displayName: 'Analysis Stack',
+    ownerRiderId: 'heisei_19_build',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 5,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_19_build_base_passive',
+    consumedBySkillId: null,
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: true,
+    excludesDamageOverTime: true,
+    resetOnNewBattle: true,
+    perStackDamageReductionPoints: 4,
+    description:
+      'Temporary battle-only stack gained after Build receives a successful direct damaging attack (max 5, 1 per incoming ability execution; multi-hit and DoT excluded; non-retroactive). Grants 4% damage received reduction per stack (max 20%; e.g. 500 × 0.80 = 400 before Shield). Persists until battle end; not saved. Pending runtime implementation.',
+  },
+  ZIO_TIME_STACK: {
+    resourceId: 'ZIO_TIME_STACK',
+    displayName: 'Time Stack',
+    ownerRiderId: 'heisei_20_zi_o',
+    initialValue: 0,
+    minValue: 0,
+    maxValue: 5,
+    persistentBetweenBattles: false,
+    persistentInPlayerSave: false,
+    generatedBySkillId: 'skill_heisei_20_zi_o_base_active',
+    additionalGeneratedBySkillIds: ['skill_heisei_20_zi_o_base_ultimate'],
+    consumedBySkillId: null,
+    maxGainPerExecution: 1,
+    countsShieldAbsorbedHit: false,
+    excludesDamageOverTime: true,
+    excludesAoEPerTargetBonus: true,
+    resetOnNewBattle: true,
+    perStackDefBonusPoints: 8,
+    description:
+      'Temporary battle-only stack gained after Zi-O successfully executes an Active Skill or Ultimate Skill (max 5, 1 per execution; AoE does not grant extra stacks per target; canceled/invalid abilities do not grant stacks). Grants +8% DEF per stack (max +40%; e.g. 235 × 1.40 = 329 DEF). Applies after triggering ability resolves. Persists until battle end; not saved. Pending runtime implementation.',
+  },
 };
 
 // =============================================================================
@@ -1042,8 +1192,76 @@ export const BATCH_03_FUTURE_ASSET_REFERENCES = {
   },
 } as const;
 
+export const BATCH_04_SKILL_IDS = {
+  drive: {
+    basicAttack: 'skill_heisei_16_drive_base_basic',
+    activeSkill: 'skill_heisei_16_drive_base_active',
+    ultimateSkill: 'skill_heisei_16_drive_base_ultimate',
+    passiveSkill: 'skill_heisei_16_drive_base_passive',
+  },
+  ghost: {
+    basicAttack: 'skill_heisei_17_ghost_base_basic',
+    activeSkill: 'skill_heisei_17_ghost_base_active',
+    ultimateSkill: 'skill_heisei_17_ghost_base_ultimate',
+    passiveSkill: 'skill_heisei_17_ghost_base_passive',
+  },
+  exAid: {
+    basicAttack: 'skill_heisei_18_ex_aid_base_basic',
+    activeSkill: 'skill_heisei_18_ex_aid_base_active',
+    ultimateSkill: 'skill_heisei_18_ex_aid_base_ultimate',
+    passiveSkill: 'skill_heisei_18_ex_aid_base_passive',
+  },
+  build: {
+    basicAttack: 'skill_heisei_19_build_base_basic',
+    activeSkill: 'skill_heisei_19_build_base_active',
+    ultimateSkill: 'skill_heisei_19_build_base_ultimate',
+    passiveSkill: 'skill_heisei_19_build_base_passive',
+  },
+  ziO: {
+    basicAttack: 'skill_heisei_20_zi_o_base_basic',
+    activeSkill: 'skill_heisei_20_zi_o_base_active',
+    ultimateSkill: 'skill_heisei_20_zi_o_base_ultimate',
+    passiveSkill: 'skill_heisei_20_zi_o_base_passive',
+  },
+} as const;
+
+/**
+ * Approved ASCII-only filenames for future Batch 04 assets (placeholders active until supplied).
+ */
+export const BATCH_04_FUTURE_ASSET_REFERENCES = {
+  skillIcons: {
+    [BATCH_04_SKILL_IDS.drive.basicAttack]: 'drive_handle_ken_slash.png',
+    [BATCH_04_SKILL_IDS.drive.activeSkill]: 'drive_speed_overdrive.png',
+    [BATCH_04_SKILL_IDS.drive.ultimateSkill]: 'drive_speed_drop.png',
+    [BATCH_04_SKILL_IDS.drive.passiveSkill]: 'drive_top_gear.png',
+    [BATCH_04_SKILL_IDS.ghost.basicAttack]: 'ghost_gan_gun_saber_slash.png',
+    [BATCH_04_SKILL_IDS.ghost.activeSkill]: 'ghost_soul_resonance.png',
+    [BATCH_04_SKILL_IDS.ghost.ultimateSkill]: 'ghost_omega_drive.png',
+    [BATCH_04_SKILL_IDS.ghost.passiveSkill]: 'ghost_undying_soul.png',
+    [BATCH_04_SKILL_IDS.exAid.basicAttack]: 'exaid_gashacon_breaker.png',
+    [BATCH_04_SKILL_IDS.exAid.activeSkill]: 'exaid_recovery_item.png',
+    [BATCH_04_SKILL_IDS.exAid.ultimateSkill]: 'exaid_mighty_critical_strike.png',
+    [BATCH_04_SKILL_IDS.exAid.passiveSkill]: 'exaid_genius_gamer.png',
+    [BATCH_04_SKILL_IDS.build.basicAttack]: 'build_drill_crusher_slash.png',
+    [BATCH_04_SKILL_IDS.build.activeSkill]: 'build_tank_defense.png',
+    [BATCH_04_SKILL_IDS.build.ultimateSkill]: 'build_vortex_finish.png',
+    [BATCH_04_SKILL_IDS.build.passiveSkill]: 'build_best_match_analysis.png',
+    [BATCH_04_SKILL_IDS.ziO.basicAttack]: 'zio_zikan_girade_slash.png',
+    [BATCH_04_SKILL_IDS.ziO.activeSkill]: 'zio_time_distortion.png',
+    [BATCH_04_SKILL_IDS.ziO.ultimateSkill]: 'zio_time_break.png',
+    [BATCH_04_SKILL_IDS.ziO.passiveSkill]: 'zio_king_of_time.png',
+  },
+  battleSprites: {
+    heisei_16_drive: 'drive_type_speed_battle_idle.png',
+    heisei_17_ghost: 'ghost_ore_battle_idle.png',
+    heisei_18_ex_aid: 'exaid_action_gamer_lv2_battle_idle.png',
+    heisei_19_build: 'build_rabbittank_battle_idle.png',
+    heisei_20_zi_o: 'zio_base_battle_idle.png',
+  },
+} as const;
+
 // =============================================================================
-// CENTRALIZED SKILL DATABASE (BATCH 01 + BATCH 02 + BATCH 03: 60 SKILLS)
+// CENTRALIZED SKILL DATABASE (BATCH 01–04: 80 PRIMARY SKILLS)
 // =============================================================================
 
 export const SKILL_DATABASE: readonly SkillDefinition[] = [
@@ -3293,6 +3511,866 @@ export const SKILL_DATABASE: readonly SkillDefinition[] = [
       'DoT, canceled hits, and hits after defeat do not grant stacks',
       'Non-retroactive: gained stack applies after resolving hit',
       'Initial: 0, Max: 5 Armor Stacks (+5% DEF each, max +25%)',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 16. DRIVE (TYPE SPEED — SSR TECH DPS) ----
+  {
+    skillId: BATCH_04_SKILL_IDS.drive.basicAttack,
+    riderId: 'heisei_16_drive',
+    formId: 'form_heisei_16_drive_base',
+    skillName: 'Handle-Ken Slash',
+    skillType: 'BASIC_ATTACK',
+    description:
+      'Deal 100% ATK direct damage to a single enemy using the existing weighted targeting system.',
+    iconAsset: '/assets/skills/drive_handle_ken_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.drive.activeSkill,
+    riderId: 'heisei_16_drive',
+    formId: 'form_heisei_16_drive_base',
+    skillName: 'Speed Overdrive',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Deal 240% ATK direct damage to a single enemy. After damage, attempt to apply SPD Down (-30% SPD) for 8s (100% base chance before resistance; surviving valid target only).',
+    iconAsset: '/assets/skills/drive_speed_overdrive.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 22,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 2.4,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'SINGLE_ENEMY',
+        statusEffectId: 'SLOW',
+        flatValue: 30,
+        durationSeconds: 8,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Applies SPD Down (reusing canonical SLOW debuff): -30% SPD for 8s, 100% base chance before resistance. Surviving valid target only.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.drive.ultimateSkill,
+    riderId: 'heisei_16_drive',
+    formId: 'form_heisei_16_drive_base',
+    skillName: 'Speed Drop',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 480% ATK direct damage to a single enemy. Deals +25% bonus damage if the target has an active SPD Down effect (evaluated before damage, never applied twice: max 480% × 1.25 = 600% ATK before other modifiers).',
+    iconAsset: '/assets/skills/drive_speed_drop.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: 65,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.8,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'CONDITIONAL_EFFECT',
+        target: 'SINGLE_ENEMY',
+        statusEffectId: 'SLOW',
+        conditionalRequiredStatusId: 'SLOW',
+        conditionalDamageBonusFraction: 0.25,
+        conditionalMultiplierMode: 'MULTIPLICATIVE_TO_BASE_COEFFICIENT',
+        doesNotDoubleApply: true,
+        doesNotConsumeTargetStatus: true,
+        doesNotResetTargetStatusDuration: true,
+        pendingRuntimeImplementation: true,
+        activationCondition: 'Target has active SPD Down (SLOW) before damage calculation',
+        applicationRule:
+          'Evaluated before damage calculation; never double-applied. Max conditional scaling: 480% × 1.25 = 600% ATK before other modifiers.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.drive.passiveSkill,
+    riderId: 'heisei_16_drive',
+    formId: 'form_heisei_16_drive_base',
+    skillName: 'Top Gear',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'After a successful Basic Attack or Active Skill, gain 1 Gear Stack (max 5). Each Gear Stack grants +5% SPD (max +25%; e.g. base 125 × 1.25 = 156.25 SPD). Max 1 stack per execution; multi-hit and DoT excluded. Persists until battle end only.',
+    iconAsset: '/assets/skills/drive_top_gear.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'DRIVE_GEAR_STACK',
+        resourceAmount: 1,
+        stackMechanicName: 'Gear Stack',
+        stackLimit: 5,
+        perStackSpdBonusPoints: 5,
+        maxConditionalStacks: 5,
+        excludesDamageOverTime: true,
+        durationLabel: 'Temporary battle-only stack (0–5)',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Initial: 0, Max: 5. +1 per successful Basic Attack or Active Skill execution (multi-hit and DoT excluded). Each stack grants +5% SPD (max +25%: 125 × 1.25 = 156.25). Persists until battle end; resets between battles. Future SPD updates preserve fractional Action Timer progress.',
+      },
+    ],
+    passiveTrigger: 'ON_DAMAGE_DEALT',
+    activationConditions: [
+      'After a successful Basic Attack or Active Skill execution',
+      'Max 1 Gear Stack per execution (multi-hit excluded)',
+      'Damage over time does not generate Gear Stacks',
+      'Initial: 0, Max: 5 Gear Stacks (+5% SPD each, max +25%)',
+      'Persists until battle end; does not persist between battles',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 17. GHOST (ORE DAMASHII — SR FORCE SUPPORT) ----
+  {
+    skillId: BATCH_04_SKILL_IDS.ghost.basicAttack,
+    riderId: 'heisei_17_ghost',
+    formId: 'form_heisei_17_ghost_base',
+    skillName: 'Gan Gun Saber Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: '/assets/skills/ghost_gan_gun_saber_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ghost.activeSkill,
+    riderId: 'heisei_17_ghost',
+    formId: 'form_heisei_17_ghost_base',
+    skillName: 'Soul Resonance',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Heal all living allies (including Ghost) for 12% of Ghost’s Max HP per target (uses Healing Bonus; cannot revive) and grant +20 percentage points Effect Resistance for 8s.',
+    iconAsset: '/assets/skills/ghost_soul_resonance.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'HEAL',
+        target: 'ALL_ALLIES',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.12,
+        scalingSource: 'CASTER_MAX_HP',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Heals each living ally (including Ghost) for 12% of Ghost’s Max HP using Healing Bonus. Defeated allies cannot receive healing. Base HP 1350 → raw heal 162.',
+      },
+      {
+        effectType: 'MODIFY_STAT',
+        target: 'ALL_ALLIES',
+        effectResistanceBonusPoints: 20,
+        modifierCategory: 'EFFECT_RESISTANCE',
+        durationSeconds: 8,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Grants +20 percentage points Effect Resistance for 8s to all living allies including Ghost.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ghost.ultimateSkill,
+    riderId: 'heisei_17_ghost',
+    formId: 'form_heisei_17_ghost_base',
+    skillName: 'Omega Drive',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 400% ATK direct damage to a single enemy, then heal the living ally with the lowest current HP ratio (including Ghost) for 20% of Ghost’s Max HP.',
+    iconAsset: '/assets/skills/ghost_omega_drive.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'LOWEST_HP_ALLY',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.0,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'HEAL',
+        target: 'LOWEST_HP_ALLY',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.2,
+        scalingSource: 'CASTER_MAX_HP',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        lowestHpMode: 'HP_RATIO',
+        noRevive: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Resolved after damage. Selects living ally with lowest current HP ratio (not absolute HP); Ghost is eligible. Heals 20% of Ghost’s Max HP (base HP 1350 → raw heal 270).',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ghost.passiveSkill,
+    riderId: 'heisei_17_ghost',
+    formId: 'form_heisei_17_ghost_base',
+    skillName: 'Undying Soul',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Self-Revive (Ghost only — NEVER revives other allies; 1 activation per battle): When Ghost enters Defeated state for the first time, revive Ghost at 30% of Ghost’s Max HP (base 1350 → 405 HP). Removes removable Buffs/Debuffs, clears shields, resets Action Timer to 1 full interval, preserves skill cooldowns, and grants no invulnerability or extra action. Evaluated after Wizard’s Death Prevention.',
+    iconAsset: '/assets/skills/ghost_undying_soul.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'SELF_REVIVE',
+        target: 'SELF',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.3,
+        scalingSource: 'CASTER_MAX_HP',
+        noExtraAction: true,
+        durationLabel: 'Self-Revive · 1 activation per battle',
+        pendingRuntimeImplementation: true,
+        selfReviveRules: {
+          scope: 'SELF_ONLY',
+          canReviveOtherAllies: false,
+          maxActivationsPerBattle: 1,
+          initialAvailable: true,
+          resetsOnNewBattle: true,
+          persistentInPlayerSave: false,
+          triggerCondition: 'FIRST_DEFEAT_IN_BATTLE',
+          restoresHpFractionOfMaxHp: 0.3,
+          healScalingSource: 'CASTER_MAX_HP',
+          removesRemovableBuffsAndDebuffs: true,
+          clearsExistingShields: true,
+          resetsActionTimerToFullInterval: true,
+          preservesActiveSkillCooldown: true,
+          preservesUltimateSkillCooldown: true,
+          restoresFormationPosition: true,
+          restoresBattleSprite: true,
+          restoresControlPortrait: true,
+          restoresActionOrderEligibility: true,
+          grantsInvulnerability: false,
+          grantsImmediateExtraAction: false,
+          resolutionOrderAfterDeathPrevention: true,
+          requiredResolutionOrder: [
+            '1. Calculate incoming damage',
+            '2. Resolve shield absorption',
+            '3. Evaluate lethal damage',
+            '4. Evaluate eligible Death Prevention effects (e.g. Wizard The Last Hope)',
+            '5. Apply Defeated state if death was not prevented',
+            '6. Evaluate Ghost Self-Revive (Undying Soul)',
+            '7. Evaluate final battle victory or defeat',
+          ],
+        },
+        applicationRule:
+          'SELF-REVIVE ONLY (never revives other allies). 1× per Battle Session. Restores 30% of Ghost Max HP (1350 → 405). Clears removable buffs/debuffs & shields; resets Action Timer to 1 full interval; preserves Active/Ultimate cooldowns; restores formation/sprite/portrait/Action Order eligibility. If Wizard Death Prevention prevents lethal damage, Self-Revive charge is NOT consumed.',
+      },
+    ],
+    passiveTrigger: 'ON_SOURCE_DEFEAT',
+    activationConditions: [
+      'Self-Revive ONLY — Ghost must NOT revive other allies',
+      'First time Ghost enters Defeated state in the Battle Session',
+      'Max 1 activation per battle (does not reset in same battle)',
+      'Evaluated strictly AFTER Death Prevention (e.g. Wizard The Last Hope)',
+      'Does not grant invulnerability or immediate extra action',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: 1,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 18. EX-AID (ACTION GAMER LEVEL 2 — SSR TECH SUPPORT) ----
+  {
+    skillId: BATCH_04_SKILL_IDS.exAid.basicAttack,
+    riderId: 'heisei_18_ex_aid',
+    formId: 'form_heisei_18_ex_aid_base',
+    skillName: 'Gashacon Breaker',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: '/assets/skills/exaid_gashacon_breaker.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.exAid.activeSkill,
+    riderId: 'heisei_18_ex_aid',
+    formId: 'form_heisei_18_ex_aid_base',
+    skillName: 'Recovery Item',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Heal all living allies (including Ex-Aid) for 18% of Ex-Aid’s Max HP per target using existing healing rules. Cannot heal defeated allies.',
+    iconAsset: '/assets/skills/exaid_recovery_item.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'HEAL',
+        target: 'ALL_ALLIES',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.18,
+        scalingSource: 'CASTER_MAX_HP',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        noRevive: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Heals each living ally (including Ex-Aid) for 18% of Ex-Aid’s Max HP using Healing Bonus. Defeated allies excluded. Base HP 1400 → raw heal 252.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.exAid.ultimateSkill,
+    riderId: 'heisei_18_ex_aid',
+    formId: 'form_heisei_18_ex_aid_base',
+    skillName: 'Mighty Critical Strike',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 420% ATK direct damage to a single enemy, then reduce remaining Active Skill Cooldown of all other living allies (excluding Ex-Aid) by 5 simulation seconds. Clamped at 0s; does not affect Ultimate cooldowns or auto-execute skills.',
+    iconAsset: '/assets/skills/exaid_mighty_critical_strike.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 75,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 4.2,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'MODIFY_COOLDOWN',
+        target: 'ALL_ALLIES',
+        cooldownReductionSeconds: 5,
+        includeCaster: false,
+        excludeCaster: true,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        cooldownReductionRules: {
+          targetSkillSlot: 'ACTIVE_SKILL',
+          reductionSeconds: 5,
+          excludeCaster: true,
+          excludeDefeatedAllies: true,
+          affectsUltimateSkill: false,
+          minRemainingCooldown: 0,
+          storesExcessReduction: false,
+          autoExecutesOnReady: false,
+          preservesSkillReservationOrder: true,
+          grantsAdditionalCharges: false,
+        },
+        applicationRule:
+          'New Remaining CD = max(0, Current − 5s). Examples: 12→7s, 3→0s, 0→0s. Active Skill only; excludes Ex-Aid and defeated allies; preserves Skill Reservation order; does not auto-execute.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.exAid.passiveSkill,
+    riderId: 'heisei_18_ex_aid',
+    formId: 'form_heisei_18_ex_aid_base',
+    skillName: 'Genius Gamer',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'Continuous team aura: While Ex-Aid is alive, all living allies (including Ex-Aid) gain +15 percentage points Healing Bonus. Does not stack through refresh; removed on defeat and restored if Ex-Aid is revived.',
+    iconAsset: '/assets/skills/exaid_genius_gamer.png',
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'TEAM_AURA',
+        target: 'ALL_ALLIES',
+        healingBonusPoints: 15,
+        modifierCategory: 'HEALING_BONUS',
+        includeCaster: true,
+        livingTargetsOnly: true,
+        auraSourceBound: true,
+        durationLabel: 'Continuous aura while Ex-Aid is alive',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          '+15 percentage points Healing Bonus team aura. Non-stacking on refresh; removed when Ex-Aid is defeated; restored if Ex-Aid is revived.',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: [
+      'Continuous team aura active while Ex-Aid is alive',
+      'Does not stack repeatedly through refresh events',
+      'Removed on defeat; restored if revived by an eligible future mechanic',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 19. BUILD (RABBITTANK — SSR TECH TANK) ----
+  {
+    skillId: BATCH_04_SKILL_IDS.build.basicAttack,
+    riderId: 'heisei_19_build',
+    formId: 'form_heisei_19_build_base',
+    skillName: 'Drill Crusher Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: '/assets/skills/build_drill_crusher_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.build.activeSkill,
+    riderId: 'heisei_19_build',
+    formId: 'form_heisei_19_build_base',
+    skillName: 'Tank Defense',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Grant Build a Shield equal to 25% of Build’s Max HP for 10s, then attempt to apply Taunt to all living enemies for 5s (100% base chance before resistance).',
+    iconAsset: '/assets/skills/build_tank_defense.png',
+    targetType: 'SELF',
+    secondaryTargetType: 'ALL_ENEMIES',
+    cooldownSeconds: 25,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'SHIELD',
+        target: 'SELF',
+        statusEffectId: 'SHIELD',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.25,
+        scalingSource: 'CASTER_MAX_HP',
+        durationSeconds: 10,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Grants Shield equal to 25% of Build’s Max HP for 10s (base HP 1800 → raw Shield 450).',
+      },
+      {
+        effectType: 'APPLY_DEBUFF',
+        target: 'ALL_ENEMIES',
+        statusEffectId: 'TAUNT',
+        durationSeconds: 5,
+        activationProbability: 100,
+        livingTargetsOnly: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Attempts to apply Taunt for 5s (100% base chance before resistance) using the existing Advanced Targeting System.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.build.ultimateSkill,
+    riderId: 'heisei_19_build',
+    formId: 'form_heisei_19_build_base',
+    skillName: 'Vortex Finish',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 400% of Build’s effective DEF direct damage to a single enemy, then grant all living allies (including Build) a Shield equal to 10% of Build’s Max HP for 8s.',
+    iconAsset: '/assets/skills/build_vortex_finish.png',
+    targetType: 'SINGLE_ENEMY',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 70,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'DEF',
+        scalingMultiplier: 4.0,
+        scalingSource: 'CASTER_DEF',
+        activationProbability: 100,
+      },
+      {
+        effectType: 'SHIELD',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'SHIELD',
+        scalingStat: 'HP',
+        scalingMultiplier: 0.1,
+        scalingSource: 'CASTER_MAX_HP',
+        durationSeconds: 8,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Resolved after damage. Grants Shield equal to 10% of Build’s Max HP for 8s to all living allies including Build (base HP 1800 → raw Shield 180). Uses existing Shield architecture.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.build.passiveSkill,
+    riderId: 'heisei_19_build',
+    formId: 'form_heisei_19_build_base',
+    skillName: 'Best Match Analysis',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'After receiving a successful direct damaging attack, gain 1 Analysis Stack (max 5). Each stack grants 4% damage received reduction (max 20%; e.g. 500 × 0.80 = 400 before Shield). Max 1 stack per incoming execution; multi-hit and DoT excluded; non-retroactive. Not represented as DEF. Persists until battle end only.',
+    iconAsset: '/assets/skills/build_best_match_analysis.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'BUILD_ANALYSIS_STACK',
+        resourceAmount: 1,
+        stackMechanicName: 'Analysis Stack',
+        stackLimit: 5,
+        perStackDamageReductionPoints: 4,
+        maxConditionalStacks: 5,
+        modifierCategory: 'DAMAGE_RECEIVED_REDUCTION',
+        nonRetroactive: true,
+        excludesDamageOverTime: true,
+        durationLabel: 'Temporary battle-only stack (0–5)',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Initial: 0, Max: 5. +1 per incoming direct damaging ability execution (multi-hit max 1; DoT excluded; non-retroactive). 4% damage received reduction per stack (max 20%: 500 × 0.80 = 400 before Shield). Additive with same-category reductions; not DEF.',
+      },
+    ],
+    passiveTrigger: 'ON_DAMAGE_RECEIVED',
+    activationConditions: [
+      'After receiving a successful direct damaging attack',
+      'Max 1 Analysis Stack per incoming ability execution (multi-hit excluded)',
+      'Damage over time does not generate stacks',
+      'Non-retroactive: does not reduce the triggering hit',
+      'Initial: 0, Max: 5 Analysis Stacks (4% DMG reduction each, max 20%)',
+    ],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+
+  // ---- 20. ZI-O (ZI-O BASE FORM — UR MYSTIC TANK) ----
+  {
+    skillId: BATCH_04_SKILL_IDS.ziO.basicAttack,
+    riderId: 'heisei_20_zi_o',
+    formId: 'form_heisei_20_zi_o_base',
+    skillName: 'Zikan Girade Slash',
+    skillType: 'BASIC_ATTACK',
+    description: 'Deal 100% ATK direct damage to a single enemy.',
+    iconAsset: '/assets/skills/zio_zikan_girade_slash.png',
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'SINGLE_ENEMY',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.0,
+        activationProbability: 100,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ziO.activeSkill,
+    riderId: 'heisei_20_zi_o',
+    formId: 'form_heisei_20_zi_o_base',
+    skillName: 'Time Distortion',
+    skillType: 'ACTIVE_SKILL',
+    description:
+      'Delay all living enemies’ Action Timers by 25% of each target’s full effective Action Interval (instantaneous timer delay, not SPD reduction), and grant all living allies (including Zi-O) 15% damage received reduction for 8s.',
+    iconAsset: '/assets/skills/zio_time_distortion.png',
+    targetType: 'ALL_ENEMIES',
+    secondaryTargetType: 'ALL_ALLIES',
+    cooldownSeconds: 28,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'ACTION_DELAY',
+        target: 'ALL_ENEMIES',
+        actionDelayFraction: 0.25,
+        livingTargetsOnly: true,
+        pendingRuntimeImplementation: true,
+        actionDelayRules: {
+          delayFractionOfFullActionInterval: 0.25,
+          actionIntervalFormula: '300 / Effective SPD',
+          avConversionFormula: 'ceil(Remaining Action Time * 10000 / 300)',
+          modifiesAuthoritativeTimer: true,
+          directlyModifiesUiValues: false,
+          readyUnitMayReturnToWaiting: true,
+          interruptsExecutingAction: false,
+          preservesSerialActionExecution: true,
+          cancelsUnrelatedReservations: false,
+          modifiesSpeed: false,
+          usesSimulationTime: true,
+          appliesOnlyToSurvivingTargets: true,
+          finalizedInPhase: '04.4',
+        },
+        applicationRule:
+          'Instantaneous timer modification (not SPD reduction). Example: SPD 100 → Interval 3s, 25% = +0.75s (0.9s/AV 30 → 1.65s/AV 55). Finalized in Phase 04.4.',
+      },
+      {
+        effectType: 'APPLY_BUFF',
+        target: 'ALL_ALLIES',
+        statusEffectId: 'DAMAGE_REDUCTION',
+        flatValue: 15,
+        durationSeconds: 8,
+        includeCaster: true,
+        livingTargetsOnly: true,
+        modifierCategory: 'DAMAGE_RECEIVED_REDUCTION',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Grants 15% damage received reduction for 8s to all living allies including Zi-O (reuses canonical DAMAGE_REDUCTION buff).',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ziO.ultimateSkill,
+    riderId: 'heisei_20_zi_o',
+    formId: 'form_heisei_20_zi_o_base',
+    skillName: 'Time Break',
+    skillType: 'ULTIMATE_SKILL',
+    description:
+      'Deal 320% of Zi-O’s effective DEF direct damage to all living enemies, then delay surviving enemies’ Action Timers by 30% of each target’s full effective Action Interval.',
+    iconAsset: '/assets/skills/zio_time_break.png',
+    targetType: 'ALL_ENEMIES',
+    cooldownSeconds: 80,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        damageType: 'DIRECT',
+        target: 'ALL_ENEMIES',
+        scalingStat: 'DEF',
+        scalingMultiplier: 3.2,
+        scalingSource: 'CASTER_DEF',
+        livingTargetsOnly: true,
+        activationProbability: 100,
+      },
+      {
+        effectType: 'ACTION_DELAY',
+        target: 'ALL_ENEMIES',
+        actionDelayFraction: 0.3,
+        livingTargetsOnly: true,
+        appliesAfterDamage: true,
+        pendingRuntimeImplementation: true,
+        actionDelayRules: {
+          delayFractionOfFullActionInterval: 0.3,
+          actionIntervalFormula: '300 / Effective SPD',
+          avConversionFormula: 'ceil(Remaining Action Time * 10000 / 300)',
+          modifiesAuthoritativeTimer: true,
+          directlyModifiesUiValues: false,
+          readyUnitMayReturnToWaiting: true,
+          interruptsExecutingAction: false,
+          preservesSerialActionExecution: true,
+          cancelsUnrelatedReservations: false,
+          modifiesSpeed: false,
+          usesSimulationTime: true,
+          appliesOnlyToSurvivingTargets: true,
+          finalizedInPhase: '04.4',
+        },
+        applicationRule:
+          'Resolved after damage; surviving enemies only. Adds 30% of each target’s full Action Interval (300 / Effective SPD). Raw dmg at 5 Time Stacks: 329 × 3.20 = 1052.8 per enemy before mitigation.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'PROVISIONAL',
+  },
+  {
+    skillId: BATCH_04_SKILL_IDS.ziO.passiveSkill,
+    riderId: 'heisei_20_zi_o',
+    formId: 'form_heisei_20_zi_o_base',
+    skillName: 'King of Time',
+    skillType: 'PASSIVE_SKILL',
+    description:
+      'After successfully executing an Active Skill or Ultimate Skill, gain 1 Time Stack (max 5). Each stack grants +8% DEF (max +40%; e.g. base 235 × 1.40 = 329 DEF). Max 1 stack per execution; AoE does not grant extra stacks per target; canceled/invalid abilities excluded; applies after triggering ability resolves. Persists until battle end only.',
+    iconAsset: '/assets/skills/zio_king_of_time.png',
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'RESOURCE_GAIN',
+        target: 'SELF',
+        resourceId: 'ZIO_TIME_STACK',
+        resourceAmount: 1,
+        stackMechanicName: 'Time Stack',
+        stackLimit: 5,
+        perStackDefBonusPoints: 8,
+        maxConditionalStacks: 5,
+        appliesAfterCurrentAbility: true,
+        excludesDamageOverTime: true,
+        durationLabel: 'Temporary battle-only stack (0–5)',
+        pendingRuntimeImplementation: true,
+        applicationRule:
+          'Initial: 0, Max: 5. +1 per successful Active or Ultimate Skill execution (AoE max 1; canceled/invalid excluded). +8% DEF per stack (max +40%: 235 × 1.40 = 329 DEF). Applies after triggering ability resolves; persists until battle end only.',
+      },
+    ],
+    passiveTrigger: 'AFTER_SKILL_USE',
+    activationConditions: [
+      'After successfully executing an Active Skill or Ultimate Skill',
+      'Max 1 Time Stack per execution (AoE excluded from per-target gain)',
+      'Canceled or invalid abilities do not generate Time Stacks',
+      'Applies after triggering ability resolves',
+      'Initial: 0, Max: 5 Time Stacks (+8% DEF each, max +40%)',
     ],
     internalCooldownSeconds: null,
     maximumActivations: null,

@@ -1286,7 +1286,13 @@ export default function RiderDetailsScreen({
                               typeof eff.perStackBonusFactor === 'number' ||
                               typeof eff.bonusCritDamagePointsPerStack === 'number' ||
                               typeof eff.perStackDefBonusPoints === 'number' ||
+                              typeof eff.perStackSpdBonusPoints === 'number' ||
+                              typeof eff.perStackDamageReductionPoints === 'number' ||
+                              typeof eff.actionDelayFraction === 'number' ||
+                              typeof eff.cooldownReductionSeconds === 'number' ||
+                              typeof eff.conditionalDamageBonusFraction === 'number' ||
                               Boolean(eff.deathPreventionRules) ||
+                              Boolean(eff.selfReviveRules) ||
                               eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' ||
                               Boolean(eff.resourceId) ||
                               eff.consumesStacks ||
@@ -1353,9 +1359,45 @@ export default function RiderDetailsScreen({
                                         : ''}
                                     </span>
                                   )}
+                                  {typeof eff.perStackSpdBonusPoints === 'number' && (
+                                    <span className="text-[#45D9FF]">
+                                      +{eff.perStackSpdBonusPoints}% SPD/Stack
+                                      {typeof eff.stackLimit === 'number'
+                                        ? ` (max +${eff.perStackSpdBonusPoints * eff.stackLimit}%)`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {typeof eff.perStackDamageReductionPoints === 'number' && (
+                                    <span className="text-[#22C55E]">
+                                      -{eff.perStackDamageReductionPoints}% DMG Taken/Stack
+                                      {typeof eff.stackLimit === 'number'
+                                        ? ` (max -${eff.perStackDamageReductionPoints * eff.stackLimit}%)`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {typeof eff.actionDelayFraction === 'number' && (
+                                    <span className="text-[#A855F7]">
+                                      Delay {Math.round(eff.actionDelayFraction * 100)}% Action Interval
+                                    </span>
+                                  )}
+                                  {typeof eff.cooldownReductionSeconds === 'number' && (
+                                    <span className="text-[#45D9FF]">
+                                      -{eff.cooldownReductionSeconds}s Active CD (other living allies)
+                                    </span>
+                                  )}
+                                  {typeof eff.conditionalDamageBonusFraction === 'number' && (
+                                    <span className="text-[#D4B477]">
+                                      +{Math.round(eff.conditionalDamageBonusFraction * 100)}% DMG vs {eff.conditionalRequiredStatusId === 'SLOW' ? 'SPD Down' : (eff.conditionalRequiredStatusId ?? 'Condition')}
+                                    </span>
+                                  )}
                                   {eff.deathPreventionRules && (
                                     <span className="text-[#D4B477]">
                                       {eff.deathPreventionRules.maxActivationsPerBattle}× Team/Battle · HP→{eff.deathPreventionRules.minimumHpOnSave} + {Math.round(eff.deathPreventionRules.postSaveHealMaxHpFraction * 100)}% Recipient Max HP
+                                    </span>
+                                  )}
+                                  {eff.selfReviveRules && (
+                                    <span className="text-[#D4B477]">
+                                      Self-Revive Only · {eff.selfReviveRules.maxActivationsPerBattle}×/Battle · {Math.round(eff.selfReviveRules.restoresHpFractionOfMaxHp * 100)}% Max HP
                                     </span>
                                   )}
                                   {eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' && (

@@ -12,7 +12,11 @@ import RiderDetailsScreen from './RiderDetailsScreen';
 import BattleSpriteLabScreen from './BattleSpriteLabScreen';
 import BattleScreen from './BattleScreen';
 import TeamFormationScreen from './TeamFormationScreen';
-import { STARTER_RIDER_ID, loadPlayerRoster } from './riderDatabase';
+import {
+  STARTER_RIDER_ID,
+  createDevAllRidersRoster,
+  loadPlayerRoster,
+} from './riderDatabase';
 import type { PlayerRosterSaveData } from './riderDatabase';
 import {
   loadTeamFormationState,
@@ -252,9 +256,12 @@ export default function App() {
     return 'title';
   });
   const [previousScreen, setPreviousScreen] = useState<Screen>('home');
-  const [roster] = useState<PlayerRosterSaveData>(loadPlayerRoster);
+  const [roster] = useState<PlayerRosterSaveData>(() => {
+    const base = loadPlayerRoster();
+    return import.meta.env.DEV ? createDevAllRidersRoster(base) : base;
+  });
   const [teamState, setTeamState] = useState<TeamFormationState>(() =>
-    loadTeamFormationState(loadPlayerRoster())
+    loadTeamFormationState(roster)
   );
   const [teamMode, setTeamMode] = useState<TeamFormationMode>('home');
   const [teamSaveStatus, setTeamSaveStatus] = useState<AutoSaveStatus>('idle');

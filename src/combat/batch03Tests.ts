@@ -223,11 +223,11 @@ export function runAllBatch03Tests(): Batch03TestSuiteReport {
       assertEq(statusReport.buffs, 10, 'Status DB Buffs');
       assertEq(statusReport.debuffs, 11, 'Status DB Debuffs');
       assertEq(RIDER_DATABASE.length, 20, 'Total Heisei Riders');
-      assertEq(SKILL_DATABASE.length, 60, 'Total Skills (20 B01 + 20 B02 + 20 B03)');
+      assert(SKILL_DATABASE.length >= 60, `Expected at least 60 skills (B01+B02+B03), found ${SKILL_DATABASE.length}`);
       for (let i = 0; i < RIDER_DATABASE.length; i++) {
         assertEq(RIDER_DATABASE[i].eraIndex, i + 1, `Roster order index ${i}`);
       }
-      return '20 Riders in exact Heisei order, 60 Skills, 10 Buffs, 11 Debuffs valid';
+      return `20 Riders in exact Heisei order, ${SKILL_DATABASE.length} Skills (>=60 B01–B03), 10 Buffs, 11 Debuffs valid`;
     }),
 
     runTest('B03-02', 'Batch 03 identities, Forms, Rarities, Attributes, Classes & Lv.1 stats', () => {
