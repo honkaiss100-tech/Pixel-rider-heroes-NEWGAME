@@ -464,8 +464,8 @@ export function runAllAttributeTests(): AttributeTestSuiteReport {
       const rec = roster.ownedRiders[ownedIds[0]];
       assertTrue(Boolean(rec), 'Sample owned rider record exists');
       assertTrue(rec.level >= 1, 'Level preserved');
-      assertTrue(rec.experience >= 0, 'EXP preserved');
-      assertTrue(rec.ascensionStage >= 0, 'Ascension stage preserved');
+      assertTrue(rec.currentExp >= 0, 'EXP preserved');
+      assertTrue(rec.limitBreakStage >= 0, 'Limit Break stage preserved');
       assertEqual(rec.ownershipStatus, 'OWNED', 'Ownership status preserved');
 
       return '5 legacy maps, idempotency, unknown safety & player save fields verified';

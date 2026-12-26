@@ -51,6 +51,11 @@ import { RarityFrame } from './RarityFrame';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import { resolveDisplayRarity } from './HeroesScreen';
+import { RiderProgressionPanel } from './RiderProgressionPanel';
+import { createEmptyInventory } from './progression/itemDatabase';
+import type { PlayerInventoryState } from './progression/itemDatabase';
+import { getLimitBreakRomanLabel } from './progression/progressionConfig';
+import { calculateCharacterStatsForRoster } from './progression/statCalculator';
 import {
   ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
@@ -174,7 +179,7 @@ function formatStatValue(
   if (unit === 'PERCENT_POINTS') {
     return `${val}%`;
   }
-  return String(Math.round(val));
+  return Math.round(val).toLocaleString();
 }
 
 function PixelNavGlyph({ kind }: { kind: 'back' | 'archive' | 'home' | 'menu' | 'close' | 'info' }) {
@@ -381,6 +386,12 @@ function SelectorPortraitItem({
 export interface RiderDetailsScreenProps {
   riderId: string;
   roster: PlayerRosterSaveData;
+  inventory?: PlayerInventoryState;
+  onCommitProgression?: (
+    nextRoster: PlayerRosterSaveData,
+    nextInventory: PlayerInventoryState,
+    targetRiderId: string
+  ) => { ok: boolean; error?: string };
   previewRarities: boolean;
   onSelectRider: (riderId: string) => void;
   onBack: () => void;
@@ -399,6 +410,8 @@ export interface RiderDetailsScreenProps {
 export default function RiderDetailsScreen({
   riderId,
   roster,
+  inventory,
+  onCommitProgression,
   previewRarities,
   onSelectRider,
   onBack,
@@ -408,6 +421,13 @@ export default function RiderDetailsScreen({
 }: RiderDetailsScreenProps) {
   const { lang } = useLanguage();
   const t = UI_STRINGS[lang];
+  const effectiveInventory = useMemo(
+    () => inventory ?? createEmptyInventory(),
+    [inventory]
+  );
+  const effectiveCommitProgression =
+    onCommitProgression ??
+    (() => ({ ok: false, error: 'Progression persistence unavailable.' }));
   const [activeTab, setActiveTab] = useState<DetailsTabId>('STATUS');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -527,6 +547,15 @@ export default function RiderDetailsScreen({
     () => resolveRiderSkills(rider, activePreviewForm),
     [activePreviewForm, rider]
   );
+  const statCalc = useMemo(
+    () =>
+      calculateCharacterStatsForRoster(rider, roster, {
+        form: activePreviewForm,
+      }),
+    [activePreviewForm, rider, roster]
+  );
+  const isProgressionTargetOwned =
+    roster.ownedRiders[statCalc.progressionRiderId]?.ownershipStatus === 'OWNED';
   const selectedSlotMeta =
     SKILL_SLOT_ORDER.find((s) => s.slotKey === selectedSkillSlot) ?? SKILL_SLOT_ORDER[0];
   const selectedSkill = resolvedSkills[selectedSkillSlot];
@@ -860,59 +889,35 @@ export default function RiderDetailsScreen({
                 </div>
               </div>
 
-              {/* Progression Block (Actual data only; never fabricated) */}
-              <div className="details-panel-block">
-                <div className="mb-1.5 text-[10px] font-semibold tracking-[0.08em] text-[#9299A6]">
-                  {t.progression}
-                </div>
-                {isOwned && playerRecord ? (
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#9299A6]">{t.level}</span>
-                      <span className="font-pixel text-[10px] text-[#E8E9ED] tabular-nums">
-                        {playerRecord.level}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#9299A6]">{t.ascension}</span>
-                      <span className="font-medium text-[#E8E9ED] tabular-nums">
-                        Stage {playerRecord.ascensionStage}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#9299A6]">{t.exp}</span>
-                      <span className="font-medium text-[#E8E9ED] tabular-nums">
-                        {playerRecord.experience}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#9299A6]">{t.cap}</span>
-                      <span className="text-[11px] text-[#9299A6]">{t.unset}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 text-xs text-[#9299A6]">
-                    <PixelLockIcon className="h-3.5 w-3.5" />
-                    <span>{t.progressionUnowned}</span>
-                  </div>
-                )}
-              </div>
+              {/* Progression, Level Up & Rider Limit Break Block (Phase 03.5.1) */}
+              <RiderProgressionPanel
+                rider={rider}
+                activeForm={activePreviewForm}
+                roster={roster}
+                inventory={effectiveInventory}
+                onCommitProgression={effectiveCommitProgression}
+              />
 
-              {/* Core Stats Block (6 Core Stats, explicitly labeled BASE STATS) */}
+              {/* Calculated Character Stats Block (Phase 03.5.2 — Base + Level Growth + Limit Break) */}
               <div className="details-panel-block">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span className="text-[10px] font-semibold tracking-[0.08em] text-[#D4B477]">
-                      {t.baseStats}
+                      {isProgressionTargetOwned ? t.characterStats : t.baseStats}
                     </span>
-                    {rider.isTemporaryBalance && (
+                    {isProgressionTargetOwned && (
+                      <span className="text-[9px] font-semibold text-[#9299A6] tabular-nums">
+                        LV.{statCalc.level} · LB {getLimitBreakRomanLabel(statCalc.limitBreakStage)}
+                      </span>
+                    )}
+                    {!isProgressionTargetOwned && rider.isTemporaryBalance && (
                       <span className="text-[9px] text-[#9299A6]">({t.provisional})</span>
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={() => setAdvancedOpen(true)}
-                    className="details-adv-btn"
+                    className="details-adv-btn shrink-0"
                   >
                     <PixelNavGlyph kind="info" />
                     <span>{t.advanced}</span>
@@ -927,28 +932,11 @@ export default function RiderDetailsScreen({
                     >
                       <span className="text-[#9299A6]">{stat.shortLabel}</span>
                       <span className="font-semibold text-[#E8E9ED] tabular-nums">
-                        {formatStatValue(rider.baseStats, stat.key, stat.unit)}
+                        {formatStatValue(statCalc.finalStats, stat.key, stat.unit)}
                       </span>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              {/* Level Up Control (Disabled placeholder — no fake costs, no currency deduction) */}
-              <div className="mt-auto pt-1">
-                <button
-                  type="button"
-                  disabled
-                  className="details-levelup-disabled"
-                  title="Leveling system is under development"
-                >
-                  <span className="font-pixel text-[10px] tracking-[0.05em]">
-                    {t.levelUp}
-                  </span>
-                  <span className="text-[10px] text-[#9299A6]">
-                    {isOwned ? t.underDev : t.notOwned}
-                  </span>
-                </button>
               </div>
             </div>
           )}
@@ -1673,7 +1661,7 @@ export default function RiderDetailsScreen({
                   {t.advancedStats}
                 </h3>
                 <div className="mt-0.5 text-[11px] text-[#9299A6]">
-                  {rider.fullName} · {t.baseStats}
+                  {rider.fullName} · {isProgressionTargetOwned ? `LV.${statCalc.level} · LB ${getLimitBreakRomanLabel(statCalc.limitBreakStage)}` : t.baseStats}
                 </div>
               </div>
               <button
@@ -1694,7 +1682,7 @@ export default function RiderDetailsScreen({
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-[#E8E9ED]">{stat.label}</span>
                       <span className="font-semibold text-[#D4B477] tabular-nums">
-                        {formatStatValue(rider.baseStats, stat.key, stat.unit)}
+                        {formatStatValue(statCalc.finalStats, stat.key, stat.unit)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] leading-snug text-[#9299A6]">

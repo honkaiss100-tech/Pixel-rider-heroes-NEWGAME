@@ -313,8 +313,16 @@ export interface PlayerRiderRecord {
   riderId: string;
   ownershipStatus: OwnershipStatus;
   level: number;
-  experience: number;
-  ascensionStage: number;
+  /** Authoritative EXP within the current level (Phase 03.5.1). */
+  currentExp: number;
+  /** Authoritative Rider Limit Break stage 0..4 (Phase 03.5.1). */
+  limitBreakStage: number;
+  /** Pending Battle EXP earned at a temporary Level Cap (zero-Gold on unlock). */
+  pendingBattleExp: number;
+  /** @deprecated Legacy v1 save read-compat only — omitted after migration. */
+  experience?: number;
+  /** @deprecated Legacy v1 save read-compat only — omitted after migration. */
+  ascensionStage?: number;
   skillLevels?: Partial<Record<keyof RiderSkillReferences, number>>;
   equipmentReferences?: Readonly<Record<string, string | null>>;
   crestReferences?: Readonly<Record<string, string | null>>;
@@ -1907,18 +1915,139 @@ export const STARTER_RIDER_ID = 'heisei_01_kuuga';
 
 export function createDefaultStarterRoster(): PlayerRosterSaveData {
   return {
-    version: 1,
+    version: 2,
     starterRiderId: STARTER_RIDER_ID,
     ownedRiders: {
       [STARTER_RIDER_ID]: {
         riderId: STARTER_RIDER_ID,
         ownershipStatus: 'OWNED',
         level: 1,
-        experience: 0,
-        ascensionStage: 0,
+        currentExp: 0,
+        limitBreakStage: 0,
+        pendingBattleExp: 0,
         unlockedForms: ['Mighty Form'],
       },
     },
+  };
+}
+
+/**
+ * Derives the minimum compatible Limit Break stage (0..4) for a legacy Rider level.
+ * Mirrors PROGRESSION_CONFIG thresholds (20 / 40 / 60 / 80 / 100) without circular imports.
+ */
+function deriveMinLimitBreakStageForMigration(level: number): number {
+  if (!Number.isFinite(level) || level <= 20) return 0;
+  if (level <= 40) return 1;
+  if (level <= 60) return 2;
+  if (level <= 80) return 3;
+  return 4;
+}
+
+/**
+ * Pure, backward-compatible, idempotent roster save migrator (v1 -> v2).
+ *  - Maps legacy `experience` -> `currentExp` and `ascensionStage` -> `limitBreakStage`
+ *  - Omits deprecated duplicate fields from canonical migrated records
+ *  - Preserves existing valid Level & EXP values
+ *  - For legacy Riders above Level 20, derives the minimum compatible Limit Break stage
+ */
+export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
+  if (!raw || typeof raw !== 'object') {
+    return createDefaultStarterRoster();
+  }
+  const parsed = raw as Partial<PlayerRosterSaveData>;
+  const migrated: Record<string, PlayerRiderRecord> = {};
+
+  if (parsed.ownedRiders && typeof parsed.ownedRiders === 'object') {
+    for (const [key, record] of Object.entries(parsed.ownedRiders)) {
+      const canonicalId = resolveCanonicalRiderId(record?.riderId ?? key);
+      if (!RIDER_BY_ID[canonicalId]) {
+        continue;
+      }
+
+      const rawSkillLevels = record?.skillLevels as Record<string, unknown> | undefined;
+      let migratedSkillLevels: Partial<Record<SkillSlotKey, number>> | undefined;
+      if (rawSkillLevels && typeof rawSkillLevels === 'object') {
+        const nextLevels: Partial<Record<SkillSlotKey, number>> = {};
+        if (typeof rawSkillLevels.basicAttack === 'number' && Number.isFinite(rawSkillLevels.basicAttack)) {
+          nextLevels.basicAttack = rawSkillLevels.basicAttack;
+        }
+        const activeLvl =
+          typeof rawSkillLevels.activeSkill === 'number'
+            ? rawSkillLevels.activeSkill
+            : rawSkillLevels.activeSkill1;
+        if (typeof activeLvl === 'number' && Number.isFinite(activeLvl)) {
+          nextLevels.activeSkill = activeLvl;
+        }
+        const ultLvl =
+          typeof rawSkillLevels.ultimateSkill === 'number'
+            ? rawSkillLevels.ultimateSkill
+            : rawSkillLevels.ultimate;
+        if (typeof ultLvl === 'number' && Number.isFinite(ultLvl)) {
+          nextLevels.ultimateSkill = ultLvl;
+        }
+        if (typeof rawSkillLevels.passiveSkill === 'number' && Number.isFinite(rawSkillLevels.passiveSkill)) {
+          nextLevels.passiveSkill = rawSkillLevels.passiveSkill;
+        }
+        if (Object.keys(nextLevels).length > 0) {
+          migratedSkillLevels = nextLevels;
+        }
+      }
+
+      const rawLevel =
+        typeof record?.level === 'number' && Number.isFinite(record.level)
+          ? Math.floor(record.level)
+          : 1;
+      const level = Math.max(1, Math.min(100, rawLevel));
+
+      const rawExpCandidate =
+        typeof record?.currentExp === 'number' && Number.isFinite(record.currentExp)
+          ? record.currentExp
+          : typeof record?.experience === 'number' && Number.isFinite(record.experience)
+            ? record.experience
+            : 0;
+      const safeExp = Math.max(0, Math.floor(rawExpCandidate));
+
+      const rawStageCandidate =
+        typeof record?.limitBreakStage === 'number' && Number.isFinite(record.limitBreakStage)
+          ? record.limitBreakStage
+          : typeof record?.ascensionStage === 'number' && Number.isFinite(record.ascensionStage)
+            ? record.ascensionStage
+            : 0;
+      const clampedStage = Math.max(0, Math.min(4, Math.floor(rawStageCandidate)));
+      const minStage = deriveMinLimitBreakStageForMigration(level);
+      const limitBreakStage = level >= 100 ? 4 : Math.max(clampedStage, minStage);
+
+      const safePending =
+        typeof record?.pendingBattleExp === 'number' &&
+        Number.isFinite(record.pendingBattleExp) &&
+        record.pendingBattleExp > 0
+          ? Math.floor(record.pendingBattleExp)
+          : 0;
+
+      migrated[canonicalId] = {
+        riderId: canonicalId,
+        ownershipStatus: record?.ownershipStatus === 'OWNED' ? 'OWNED' : 'UNOWNED',
+        level,
+        currentExp: level >= 100 ? 0 : safeExp,
+        limitBreakStage,
+        pendingBattleExp: level >= 100 ? 0 : safePending,
+        skillLevels: migratedSkillLevels,
+        equipmentReferences: record?.equipmentReferences,
+        crestReferences: record?.crestReferences,
+        potentialProgress: record?.potentialProgress,
+        unlockedForms: Array.isArray(record?.unlockedForms) ? record.unlockedForms : undefined,
+      };
+    }
+  }
+
+  if (!migrated[STARTER_RIDER_ID]) {
+    migrated[STARTER_RIDER_ID] = createDefaultStarterRoster().ownedRiders[STARTER_RIDER_ID];
+  }
+
+  return {
+    version: 2,
+    starterRiderId: STARTER_RIDER_ID,
+    ownedRiders: migrated,
   };
 }
 
@@ -1935,66 +2064,34 @@ export function loadPlayerRoster(): PlayerRosterSaveData {
     if (!raw) {
       return createDefaultStarterRoster();
     }
-    const parsed = JSON.parse(raw) as Partial<PlayerRosterSaveData>;
-    const migrated: Record<string, PlayerRiderRecord> = {};
-    if (parsed.ownedRiders && typeof parsed.ownedRiders === 'object') {
-      for (const [key, record] of Object.entries(parsed.ownedRiders)) {
-        const canonicalId = resolveCanonicalRiderId(record?.riderId ?? key);
-        if (!RIDER_BY_ID[canonicalId]) {
-          continue;
-        }
-        const rawSkillLevels = record?.skillLevels as Record<string, unknown> | undefined;
-        let migratedSkillLevels: Partial<Record<SkillSlotKey, number>> | undefined;
-        if (rawSkillLevels && typeof rawSkillLevels === 'object') {
-          const nextLevels: Partial<Record<SkillSlotKey, number>> = {};
-          if (typeof rawSkillLevels.basicAttack === 'number' && Number.isFinite(rawSkillLevels.basicAttack)) {
-            nextLevels.basicAttack = rawSkillLevels.basicAttack;
-          }
-          const activeLvl =
-            typeof rawSkillLevels.activeSkill === 'number'
-              ? rawSkillLevels.activeSkill
-              : rawSkillLevels.activeSkill1;
-          if (typeof activeLvl === 'number' && Number.isFinite(activeLvl)) {
-            nextLevels.activeSkill = activeLvl;
-          }
-          const ultLvl =
-            typeof rawSkillLevels.ultimateSkill === 'number'
-              ? rawSkillLevels.ultimateSkill
-              : rawSkillLevels.ultimate;
-          if (typeof ultLvl === 'number' && Number.isFinite(ultLvl)) {
-            nextLevels.ultimateSkill = ultLvl;
-          }
-          if (typeof rawSkillLevels.passiveSkill === 'number' && Number.isFinite(rawSkillLevels.passiveSkill)) {
-            nextLevels.passiveSkill = rawSkillLevels.passiveSkill;
-          }
-          if (Object.keys(nextLevels).length > 0) {
-            migratedSkillLevels = nextLevels;
-          }
-        }
-        migrated[canonicalId] = {
-          riderId: canonicalId,
-          ownershipStatus: record?.ownershipStatus === 'OWNED' ? 'OWNED' : 'UNOWNED',
-          level: Number.isFinite(record?.level) && (record?.level as number) >= 1 ? (record.level as number) : 1,
-          experience: Number.isFinite(record?.experience) && (record?.experience as number) >= 0 ? (record.experience as number) : 0,
-          ascensionStage: Number.isFinite(record?.ascensionStage) && (record?.ascensionStage as number) >= 0 ? (record.ascensionStage as number) : 0,
-          skillLevels: migratedSkillLevels,
-          equipmentReferences: record?.equipmentReferences,
-          crestReferences: record?.crestReferences,
-          potentialProgress: record?.potentialProgress,
-          unlockedForms: Array.isArray(record?.unlockedForms) ? record.unlockedForms : undefined,
-        };
-      }
-    }
-    if (!migrated[STARTER_RIDER_ID]) {
-      migrated[STARTER_RIDER_ID] = createDefaultStarterRoster().ownedRiders[STARTER_RIDER_ID];
-    }
-    return {
-      version: 1,
-      starterRiderId: STARTER_RIDER_ID,
-      ownedRiders: migrated,
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    return migratePlayerRosterSave(parsed);
   } catch {
     return createDefaultStarterRoster();
+  }
+}
+
+export interface RosterSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * Persists player roster save data through the existing localStorage save slot.
+ */
+export function savePlayerRoster(roster: PlayerRosterSaveData): RosterSaveResult {
+  if (typeof window === 'undefined') {
+    return { ok: true };
+  }
+  try {
+    const normalized = migratePlayerRosterSave(roster);
+    window.localStorage.setItem(RIDER_SAVE_STORAGE_KEY, JSON.stringify(normalized));
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to save roster.',
+    };
   }
 }
 
@@ -2013,14 +2110,29 @@ export function createDevAllRidersRoster(
     if (existing && existing.ownershipStatus === 'OWNED') {
       continue;
     }
+    const level =
+      existing?.level && Number.isFinite(existing.level) && existing.level >= 1
+        ? Math.floor(existing.level)
+        : 1;
+    const minStage = deriveMinLimitBreakStageForMigration(level);
+    const rawStage =
+      existing?.limitBreakStage ?? existing?.ascensionStage ?? 0;
     ownedRiders[rider.id] = {
       ...(existing ?? {}),
       riderId: rider.id,
       ownershipStatus: 'OWNED',
-      level: existing?.level && existing.level >= 1 ? existing.level : 1,
-      experience: existing?.experience && existing.experience >= 0 ? existing.experience : 0,
-      ascensionStage:
-        existing?.ascensionStage && existing.ascensionStage >= 0 ? existing.ascensionStage : 0,
+      level,
+      currentExp:
+        typeof existing?.currentExp === 'number' && existing.currentExp >= 0
+          ? existing.currentExp
+          : typeof existing?.experience === 'number' && existing.experience >= 0
+            ? existing.experience
+            : 0,
+      limitBreakStage: level >= 100 ? 4 : Math.max(minStage, rawStage >= 0 ? rawStage : 0),
+      pendingBattleExp:
+        typeof existing?.pendingBattleExp === 'number' && existing.pendingBattleExp >= 0
+          ? existing.pendingBattleExp
+          : 0,
       unlockedForms: existing?.unlockedForms?.includes(rider.baseForm)
         ? existing.unlockedForms
         : [...(existing?.unlockedForms ?? []), rider.baseForm],

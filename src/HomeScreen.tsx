@@ -22,9 +22,12 @@ import type {
   VisualQuality,
 } from './homeData';
 import { UI_STRINGS, useLanguage } from './i18n';
+import { ProgressionItemIcon } from './ProgressionItemIcon';
+import { GOLD_ITEM_ID, ITEM_BY_ID } from './progression/itemDatabase';
 
 interface HomeScreenProps {
   isPortrait: boolean;
+  playerGold?: number;
   onReturnToTitle: () => void;
   onOpenHeroes: () => void;
   onOpenTeam?: () => void;
@@ -182,15 +185,6 @@ function PixelIcon({ name }: { name: string }) {
           <rect x="6" y="6" width="4" height="4" fill="#0B1020" />
         </svg>
       );
-    case 'gold':
-      return (
-        <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 shrink-0" shapeRendering="crispEdges">
-          <rect x="3" y="1" width="6" height="10" fill="#FFC857" />
-          <rect x="1" y="3" width="10" height="6" fill="#FFC857" />
-          <rect x="4" y="3" width="4" height="6" fill="#B87612" />
-          <rect x="5" y="4" width="2" height="4" fill="#FFF0B3" />
-        </svg>
-      );
     case 'gems':
       return (
         <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 shrink-0" shapeRendering="crispEdges">
@@ -208,6 +202,7 @@ function PixelIcon({ name }: { name: string }) {
 
 export default function HomeScreen({
   isPortrait,
+  playerGold,
   onReturnToTitle,
   onOpenHeroes,
   onOpenTeam,
@@ -495,9 +490,12 @@ export default function HomeScreen({
         {/* TOP RIGHT — Resources & Secondary Utility Icons */}
         <div className="lobby-top-right">
           <div className="lobby-currencies" aria-label="Resources">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[#FFC857] tabular-nums lobby-text-shadow">
-              <PixelIcon name="gold" />
-              {DEFAULT_PLAYER_PROFILE.gold}
+            <span
+              className="flex items-center gap-1.5 text-xs font-semibold text-[#FFC857] tabular-nums lobby-text-shadow"
+              title={`${ITEM_BY_ID[GOLD_ITEM_ID]?.name} — ${ITEM_BY_ID[GOLD_ITEM_ID]?.description}`}
+            >
+              <ProgressionItemIcon itemId={GOLD_ITEM_ID} className="h-4 w-4 shrink-0" showTooltip />
+              {(playerGold ?? DEFAULT_PLAYER_PROFILE.gold).toLocaleString()}
             </span>
             <span className="text-[#C7D5E5]/35" aria-hidden="true">
               /

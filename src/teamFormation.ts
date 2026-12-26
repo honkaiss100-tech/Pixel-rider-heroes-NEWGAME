@@ -47,6 +47,8 @@ import type {
   RiderStats,
 } from './riderDatabase';
 import type { SkillDefinition, TeamFormationSlot } from './skillDatabase';
+import { resolveProgressionRiderId } from './progression/progressionConfig';
+import { calculateCharacterStats } from './progression/statCalculator';
 
 // =============================================================================
 // TYPES & CONSTANTS
@@ -146,6 +148,7 @@ export interface DeployedBattleMember {
   readonly formId: string | null;
   readonly formName: string;
   readonly level: number;
+  readonly limitBreakStage?: number;
   readonly resolvedStats: RiderStats;
   /** Resolved Phase 03.4.2-C Attribute snapshot for battle initialization. */
   readonly attribute?: RiderAttribute;
@@ -1039,7 +1042,14 @@ export function buildBattleEntrySnapshot(
           fullArt: rider.assets.fullArt,
           portrait: rider.assets.portrait,
         };
-    const resolvedStats = resolveFormStats(rider, form);
+    const progressionRiderId = resolveProgressionRiderId(rider.id, form, forms);
+    const progressionRecord = roster.ownedRiders[progressionRiderId] ?? record;
+    const statCalc = calculateCharacterStats(rider, {
+      form,
+      level: progressionRecord.level,
+      limitBreakStage: progressionRecord.limitBreakStage,
+    });
+    const resolvedStats: RiderStats = { ...statCalc.finalStats };
     const resolvedSkills = resolveRiderSkills(rider, form);
     const sprite = resolveRiderBattleSprite(rider.id, form?.formId ?? null, 'idle');
     const placement = DEFAULT_FORMATION_SLOTS[pos];
@@ -1050,7 +1060,8 @@ export function buildBattleEntrySnapshot(
       riderIdentityId: resolveRiderIdentityId(rider.id, forms, options?.identityMap),
       formId: form?.formId ?? null,
       formName: form?.formName ?? rider.baseForm,
-      level: record.level,
+      level: statCalc.level,
+      limitBreakStage: statCalc.limitBreakStage,
       resolvedStats,
       attribute: effective.attribute,
       element: effective.attribute,

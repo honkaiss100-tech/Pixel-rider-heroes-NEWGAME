@@ -16,8 +16,14 @@ import {
   STARTER_RIDER_ID,
   createDevAllRidersRoster,
   loadPlayerRoster,
+  savePlayerRoster,
 } from './riderDatabase';
 import type { PlayerRosterSaveData } from './riderDatabase';
+import {
+  loadPlayerInventory,
+  savePlayerInventory,
+} from './progression/itemDatabase';
+import type { PlayerInventoryState } from './progression/itemDatabase';
 import {
   loadTeamFormationState,
   saveTeamFormationState,
@@ -256,10 +262,15 @@ export default function App() {
     return 'title';
   });
   const [previousScreen, setPreviousScreen] = useState<Screen>('home');
-  const [roster] = useState<PlayerRosterSaveData>(() => {
+  const persistedRosterRef = useRef<PlayerRosterSaveData | null>(null);
+  const [roster, setRoster] = useState<PlayerRosterSaveData>(() => {
     const base = loadPlayerRoster();
+    persistedRosterRef.current = base;
     return import.meta.env.DEV ? createDevAllRidersRoster(base) : base;
   });
+  const [inventory, setInventory] = useState<PlayerInventoryState>(() =>
+    loadPlayerInventory()
+  );
   const [teamState, setTeamState] = useState<TeamFormationState>(() =>
     loadTeamFormationState(roster)
   );
@@ -415,6 +426,59 @@ export default function App() {
   const handleRetrySaveTeam = useCallback(() => {
     persistTeamState(teamState);
   }, [persistTeamState, teamState]);
+
+  /**
+   * Atomically persists progression transactions (roster + inventory).
+   * Rolls back both stores if either save fails, and avoids writing dev-only
+   * overlay Riders into the player's real localStorage roster.
+   */
+  const handleCommitProgression = useCallback(
+    (
+      nextRoster: PlayerRosterSaveData,
+      nextInventory: PlayerInventoryState,
+      targetRiderId: string
+    ): { ok: boolean; error?: string } => {
+      const prevPersistedRoster = persistedRosterRef.current ?? loadPlayerRoster();
+      const prevInventory = inventory;
+
+      const isRealOwnedRider =
+        prevPersistedRoster.ownedRiders[targetRiderId]?.ownershipStatus === 'OWNED';
+      const updatedRecord = nextRoster.ownedRiders[targetRiderId];
+
+      const nextPersistedRoster: PlayerRosterSaveData =
+        isRealOwnedRider && updatedRecord
+          ? {
+              ...prevPersistedRoster,
+              ownedRiders: {
+                ...prevPersistedRoster.ownedRiders,
+                [targetRiderId]: updatedRecord,
+              },
+            }
+          : prevPersistedRoster;
+
+      if (isRealOwnedRider) {
+        const rosterSave = savePlayerRoster(nextPersistedRoster);
+        if (!rosterSave.ok) {
+          return { ok: false, error: rosterSave.error ?? 'Failed to save roster.' };
+        }
+      }
+
+      const invSave = savePlayerInventory(nextInventory);
+      if (!invSave.ok) {
+        if (isRealOwnedRider) {
+          savePlayerRoster(prevPersistedRoster);
+        }
+        return { ok: false, error: invSave.error ?? 'Failed to save inventory.' };
+      }
+
+      persistedRosterRef.current = nextPersistedRoster;
+      setRoster(nextRoster);
+      setInventory(nextInventory);
+      void prevInventory;
+      return { ok: true };
+    },
+    [inventory]
+  );
 
   const handleOpenTeamHome = useCallback(() => {
     if (transitionLockRef.current || screen === 'team') {
@@ -824,6 +888,8 @@ export default function App() {
         <RiderDetailsScreen
           riderId={archiveState.selectedRiderId ?? STARTER_RIDER_ID}
           roster={roster}
+          inventory={inventory}
+          onCommitProgression={handleCommitProgression}
           previewRarities={archiveState.previewRarities}
           onSelectRider={handleSelectDetailsRider}
           onBack={handleDetailsBack}
@@ -854,6 +920,7 @@ export default function App() {
       ) : (
         <HomeScreen
           isPortrait={isPortrait}
+          playerGold={inventory.gold}
           onReturnToTitle={handleReturnToTitle}
           onOpenHeroes={handleOpenHeroes}
           onOpenTeam={handleOpenTeamHome}

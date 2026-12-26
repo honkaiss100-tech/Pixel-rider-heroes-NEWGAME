@@ -64,6 +64,8 @@ import {
   resolveMemberForm,
   resolveRiderIdentityId,
 } from './teamFormation';
+import { resolveProgressionRiderId } from './progression/progressionConfig';
+import { calculateCharacterStats } from './progression/statCalculator';
 import type {
   BattleEntrySnapshot,
   DeployedBattleMember,
@@ -288,6 +290,7 @@ export interface CombatUnit {
   readonly position: CombatPosition;
   readonly slotId: BattleSlotId;
   readonly level: number;
+  readonly limitBreakStage?: number;
   /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
   readonly attribute?: RiderAttribute | null;
   /** Compatibility alias synchronized with `attribute`. */
@@ -1400,9 +1403,26 @@ export function initializeCombatSessionFromSnapshot(
           portrait: rider.assets.portrait,
         };
 
-    // Use snapshot's resolvedStats when present (preserves isolated test overrides),
-    // otherwise resolve strictly from authoritative Rider/Form definitions.
-    const statSource = member.resolvedStats ?? resolveFormStats(rider, resolvedForm);
+    // Resolve progression record & Final Character Stats using the centralized calculator.
+    // When the snapshot carries explicit resolvedStats (immutable battle entry or isolated
+    // test override), clone them directly so active combat stays isolated from external edits.
+    const progressionRiderId = resolveProgressionRiderId(rider.id, resolvedForm, forms);
+    const rosterRecord = options?.roster?.ownedRiders?.[progressionRiderId];
+    const resolvedLevel = Number.isFinite(member.level) && member.level >= 1
+      ? member.level
+      : rosterRecord?.level ?? 1;
+    const resolvedLimitBreakStage =
+      typeof member.limitBreakStage === 'number' && Number.isFinite(member.limitBreakStage)
+        ? member.limitBreakStage
+        : rosterRecord?.limitBreakStage ?? 0;
+
+    const statSource =
+      member.resolvedStats ??
+      calculateCharacterStats(rider, {
+        form: resolvedForm,
+        level: resolvedLevel,
+        limitBreakStage: resolvedLimitBreakStage,
+      }).finalStats;
     const statDiagnostics = validateCombatStats(statSource, `${slotId} (${rider.name})`, slotId);
     diagnostics.push(...statDiagnostics);
     if (statDiagnostics.some((d) => d.severity === 'error')) {
@@ -1504,7 +1524,8 @@ export function initializeCombatSessionFromSnapshot(
       side: 'player',
       position: getCombatPositionForSlot(slotId),
       slotId,
-      level: Number.isFinite(member.level) && member.level >= 1 ? member.level : 1,
+      level: resolvedLevel,
+      limitBreakStage: resolvedLimitBreakStage,
       attribute: effectiveTraits.attribute,
       element: effectiveTraits.attribute,
       classId: effectiveTraits.riderClass,
