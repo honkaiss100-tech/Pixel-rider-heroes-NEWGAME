@@ -148,6 +148,37 @@ const ProgressionItemFallbackSvg = memo(function ProgressionItemFallbackSvg({
         </svg>
       );
 
+    case 'rider_card':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="2" y="1" width="12" height="14" fill="#0C0E12" />
+          <rect x="3" y="2" width="10" height="12" fill={color} />
+          <rect x="4" y="3" width="8" height="10" fill="#181C24" />
+          <rect x="5" y="4" width="6" height="5" fill="#2A303C" />
+          <rect x="7" y="5" width="2" height="2" fill={accent} />
+          <rect x="6" y="7" width="4" height="2" fill={color} />
+          <rect x="5" y="10" width="6" height="1" fill="#E8E9ED" opacity="0.7" />
+          <rect x="6" y="12" width="4" height="1" fill={color} />
+        </svg>
+      );
+
+    case 'universal_rider_card':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="2" y="1" width="12" height="14" fill="#0C0E12" />
+          <rect x="3" y="2" width="10" height="12" fill="#D4B477" />
+          <rect x="4" y="3" width="8" height="10" fill="#181C24" />
+          <rect x="7" y="4" width="2" height="1" fill="#FFF0B2" />
+          <rect x="6" y="5" width="4" height="1" fill="#D4B477" />
+          <rect x="4" y="6" width="8" height="1" fill="#FFF0B2" />
+          <rect x="5" y="7" width="6" height="1" fill="#D4B477" />
+          <rect x="6" y="8" width="4" height="1" fill="#D4B477" />
+          <rect x="5" y="9" width="2" height="1" fill="#8C6726" />
+          <rect x="9" y="9" width="2" height="1" fill="#8C6726" />
+          <rect x="5" y="11" width="6" height="1" fill="#E8E9ED" opacity="0.8" />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">

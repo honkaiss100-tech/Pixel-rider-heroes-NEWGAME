@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react';
-import { ATTRIBUTES, RIDER_CLASSES } from './riderDatabase';
+import { ATTRIBUTES, RIDER_CLASSES, normalizeStarLevelValue } from './riderDatabase';
 import type {
   ElementId,
   PlayerRiderRecord,
@@ -14,6 +14,7 @@ import type {
 } from './riderDatabase';
 import { AttributeIcon } from './AttributeIcon';
 import { RarityFrame } from './RarityFrame';
+import { StarRatingRow } from './StarEnhancementModal';
 
 /**
  * Compatibility wrapper delegating to the centralized Phase 03.4.2-C
@@ -258,8 +259,16 @@ export function RiderCard({
             <span className="rider-card-preview-dot" aria-hidden="true" title="Preview tier" />
           )}
 
-          {/* Layer 08: Rider Name & actual Level (only shown if owned) */}
+          {/* Layer 08: Rider Name, Star Level & actual Level (only shown if owned) */}
           <div className="rider-card-footer">
+            {isOwned && playerRecord && (
+              <div className="mb-0.5 flex items-center justify-end">
+                <StarRatingRow
+                  starLevel={normalizeStarLevelValue(playerRecord.starLevel)}
+                  size="xs"
+                />
+              </div>
+            )}
             <div className="flex items-end justify-between gap-1">
               {actualLevel !== null ? (
                 <span className="rider-card-level font-pixel tabular-nums">

@@ -5,6 +5,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ATTRIBUTES } from './attributeSystem';
+import {
+  resolveRiderCurrentRarity,
+  resolveRiderStarLevel,
+} from './riderDatabase';
 import type { PlayerRosterSaveData, RiderDefinition, RiderFormDefinition } from './riderDatabase';
 import {
   EXP_MATERIAL_ORDER,
@@ -139,15 +143,26 @@ export function RiderProgressionPanel({
     [activeForm, inventory, rider.id, roster]
   );
 
-  // Phase 03.5.2 — Authoritative Stat Growth previews (zero mutations, same calculator as commit)
+  const currentRarity = useMemo(
+    () => resolveRiderCurrentRarity(rider, roster, activeForm),
+    [activeForm, rider, roster]
+  );
+  const currentStarLevel = useMemo(
+    () => resolveRiderStarLevel(rider, roster, activeForm),
+    [activeForm, rider, roster]
+  );
+
+  // Phase 03.5.2 / 03.5.3-A / 03.5.3-B — Authoritative Stat previews (same calculator as commit)
   const currentStatCalc = useMemo(
     () =>
       calculateCharacterStats(rider, {
         form: activeForm,
         level: currentLevel,
         limitBreakStage: currentStage,
+        currentRarity,
+        starLevel: currentStarLevel,
       }),
-    [activeForm, currentLevel, currentStage, rider]
+    [activeForm, currentLevel, currentRarity, currentStage, currentStarLevel, rider]
   );
 
   const levelUpStatComparison = useMemo(() => {
@@ -155,9 +170,11 @@ export function RiderProgressionPanel({
       form: activeForm,
       level: levelUpPreview.projectedLevel,
       limitBreakStage: currentStage,
+      currentRarity,
+      starLevel: currentStarLevel,
     });
     return compareCharacterStats(currentStatCalc, projected);
-  }, [activeForm, currentStage, currentStatCalc, levelUpPreview.projectedLevel, rider]);
+  }, [activeForm, currentRarity, currentStage, currentStarLevel, currentStatCalc, levelUpPreview.projectedLevel, rider]);
 
   const limitBreakStatComparison = useMemo(() => {
     const nextStage = limitBreakPreview.targetStage ?? currentStage;
@@ -165,11 +182,15 @@ export function RiderProgressionPanel({
       form: activeForm,
       level: limitBreakPreview.projectedLevelAfterPending,
       limitBreakStage: nextStage,
+      currentRarity,
+      starLevel: currentStarLevel,
     });
     return compareCharacterStats(currentStatCalc, projected);
   }, [
     activeForm,
+    currentRarity,
     currentStage,
+    currentStarLevel,
     currentStatCalc,
     limitBreakPreview.projectedLevelAfterPending,
     limitBreakPreview.targetStage,

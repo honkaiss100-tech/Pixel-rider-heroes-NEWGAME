@@ -18,6 +18,7 @@ import {
   migrateAttributeFilter,
   resolveEffectiveFormTraits,
   resolveRiderCurrentRarity,
+  resolveRiderStarLevel,
 } from './riderDatabase';
 import type {
   PlayerRosterSaveData,
@@ -36,6 +37,7 @@ import { BattleSprite } from './BattleSprite';
 import { RarityFrame } from './RarityFrame';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
+import { StarRatingRow } from './StarEnhancementModal';
 import {
   MAX_PRESET_NAME_LENGTH,
   TEAM_POSITION_META,
@@ -263,6 +265,13 @@ const TeamFullArtSlot = memo(function TeamFullArtSlot({
                 <span className="text-[#D4B477]">LV</span>
                 {record.level}
               </span>
+            </div>
+
+            <div className="mt-0.5 flex items-center justify-end">
+              <StarRatingRow
+                starLevel={resolveRiderStarLevel(rider, roster, form)}
+                size="xs"
+              />
             </div>
 
             <div className="mt-1 flex items-baseline justify-between gap-1">
@@ -606,17 +615,27 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
           </span>
         )}
 
-        <div className="tf-coll-footer">
-          <span className="truncate text-[9px] font-semibold leading-none text-[#E8E9ED]">
-            {rider.name}
-          </span>
-          {owned && record ? (
-            <span className="font-pixel text-[7px] text-[#D4B477] tabular-nums">
-              {record.level}
-            </span>
-          ) : (
-            <span className="text-[7px] text-[#9299A6]">LOCK</span>
+        <div className="tf-coll-footer flex-col items-stretch gap-0.5">
+          {owned && record && (
+            <div className="flex justify-end">
+              <StarRatingRow
+                starLevel={resolveRiderStarLevel(rider, roster)}
+                size="xs"
+              />
+            </div>
           )}
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate text-[9px] font-semibold leading-none text-[#E8E9ED]">
+              {rider.name}
+            </span>
+            {owned && record ? (
+              <span className="font-pixel text-[7px] text-[#D4B477] tabular-nums">
+                {record.level}
+              </span>
+            ) : (
+              <span className="text-[7px] text-[#9299A6]">LOCK</span>
+            )}
+          </div>
         </div>
       </RarityFrame>
     </button>

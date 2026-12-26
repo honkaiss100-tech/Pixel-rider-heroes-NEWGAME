@@ -49,6 +49,7 @@ import type {
 import { SkillIcon, StatusIcon } from './SkillIcon';
 import SkillReservationModal from './SkillReservationModal';
 import RarityUpgradeModal from './RarityUpgradeModal';
+import StarEnhancementModal, { StarRatingRow } from './StarEnhancementModal';
 import { RarityFrame } from './RarityFrame';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
@@ -438,6 +439,7 @@ export default function RiderDetailsScreen({
   const [selectedSkillSlot, setSelectedSkillSlot] = useState<SkillSlotKey>('basicAttack');
   const [reservationOpen, setReservationOpen] = useState(false);
   const [rarityUpgradeOpen, setRarityUpgradeOpen] = useState(false);
+  const [starEnhancementOpen, setStarEnhancementOpen] = useState(false);
 
   const selectorRef = useRef<HTMLDivElement | null>(null);
 
@@ -491,6 +493,7 @@ export default function RiderDetailsScreen({
     setPreviewFormId(null);
     setAdvancedOpen(false);
     setRarityUpgradeOpen(false);
+    setStarEnhancementOpen(false);
     setSelectedSkillSlot('basicAttack');
   }, [rider.id]);
 
@@ -735,6 +738,7 @@ export default function RiderDetailsScreen({
                     if (tab.id !== 'STATUS') {
                       setAdvancedOpen(false);
                       setRarityUpgradeOpen(false);
+                      setStarEnhancementOpen(false);
                     }
                   }}
                   aria-current={isActive ? 'page' : undefined}
@@ -875,6 +879,9 @@ export default function RiderDetailsScreen({
                         {t.originalRarity}: {activeOriginalRarity}
                       </span>
                     )}
+                    {isProgressionTargetOwned && (
+                      <StarRatingRow starLevel={statCalc.starLevel} size="sm" />
+                    )}
                   </div>
                 </div>
 
@@ -910,8 +917,8 @@ export default function RiderDetailsScreen({
                   )}
                 </div>
 
-                {/* Focused Rarity Upgrade action (Phase 03.5.3-A) */}
-                <div className="mt-2.5 border-t border-[#303642]/70 pt-2">
+                {/* Focused Rarity Upgrade & Star Enhancement actions (Phase 03.5.3-A / 03.5.3-B) */}
+                <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-[#303642]/70 pt-2 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => setRarityUpgradeOpen(true)}
@@ -922,6 +929,18 @@ export default function RiderDetailsScreen({
                     {activeDisplayRarity ? ` · ${activeDisplayRarity}` : ''}
                     {isRarityUpgraded && statCalc.rarityBonusPercent > 0
                       ? ` (+${statCalc.rarityBonusPercent}%)`
+                      : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStarEnhancementOpen(true)}
+                    className="prog-action-btn prog-action-btn-gold w-full"
+                    data-action="open-star-enhancement"
+                  >
+                    {t.starEnhancement}
+                    {isProgressionTargetOwned ? ` · ${statCalc.starLevel}★` : ''}
+                    {isProgressionTargetOwned && statCalc.starBonusPercent > 0
+                      ? ` (+${statCalc.starBonusPercent}%)`
                       : ''}
                   </button>
                 </div>
@@ -1755,6 +1774,18 @@ export default function RiderDetailsScreen({
           inventory={effectiveInventory}
           onCommitProgression={effectiveCommitProgression}
           onClose={() => setRarityUpgradeOpen(false)}
+        />
+      )}
+
+      {/* 6. STAR ENHANCEMENT MODAL (Phase 03.5.3-B — Static Dark Premium Pixel RPG) */}
+      {starEnhancementOpen && (
+        <StarEnhancementModal
+          rider={rider}
+          activeForm={activePreviewForm}
+          roster={roster}
+          inventory={effectiveInventory}
+          onCommitProgression={effectiveCommitProgression}
+          onClose={() => setStarEnhancementOpen(false)}
         />
       )}
     </section>

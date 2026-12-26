@@ -18,12 +18,20 @@
 
 import { ATTRIBUTES, ATTRIBUTE_ORDER } from '../attributeSystem';
 import type { RiderAttribute } from '../attributeSystem';
+import {
+  RARITIES,
+  RIDER_DATABASE,
+  resolveCanonicalRiderId,
+} from '../riderDatabase';
+import type { RarityId, RiderDefinition } from '../riderDatabase';
 
 export type ItemCategory =
   | 'CURRENCY'
   | 'EXP_MATERIAL'
   | 'LIMIT_BREAK_MATERIAL'
-  | 'EVOLUTION_MATERIAL';
+  | 'EVOLUTION_MATERIAL'
+  | 'RIDER_CARD'
+  | 'UNIVERSAL_RIDER_CARD';
 
 export type ExpMaterialId =
   | 'rider_memory_basic'
@@ -66,6 +74,12 @@ export interface ItemDefinition {
   readonly attribute?: RiderAttribute;
   /** Target Rarity tier (only set on Evolution Core materials). */
   readonly targetRarity?: 'SR' | 'SSR' | 'UR';
+  /** Linked canonical collectible Rider ID (only set on RIDER_CARD items). */
+  readonly collectibleId?: string;
+  /** Immutable Original Rarity reference for Rider Cards (never changes with Rarity Upgrade). */
+  readonly originalRarity?: RarityId | null;
+  /** Existing non-chibi Full Art reference reused by the Dynamic Rider Card Template. */
+  readonly fullArtAsset?: string | null;
   /** Planned future gameplay acquisition sources (metadata only; no drop economy yet). */
   readonly plannedGameplaySources?: readonly string[];
   readonly iconKey:
@@ -77,7 +91,9 @@ export interface ItemDefinition {
     | 'crystal'
     | 'evolution_core_sr'
     | 'evolution_core_ssr'
-    | 'evolution_core_ur';
+    | 'evolution_core_ur'
+    | 'rider_card'
+    | 'universal_rider_card';
   readonly sortOrder: number;
 }
 
@@ -115,7 +131,80 @@ export const EVOLUTION_CORE_ORDER: readonly EvolutionCoreId[] = [
   'evolution_core_ur',
 ];
 
-export const ITEM_DATABASE: readonly ItemDefinition[] = [
+export const RIDER_CARD_ITEM_PREFIX = 'rider_card_' as const;
+export const UNIVERSAL_RIDER_CARD_ID = 'universal_rider_card' as const;
+export const UNIVERSAL_RIDER_CARD_ASSET_PATH =
+  '/assets/ui/items/universal_rider_card.png' as const;
+
+export type UniversalRiderCardId = typeof UNIVERSAL_RIDER_CARD_ID;
+export type RiderCardItemId = `${typeof RIDER_CARD_ITEM_PREFIX}${string}`;
+
+/**
+ * Generates the stable inventory item ID for a collectible Rider's Rider Card.
+ * Convention: `rider_card_[canonicalCollectibleId]`
+ */
+export function getRiderCardItemId(collectibleId: string): RiderCardItemId {
+  const canonicalId = resolveCanonicalRiderId(collectibleId);
+  return `${RIDER_CARD_ITEM_PREFIX}${canonicalId}`;
+}
+
+/**
+ * Generates Rider Card ItemDefinitions dynamically from the centralized Rider Database.
+ * Always references the Rider's immutable Original Rarity and existing Full Art asset.
+ * Never duplicates artwork files and never uses Battle Chibi sprites.
+ */
+export function buildRiderCardDefinitions(
+  riders: readonly RiderDefinition[] = RIDER_DATABASE
+): readonly ItemDefinition[] {
+  return riders.map((rider, index) => {
+    const originalRarity = rider.rarity;
+    const rarityMeta = originalRarity ? RARITIES[originalRarity] : null;
+    const cardId = getRiderCardItemId(rider.id);
+    return {
+      id: cardId,
+      name: `${rider.name} Rider Card`,
+      shortName: `${rider.name} Card`,
+      category: 'RIDER_CARD' as const,
+      description: `Duplicate character card for ${rider.fullName}. Used for Star Enhancement.`,
+      color: rarityMeta?.primaryColor ?? '#659BCD',
+      accentColor: rarityMeta?.highlightColor ?? '#A8C6E4',
+      iconAsset: rider.assets.fullArt ?? '',
+      collectibleId: rider.id,
+      originalRarity,
+      fullArtAsset: rider.assets.fullArt ?? null,
+      plannedGameplaySources: ['Duplicate Rider Acquisition (Future Summon System)'],
+      iconKey: 'rider_card' as const,
+      sortOrder: 100 + index,
+    };
+  });
+}
+
+export const RIDER_CARD_ITEMS: readonly ItemDefinition[] =
+  buildRiderCardDefinitions(RIDER_DATABASE);
+
+export const RIDER_CARD_ITEM_IDS: readonly RiderCardItemId[] =
+  RIDER_CARD_ITEMS.map((item) => item.id as RiderCardItemId);
+
+export const UNIVERSAL_RIDER_CARD_ITEM: ItemDefinition = {
+  id: UNIVERSAL_RIDER_CARD_ID,
+  name: 'Universal Rider Card',
+  shortName: 'Universal Card',
+  category: 'UNIVERSAL_RIDER_CARD',
+  description:
+    'Shared substitute card for Star Enhancement (5 Universal Cards = 1 Rider Card). Supports R–UR Riders.',
+  color: '#D4B477',
+  accentColor: '#FFF0B2',
+  iconAsset: UNIVERSAL_RIDER_CARD_ASSET_PATH,
+  plannedGameplaySources: [
+    'Future Gameplay Rewards',
+    'Future Event Rewards',
+    'Future Challenge Rewards',
+  ],
+  iconKey: 'universal_rider_card',
+  sortOrder: 90,
+};
+
+export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
   {
     id: GOLD_ITEM_ID,
     name: 'Gold',
@@ -303,6 +392,12 @@ export const ITEM_DATABASE: readonly ItemDefinition[] = [
   },
 ];
 
+export const ITEM_DATABASE: readonly ItemDefinition[] = [
+  ...BASE_ITEM_DATABASE,
+  UNIVERSAL_RIDER_CARD_ITEM,
+  ...RIDER_CARD_ITEMS,
+];
+
 export const ITEM_BY_ID: Readonly<Record<string, ItemDefinition>> =
   Object.fromEntries(ITEM_DATABASE.map((item) => [item.id, item]));
 
@@ -313,8 +408,24 @@ export const ALL_PROGRESSION_ITEM_IDS: readonly ProgressionItemId[] = [
   ...EVOLUTION_CORE_ORDER,
 ];
 
+export const ALL_CARD_ITEM_IDS: readonly string[] = [
+  UNIVERSAL_RIDER_CARD_ID,
+  ...RIDER_CARD_ITEM_IDS,
+];
+
+export const ALL_INVENTORY_ITEM_IDS: readonly string[] = [
+  ...ALL_PROGRESSION_ITEM_IDS,
+  ...ALL_CARD_ITEM_IDS,
+];
+
 export function getItemById(id: string): ItemDefinition | undefined {
   return ITEM_BY_ID[id];
+}
+
+export function getRiderCardByRiderId(
+  collectibleId: string
+): ItemDefinition | undefined {
+  return ITEM_BY_ID[getRiderCardItemId(collectibleId)];
 }
 
 export function getExpMaterialValue(id: ExpMaterialId): number {
@@ -342,8 +453,8 @@ export interface PlayerInventoryState {
   gold: number;
   /** Exact non-negative integer EXP refunded from unavoidable material overshoot. */
   expCredit: number;
-  /** Item quantities keyed by stable item ID. */
-  items: Record<ProgressionItemId, number>;
+  /** Item quantities keyed by stable item ID (includes Rider Cards & Universal Rider Card). */
+  items: Record<ProgressionItemId, number> & Record<string, number>;
   /** Completed battle session IDs that have already granted Battle EXP. */
   claimedBattleSessionIds: string[];
 }
@@ -360,29 +471,45 @@ function toSafeNonNegativeInt(value: unknown): number {
   return Math.floor(value);
 }
 
+/** Safe non-negative integer inventory quantity reader for any item ID (including cards). */
+export function getInventoryItemCount(
+  inventory: PlayerInventoryState | null | undefined,
+  itemId: string
+): number {
+  if (!inventory?.items) {
+    return 0;
+  }
+  return toSafeNonNegativeInt(inventory.items[itemId]);
+}
+
 /**
  * Creates a clean zero-resource starting inventory.
- * Intentionally does NOT grant unlimited production resources.
+ * Intentionally does NOT grant unlimited production resources or free Rider Cards.
  */
 export function createEmptyInventory(): PlayerInventoryState {
+  const items: Record<ProgressionItemId, number> & Record<string, number> = {
+    rider_memory_basic: 0,
+    rider_memory_advanced: 0,
+    rider_memory_premium: 0,
+    rider_core: 0,
+    crystal_force: 0,
+    crystal_tech: 0,
+    crystal_nature: 0,
+    crystal_cosmic: 0,
+    crystal_mystic: 0,
+    evolution_core_sr: 0,
+    evolution_core_ssr: 0,
+    evolution_core_ur: 0,
+    [UNIVERSAL_RIDER_CARD_ID]: 0,
+  };
+  for (const cardId of RIDER_CARD_ITEM_IDS) {
+    items[cardId] = 0;
+  }
   return {
-    version: 1,
+    version: 2,
     gold: 0,
     expCredit: 0,
-    items: {
-      rider_memory_basic: 0,
-      rider_memory_advanced: 0,
-      rider_memory_premium: 0,
-      rider_core: 0,
-      crystal_force: 0,
-      crystal_tech: 0,
-      crystal_nature: 0,
-      crystal_cosmic: 0,
-      crystal_mystic: 0,
-      evolution_core_sr: 0,
-      evolution_core_ssr: 0,
-      evolution_core_ur: 0,
-    },
+    items,
     claimedBattleSessionIds: [],
   };
 }
@@ -390,6 +517,7 @@ export function createEmptyInventory(): PlayerInventoryState {
 /**
  * Pure, backward-compatible, idempotent inventory normalizer & migrator.
  * Running this repeatedly on an already-migrated state produces an identical result.
+ * Preserves legitimate existing card quantities and initializes missing ones to 0.
  */
 export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
   const base = createEmptyInventory();
@@ -400,9 +528,11 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
     items?: Record<string, unknown>;
   };
 
-  const items: Record<ProgressionItemId, number> = { ...base.items };
+  const items: Record<ProgressionItemId, number> & Record<string, number> = {
+    ...base.items,
+  };
   if (src.items && typeof src.items === 'object') {
-    for (const id of ALL_PROGRESSION_ITEM_IDS) {
+    for (const id of ALL_INVENTORY_ITEM_IDS) {
       items[id] = toSafeNonNegativeInt(src.items[id]);
     }
   }
@@ -424,7 +554,7 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
       : claimedBattleSessionIds;
 
   return {
-    version: 1,
+    version: 2,
     gold: toSafeNonNegativeInt(src.gold),
     expCredit: toSafeNonNegativeInt(src.expCredit),
     items,

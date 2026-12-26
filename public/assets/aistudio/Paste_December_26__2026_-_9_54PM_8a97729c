@@ -1,0 +1,1325 @@
+PIXEL RIDER HEROES
+
+PHASE 03.5.3-B — RIDER CARD & STAR ENHANCEMENT SYSTEM V1.0
+
+LIGHTWEIGHT HYBRID RIDER AWAKENING ARCHITECTURE
+
+PERFORMANCE-FIRST IMPLEMENTATION
+
+⸻
+
+01. PRIMARY OBJECTIVE
+
+Implement a complete, functional, persistent Rider Card and Star Enhancement System for PIXEL RIDER HEROES.
+
+Introduce a duplicate-character progression system that allows owned Riders to advance from 0 Stars to 5 Stars.
+
+Each Star Enhancement provides:
+
+* Permanent HP, ATK, and DEF bonuses.
+* Eligibility for an additional Rider-specific Awakening ability.
+* Updated Star progression displays.
+
+Prepare a lightweight, centralized, data-driven architecture for the future Hybrid Rider Awakening System.
+
+The complete Rider-specific Awakening ability database will be implemented separately during Phase 03.5.3-C.
+
+Prioritize performance, maintainability, minimal file growth, and compatibility with existing systems.
+
+Inspect the existing project architecture before implementation.
+
+Do not rebuild the project from scratch.
+
+⸻
+
+02. EXISTING SYSTEM INTEGRATION
+
+Integrate with the existing:
+
+* Centralized Rider Database.
+* Character Ownership System.
+* Character Progression System.
+* Level and EXP System.
+* Limit Break System.
+* Stat Growth System.
+* Rarity Upgrade System V4.3.
+* Centralized Stat Calculator.
+* Inventory System.
+* Gold Currency.
+* Hybrid Form System.
+* Character Details.
+* Heroes Collection.
+* Team Formation.
+* Battle Session Initialization.
+* Save Data System.
+
+Preserve all existing functional systems and player progression.
+
+Reuse existing components, utilities, data structures, assets, and architecture wherever possible.
+
+⸻
+
+03. SYSTEM SEPARATION
+
+Maintain complete separation between the following progression systems.
+
+Rarity Upgrade
+
+Purpose:
+
+Increase Current Rarity.
+
+Progression:
+
+R → SR → SSR → UR.
+
+Resources:
+
+* SR Evolution Core.
+* SSR Evolution Core.
+* UR Evolution Core.
+* Gold.
+
+Acquisition:
+
+Gameplay-earned evolution materials.
+
+Star Enhancement
+
+Purpose:
+
+Increase permanent Star Level.
+
+Progression:
+
+0★ → 1★ → 2★ → 3★ → 4★ → 5★.
+
+Resources:
+
+* Rider Cards.
+* Universal Rider Cards.
+* Gold.
+
+Rider Awakening
+
+Purpose:
+
+Provide additional Rider-specific abilities unlocked by Star Level.
+
+Architecture:
+
+Lightweight Hybrid Rider Awakening.
+
+Do not combine these three systems into one progression mechanic.
+
+Rarity Upgrade must not increase Star Level.
+
+Star Enhancement must not increase Current Rarity.
+
+⸻
+
+04. RIDER CARD SYSTEM
+
+Introduce Rider-specific collectible cards.
+
+Each collectible Rider identity must have a corresponding Rider Card.
+
+Examples:
+
+* Kuuga Rider Card.
+* Agito Rider Card.
+* Ryuki Rider Card.
+* Faiz Rider Card.
+* Blade Rider Card.
+* Decade Rider Card.
+* Zi-O Rider Card.
+
+Support all 20 existing Heisei Riders through a shared data-driven system.
+
+Do not manually create separate implementation files for each Rider Card.
+
+Generate Rider Card definitions from the existing centralized Rider Database using stable collectible identity references.
+
+Use a stable item ID convention compatible with the existing inventory architecture.
+
+Recommended convention:
+
+rider_card_[canonicalCollectibleId]
+
+Reuse existing compatible item ID conventions if already established.
+
+Each Rider Card must reference:
+
+* Stable item ID.
+* Collectible Rider identity.
+* Rider display name.
+* Original Rarity.
+* Existing Full Art asset reference.
+* Existing Rarity frame reference.
+* Item category.
+* Item description.
+
+Card quantities must be stored in the authoritative inventory system.
+
+Do not duplicate card quantities inside character progression records.
+
+⸻
+
+05. DUPLICATE RIDER ACQUISITION FOUNDATION
+
+Prepare an acquisition interface for future Summon System integration.
+
+Acquisition rules:
+
+First Acquisition
+
+If the collectible Rider identity is not owned:
+
+* Unlock the Rider.
+* Initialize valid character progression.
+* Initialize Star Level to 0.
+* Do not grant a duplicate Rider Card.
+
+Duplicate Acquisition
+
+If the collectible Rider identity is already owned:
+
+* Do not create another ownership record.
+* Grant exactly one corresponding Rider Card.
+* Preserve all existing character progression.
+
+Duplicate conversion ratio:
+
+1 Duplicate Rider = 1 Rider Card.
+
+Use the collectible identity, not the display name, as the ownership reference.
+
+Process acquisition atomically.
+
+Support future batch acquisition without duplicate ownership records or repeated reward grants.
+
+Do not implement the actual Summon System during this phase.
+
+Do not create Summon banners, rates, currencies, animations, or purchasing interfaces.
+
+Do not grant free Rider Cards to production player inventories.
+
+⸻
+
+06. DYNAMIC RIDER CARD VISUAL SYSTEM
+
+Use a shared Dynamic Rider Card Template.
+
+Do not create 20 separate Rider Card image assets.
+
+Construct each Rider Card dynamically using:
+
+* Existing non-chibi Rider Full Art.
+* Existing Original Rarity frame or compatible shared frame styling.
+* Rider name.
+* Original Rarity emblem.
+* Shared card background.
+* Inventory quantity overlay.
+
+Card visual Rarity must always reference Original Rarity.
+
+Example:
+
+An Original SSR Kuuga upgraded to Current UR must still use an SSR Kuuga Rider Card.
+
+Rarity Upgrade must not change the Rider Card identity or visual Rarity.
+
+Card design requirements:
+
+* Premium dark pixel-art RPG styling.
+* Portrait-oriented collectible card proportions.
+* Angular metallic pixel-inspired borders.
+* Clearly visible Rider artwork.
+* Consistent visual scale.
+* Readable Rider name.
+* Compact inventory presentation.
+* No unnecessary animation.
+
+Reuse existing Full Art assets.
+
+Do not duplicate Full Art image files.
+
+Do not use Battle Chibi sprites as Rider Card artwork.
+
+⸻
+
+07. UNIVERSAL RIDER CARD
+
+Introduce one shared Universal Rider Card inventory item.
+
+Recommended item ID:
+
+universal_rider_card
+
+Purpose:
+
+Substitute for missing Rider-specific cards during Star Enhancement.
+
+Conversion ratio:
+
+5 Universal Rider Cards = 1 Rider Card equivalent.
+
+Universal Rider Cards can substitute for normal collectible Riders with Original Rarity R, SR, SSR, or UR.
+
+Do not support SECRET Star Enhancement during this phase.
+
+Universal Rider Cards must not:
+
+* Unlock unowned Riders.
+* Increase Rarity.
+* Replace Evolution Cores.
+* Replace Gold.
+* Be converted into freely tradable Rider Cards.
+* Create duplicate ownership.
+* Generate additional Universal Rider Cards.
+
+Use Universal Rider Cards directly as substitution resources within the Star Enhancement transaction.
+
+Do not implement a separate card conversion shop.
+
+Prepare future gameplay reward compatibility.
+
+Do not implement acquisition rates, reward schedules, shops, or paid purchases during this phase.
+
+⸻
+
+08. UNIVERSAL CARD SUBSTITUTION RULES
+
+Use Rider-specific cards first.
+
+If the player has insufficient Rider-specific cards, calculate the missing amount.
+
+Formula:
+
+Specific Cards Used = min(Owned Specific Cards, Required Cards)
+
+Missing Cards = Required Cards − Specific Cards Used
+
+Universal Cards Required = Missing Cards × 5
+
+Example:
+
+Required Rider Cards: 4.
+
+Owned Rider Cards: 2.
+
+Missing Rider Cards: 2.
+
+Universal Rider Cards Required: 10.
+
+The transaction consumes:
+
+* 2 Rider-specific cards.
+* 10 Universal Rider Cards.
+* Required Gold.
+
+Require explicit player confirmation before consuming Universal Rider Cards.
+
+Do not silently consume Universal Rider Cards.
+
+Display exact resource consumption before confirmation.
+
+If the player declines Universal Card substitution, cancel the transaction without consuming resources.
+
+Do not consume more Universal Rider Cards than required.
+
+⸻
+
+09. STAR ENHANCEMENT PROGRESSION
+
+All eligible owned Riders begin at Star Level 0.
+
+Maximum Star Level: 5.
+
+Support sequential progression only:
+
+0★ → 1★ → 2★ → 3★ → 4★ → 5★.
+
+Rules:
+
+* No Star Level skipping.
+* No Star Level downgrades.
+* No random enhancement failure.
+* Success rate is always 100%.
+* No minimum character Level.
+* No minimum Limit Break Stage.
+* No minimum Current Rarity.
+* No Rarity-dependent Star cap for R–UR Riders.
+* Only owned eligible Riders can be enhanced.
+* SECRET Star Enhancement remains unavailable.
+
+A Level 1 Rider can reach 5 Stars if all resource requirements are satisfied.
+
+⸻
+
+10. CENTRALIZED STAR ENHANCEMENT CONFIGURATION
+
+Use the following configuration:
+
+Current Star	Target Star	Rider Cards	Gold	Additional Stat Bonus
+0	1	1	5,000	3%
+1	2	2	10,000	3%
+2	3	3	20,000	3%
+3	4	4	40,000	3%
+4	5	5	80,000	3%
+
+Total progression cost:
+
+* 15 Rider Card equivalents.
+* 155,000 Gold.
+
+If using Universal Rider Cards exclusively:
+
+* 75 Universal Rider Cards.
+* 155,000 Gold.
+
+All costs and conversion ratios must be defined in a centralized balance configuration.
+
+Do not duplicate configuration values across UI components.
+
+⸻
+
+11. STAR STAT BONUS SYSTEM
+
+Each completed Star Enhancement grants:
+
+* HP +3%.
+* ATK +3%.
+* DEF +3%.
+
+Bonuses accumulate additively.
+
+Star Level	Total Star Stat Bonus
+0★	0%
+1★	3%
+2★	6%
+3★	9%
+4★	12%
+5★	15%
+
+Do not compound the bonuses independently.
+
+Do not automatically increase:
+
+* SPD.
+* CRIT Rate.
+* CRIT DMG.
+* Effect Hit Rate.
+* Effect Resistance.
+* Block Rate.
+* Healing Bonus.
+* Other Advanced Stats.
+
+Future Rider-specific Awakening abilities may modify additional stats through explicitly defined effects.
+
+Do not implement those effects during this phase.
+
+⸻
+
+12. CENTRALIZED STAT CALCULATOR INTEGRATION
+
+Preserve the existing Level Growth and Limit Break calculation.
+
+Define:
+
+Growth Stat = existing Level Growth and Limit Break result.
+
+Rarity Bonus = existing accumulated Rarity Upgrade bonus.
+
+Star Bonus = Star Level × 0.03.
+
+Progression-Adjusted Stat:
+
+round(Growth Stat × (1 + Rarity Bonus + Star Bonus))
+
+Apply this formula only to HP, ATK, and DEF.
+
+Rarity Bonus and Star Bonus must accumulate additively within the same progression modifier layer.
+
+Do not multiply the Rarity-adjusted result by the Star Bonus.
+
+Do not apply either bonus twice.
+
+Preserve existing deterministic rounding behavior.
+
+At Star Level 0, calculated stats must match the existing Phase 03.5.3-A results exactly.
+
+Preserve future compatibility with Equipment, Crest, Potential, and other modifier layers.
+
+Do not modify immutable Base Stats.
+
+Do not modify existing Class Growth coefficients.
+
+Use one authoritative Stat Calculator.
+
+⸻
+
+13. STAT VALIDATION EXAMPLES
+
+Use a normalized Growth Stat of 1,000.
+
+Example A — Original SSR, Current UR, 5 Stars
+
+Rarity Bonus: 15%.
+
+Star Bonus: 15%.
+
+Total Bonus: 30%.
+
+Expected result:
+
+1,000 × 1.30 = 1,300.
+
+Example B — Original SR, Current UR, 5 Stars
+
+Rarity Bonus: 25%.
+
+Star Bonus: 15%.
+
+Total Bonus: 40%.
+
+Expected result:
+
+1,000 × 1.40 = 1,400.
+
+Example C — Original R, Current UR, 5 Stars
+
+Rarity Bonus: 30%.
+
+Star Bonus: 15%.
+
+Total Bonus: 45%.
+
+Expected result:
+
+1,000 × 1.45 = 1,450.
+
+Example D — Original UR, Current UR, 5 Stars
+
+Rarity Bonus: 0%.
+
+Star Bonus: 15%.
+
+Expected result:
+
+1,000 × 1.15 = 1,150.
+
+Example E — Kabuto
+
+Level: 100.
+
+Limit Break: IV.
+
+Original Rarity: SSR.
+
+Current Rarity: UR.
+
+Star Level: 5.
+
+Existing Growth Stats:
+
+* HP: 5,175.
+* ATK: 1,550.
+* DEF: 368.
+* SPD: 130.
+
+Expected progression-adjusted stats using the established rounding convention:
+
+* HP: 6,728.
+* ATK: 2,015.
+* DEF: 478.
+* SPD: 130.
+
+Exclude unrelated Equipment, Crest, Potential, Awakening abilities, and temporary combat modifiers from these validation examples.
+
+⸻
+
+14. LIGHTWEIGHT HYBRID RIDER AWAKENING
+
+Prepare the architecture for a future Hybrid Rider Awakening System.
+
+Each eligible Rider will eventually have five unique Awakening abilities.
+
+Current planned roster:
+
+* 20 Riders.
+* 5 Awakening abilities per Rider.
+* 100 Awakening abilities in total.
+
+Awakening progression:
+
+* 1★ — Awakening I.
+* 2★ — Awakening II.
+* 3★ — Awakening III.
+* 4★ — Awakening IV.
+* 5★ — True Awakening.
+
+The future system combines:
+
+* Existing skill enhancements.
+* Conditional passive effects.
+* Rider-specific mechanical enhancements.
+* Existing combat effect modifiers.
+* Unique Rider identity enhancements.
+
+Do not restrict each Star Level to a fixed Basic, Active, Passive, or Ultimate skill category.
+
+Different Riders may receive different types of enhancements at the same Star Level.
+
+Do not introduce Talent Trees or selectable Awakening branches.
+
+All unlocked Awakening abilities will eventually accumulate together.
+
+Do not introduce additional active skill buttons.
+
+Do not require duplicate characters to unlock essential base combat functionality.
+
+⸻
+
+15. CENTRALIZED AWAKENING DATA ARCHITECTURE
+
+Prepare a shared, declarative Awakening data structure.
+
+Recommended fields:
+
+* awakeningId.
+* collectibleId.
+* requiredStar.
+* displayName.
+* description.
+* awakeningCategory.
+* targetSkillId, when applicable.
+* triggerType, when applicable.
+* conditionParameters.
+* effectParameters.
+* implementationStatus.
+
+Reuse existing Rider, Skill, Effect, and Condition types wherever compatible.
+
+Use stable IDs.
+
+Do not create independent executable scripts for individual Awakening records.
+
+Do not store executable code inside data records.
+
+Do not create 100 separate ability implementation files.
+
+Do not create separate Awakening Engines for individual Riders.
+
+Prepare a centralized registry or equivalent existing database structure.
+
+Future Awakening categories may include:
+
+* Skill modifier.
+* Passive modifier.
+* Conditional effect.
+* Stack modifier.
+* Status modifier.
+* Healing modifier.
+* Shield modifier.
+* Cooldown modifier.
+* Action timing modifier.
+* Stat modifier.
+
+These categories are architecture preparation only.
+
+Do not implement new combat effects during this phase.
+
+⸻
+
+16. AWAKENING IMPLEMENTATION STATUS
+
+The actual 100 Rider-specific Awakening abilities will be defined during Phase 03.5.3-C.
+
+During this phase:
+
+* Store and resolve Star Level correctly.
+* Determine Awakening tier eligibility from Star Level.
+* Prepare compatible data structures.
+* Display Awakening progression tiers.
+* Support future ability data integration.
+
+If actual Awakening data is unavailable, display:
+
+AWAKENING ABILITY — PENDING IMPLEMENTATION.
+
+Do not invent temporary ability names, effects, damage multipliers, or combat bonuses.
+
+Do not display pending abilities as active combat effects.
+
+Clearly distinguish:
+
+* Star requirement satisfied.
+* Awakening definition available.
+* Awakening effect implemented.
+
+Do not execute placeholder effects.
+
+Only the confirmed +3% HP, ATK, and DEF bonus per Star is functional during this phase.
+
+⸻
+
+17. PERFORMANCE-FIRST ARCHITECTURE
+
+Minimize unnecessary file creation.
+
+Prefer extending existing modules.
+
+Use a compact shared architecture such as:
+
+* Existing progression configuration with Star Enhancement settings.
+* Existing progression service with Star Enhancement transactions.
+* Existing item database with generated Rider Card definitions.
+* Centralized Awakening data registry or compatible existing registry.
+* Shared Star Enhancement UI component.
+
+These are logical responsibilities, not mandatory separate files.
+
+Inspect existing architecture before deciding where implementation belongs.
+
+Do not create separate files for every Rider, Star Level, or Awakening ability.
+
+Do not introduce unnecessary abstraction layers.
+
+Do not create a second Stat Calculator.
+
+Do not create a second Inventory System.
+
+Do not create a second Character Progression System.
+
+Do not create a separate combat simulation.
+
+Do not install heavy new dependencies.
+
+Do not introduce a rigid file-count limit that damages maintainability.
+
+Report actual new and modified files after implementation.
+
+⸻
+
+18. FUTURE AWAKENING RUNTIME REQUIREMENTS
+
+Prepare compatibility with a future event-driven Awakening resolver.
+
+Future runtime principles:
+
+* Resolve unlocked Awakening data when creating a Battle Session.
+* Load only relevant abilities for participating battle units.
+* Reuse existing combat events and effect handlers.
+* Process abilities only when relevant events occur.
+* Cache permanent progression calculations when appropriate.
+* Avoid scanning the entire Awakening Database every frame.
+* Avoid creating independent timers for individual Awakening abilities.
+* Avoid duplicated damage, healing, shield, and status calculations.
+
+Future abilities should reuse existing or planned shared systems for:
+
+* Damage calculation.
+* Status effects.
+* Effect application chance.
+* Stack management.
+* Healing.
+* Shields.
+* Cooldowns.
+* Action Advance.
+* Action Delay.
+* Conditional Stat modifiers.
+
+Do not implement these future runtime mechanics now.
+
+Do not modify the existing combat scheduler.
+
+Do not introduce new combat events solely for unimplemented Awakening abilities.
+
+⸻
+
+19. PLAYER PROGRESSION DATA
+
+Extend the existing owned Rider progression record with:
+
+starLevel
+
+Valid values:
+
+0, 1, 2, 3, 4, 5.
+
+Store only the authoritative Star Level.
+
+Derive the following values:
+
+* Total Star Stat Bonus.
+* Next Star requirements.
+* Eligible Awakening tiers.
+* Maximum Star status.
+
+Do not store derived values as duplicate authoritative progression fields.
+
+Store Rider Card quantities and Universal Rider Card quantities in the existing persistent inventory.
+
+Do not duplicate card balances.
+
+Preserve all existing progression records.
+
+⸻
+
+20. SAVE MIGRATION
+
+Implement safe and idempotent save migration.
+
+For existing owned Riders:
+
+* Initialize missing Star Level to 0.
+* Preserve valid existing Star Levels.
+* Safely handle invalid Star Level values.
+* Preserve Original Rarity and Current Rarity.
+* Preserve Level and EXP.
+* Preserve Pending Battle EXP.
+* Preserve Limit Break Stage.
+* Preserve existing progression and ownership.
+
+Initialize missing Rider Card balances to zero unless legitimate existing inventory data is available.
+
+Initialize missing Universal Rider Card balance to zero.
+
+Do not grant free cards.
+
+Do not retroactively assume historical duplicate acquisitions.
+
+Do not reset player saves.
+
+Do not duplicate inventory items.
+
+⸻
+
+21. HYBRID FORM SYSTEM COMPATIBILITY
+
+Shared-progression Forms inherit the parent collectible identity’s:
+
+* Star Level.
+* Rider Card identity.
+* Star Stat Bonus.
+* Awakening tier eligibility.
+
+Switching Forms must not:
+
+* Reset Star Level.
+* Duplicate Rider Cards.
+* Create independent Star progression.
+* Grant free Star Enhancements.
+* Apply Star bonuses twice.
+
+Apply Star bonuses to the selected Form’s resolved Growth Stats.
+
+Future Form-specific Awakening effects may be supported through explicit data references.
+
+Independent collectible Variants retain their own:
+
+* Collectible identity.
+* Rider Card identity.
+* Star Level.
+* Original Rarity.
+* Current Rarity.
+* Awakening data.
+
+Do not merge unrelated collectible identities.
+
+⸻
+
+22. CHARACTER DETAILS INTEGRATION
+
+Extend the existing Status Tab with a STAR ENHANCEMENT action.
+
+Display:
+
+* Current Star Level.
+* Five Star indicators.
+* Current calculated HP, ATK, and DEF.
+* Existing Rarity information.
+* Existing character Level.
+
+Use the existing static non-chibi Full Art.
+
+Preserve:
+
+* Existing character selector.
+* Existing tab structure.
+* Existing Rarity Upgrade interface.
+* Existing Level Up interface.
+* Existing Limit Break interface.
+* Existing landscape layout.
+
+Do not create a new permanent Character Details navigation tab solely for Star Enhancement.
+
+Do not redesign unrelated interfaces.
+
+⸻
+
+23. STAR ENHANCEMENT INTERFACE
+
+Create a focused landscape-compatible modal or existing compatible sub-interface.
+
+Left Section
+
+Display:
+
+* Existing Rider Full Art.
+* Rider name.
+* Current Rarity.
+* Current Star Level.
+* Existing Attribute and Class indicators.
+
+Right Section
+
+Display:
+
+* Current Star Level → Next Star Level.
+* Current HP → Projected HP.
+* Current ATK → Projected ATK.
+* Current DEF → Projected DEF.
+* Exact positive Stat increases.
+* Next Awakening tier.
+* Awakening implementation status.
+* Required Rider Card quantity.
+* Owned Rider Card quantity.
+* Universal Rider Card substitution requirements, if applicable.
+* Required Gold.
+* Owned Gold.
+* Success Rate: 100%.
+
+Use the authoritative Stat Calculator for current and projected values.
+
+Display positive Stat increases in green.
+
+Provide an ENHANCE STAR action.
+
+Require confirmation before resource consumption.
+
+Do not display fabricated Awakening effects.
+
+⸻
+
+24. STAR AWAKENING PROGRESSION DISPLAY
+
+Provide a compact shared Awakening progression display.
+
+Show five sequential tiers:
+
+* Awakening I.
+* Awakening II.
+* Awakening III.
+* Awakening IV.
+* True Awakening.
+
+Each tier should indicate:
+
+* Required Star Level.
+* Star requirement satisfied or locked.
+* Ability name, when defined.
+* Ability description, when defined.
+* Pending implementation status, when applicable.
+
+Use one reusable display component.
+
+Do not create separate UI screens for each Rider.
+
+Do not introduce complex Talent Tree interfaces.
+
+Do not introduce new animation requirements.
+
+⸻
+
+25. UI STATE REQUIREMENTS
+
+Eligible Character
+
+Enable Star Enhancement when all requirements are satisfied.
+
+Insufficient Rider Cards
+
+Display the missing Rider Card quantity.
+
+Offer Universal Rider Card substitution when sufficient Universal Rider Cards are available.
+
+Insufficient Universal Rider Cards
+
+Display the exact missing amount.
+
+Disable the enhancement action.
+
+Insufficient Gold
+
+Display the required and owned Gold.
+
+Disable the enhancement action.
+
+Maximum Star Level
+
+At 5 Stars, display:
+
+MAX STAR LEVEL.
+
+Do not display additional enhancement costs.
+
+Unowned Rider
+
+Preserve read-only character preview.
+
+Do not allow Star Enhancement.
+
+SECRET Rider
+
+Display:
+
+STAR ENHANCEMENT UNAVAILABLE.
+
+Do not allow Universal Rider Card substitution.
+
+⸻
+
+26. VISUAL DESIGN STANDARD
+
+Preserve the established PIXEL RIDER HEROES premium dark pixel-art RPG identity.
+
+Use:
+
+* Main Background: #0C0E12.
+* Panel Background: #181C24.
+* Border: #303642.
+* Gold Accent: #D4B477.
+* Primary Text: #E8E9ED.
+
+Star indicators:
+
+* Unlocked Star: Gold.
+* Locked Star: Muted dark gray.
+
+Use consistent Star icon sizing.
+
+Reuse existing compatible icons whenever possible.
+
+Do not confuse Star Level with Rarity.
+
+Do not replace existing Rarity emblems with Stars.
+
+Preserve angular pixel-inspired borders and readable typography.
+
+Avoid excessive glow, animation, and decorative elements.
+
+Maintain landscape-only responsiveness.
+
+⸻
+
+27. ASSET REQUIREMENTS
+
+Reuse existing Rider Full Art and Rarity frames.
+
+Do not create new character artwork.
+
+Do not create new Battle Chibi sprites.
+
+Do not create separate artwork for all 20 Rider Cards.
+
+Prepare an asset reference for:
+
+universal_rider_card.png
+
+Use a lightweight temporary placeholder if the final Universal Rider Card artwork is unavailable.
+
+Reuse existing UI Star icons.
+
+Reuse a shared Awakening icon if necessary.
+
+Do not create unique icons for all 100 future Awakening abilities.
+
+Do not generate unrelated assets.
+
+Final Universal Rider Card artwork will be supplied separately.
+
+⸻
+
+28. HEROES COLLECTION INTEGRATION
+
+Display Star Level for owned Riders within existing portrait cards.
+
+Use a compact row of five Star indicators.
+
+Place Star indicators without overlapping:
+
+* Rider name.
+* Character Level.
+* Attribute icon.
+* Class icon.
+* Rarity emblem.
+
+Preserve existing Rarity frames.
+
+Preserve existing collection filters, sorting, selection, and scroll state.
+
+Do not introduce additional Star filters or sorting modes unless an existing compatible system already supports them.
+
+Unowned Riders must not display fabricated player Star progression.
+
+⸻
+
+29. TEAM FORMATION INTEGRATION
+
+Display Star Level in existing Team Formation character presentations.
+
+Preserve:
+
+* Existing five team presets.
+* Maximum team size of three Riders.
+* Existing duplicate identity restrictions.
+* Existing Full Art.
+* Existing Battle Chibi previews.
+* Existing slot assignments.
+
+Star Enhancement must not remove Riders from saved teams.
+
+Do not redesign Team Formation.
+
+⸻
+
+30. BATTLE SESSION INTEGRATION
+
+When creating a new Battle Session:
+
+* Resolve the correct Star-adjusted HP, ATK, and DEF.
+* Include Star Level in the battle snapshot when required for future compatibility.
+* Preserve isolated battle state.
+
+Do not apply progression changes retroactively to active Battle Sessions.
+
+Do not activate undefined Awakening abilities.
+
+Do not modify:
+
+* Damage Engine formulas.
+* Basic Attack Timing.
+* Action Timer.
+* Action Order.
+* Targeting System.
+* Skill Reservation.
+* Cooldown mechanics.
+* Existing Passive Skill definitions.
+* Existing battlefield positions.
+
+Do not add Star indicators to Battle Control or Action Order during this phase.
+
+Preserve existing combat UI readability.
+
+⸻
+
+31. TRANSACTION SAFETY
+
+All Star Enhancement transactions must be atomic.
+
+Before committing, validate:
+
+* Character ownership.
+* Eligible collectible identity.
+* Valid Star Level.
+* Valid next Star Level.
+* Maximum Star restriction.
+* Correct Rider Card identity.
+* Exact Rider Card quantity.
+* Exact Universal Rider Card substitution quantity.
+* Gold balance.
+* Explicit Universal Card confirmation, when applicable.
+* Valid finite non-negative integer resource values.
+* Current authoritative progression and inventory state.
+
+Prevent:
+
+* Double-click consumption.
+* Duplicate transactions.
+* Negative inventory balances.
+* Unauthorized upgrades.
+* Stale preview transactions.
+* Star Level skipping.
+* Incorrect card substitution.
+* Transaction replay.
+* Save corruption.
+
+If any validation fails, leave all progression and resource balances unchanged.
+
+After successful confirmation:
+
+1. Consume the exact Rider-specific card quantity.
+2. Consume the exact confirmed Universal Rider Card quantity, if applicable.
+3. Consume the required Gold.
+4. Increase Star Level by exactly one.
+5. Resolve updated progression stats.
+6. Persist the transaction.
+7. Refresh relevant interfaces.
+
+Treat all operations as one atomic progression transaction.
+
+⸻
+
+32. REQUIRED FUNCTIONAL TESTS
+
+Verify:
+
+1. Newly owned Riders begin at 0 Stars.
+2. First acquisition does not grant a duplicate Rider Card.
+3. Duplicate acquisition grants exactly one correct Rider Card.
+4. Duplicate acquisition does not create another ownership record.
+5. All five Star Enhancement costs are correct.
+6. Maximum Star Level is 5.
+7. Star Levels cannot be skipped.
+8. Unowned Riders cannot be enhanced.
+9. SECRET Riders cannot be enhanced.
+10. Level 1 eligible Riders can reach 5 Stars.
+11. Rarity does not restrict Star Level for R–UR Riders.
+12. Rider-specific cards cannot enhance unrelated Riders.
+13. Universal Card substitution uses the exact 5:1 ratio.
+14. Rider-specific cards are consumed first.
+15. Universal Cards require explicit confirmation.
+16. Declining substitution consumes no resources.
+17. Insufficient cards prevent enhancement.
+18. Insufficient Gold prevents enhancement.
+19. Failed transactions preserve all balances.
+20. Duplicate confirmation cannot consume resources twice.
+21. Star bonuses accumulate additively.
+22. Maximum Star Stat Bonus equals 15%.
+23. Rarity and Star bonuses combine additively.
+24. SPD and Advanced Stats remain unchanged.
+25. Star Level 0 preserves existing calculated stats.
+26. Original Rarity remains unchanged.
+27. Current Rarity remains unchanged.
+28. Level, EXP, and Limit Break remain unchanged.
+29. Shared Forms inherit Star Level correctly.
+30. Independent Variants preserve independent progression.
+31. Rider Card artwork uses Original Rarity.
+32. Star Level persists after save and reload.
+33. Inventory quantities persist correctly.
+34. Upgrade previews match committed stats.
+35. Heroes Collection displays correct Star Level.
+36. Team Formation preserves existing teams.
+37. New Battle Sessions receive correct adjusted stats.
+38. Undefined Awakening abilities do not execute.
+39. Existing player saves migrate safely.
+40. Existing assets and combat behavior remain intact.
+
+Use isolated test fixtures.
+
+Do not grant production player resources for testing.
+
+Do not create a new Developer Lab.
+
+⸻
+
+33. PERFORMANCE VALIDATION
+
+Verify that the implementation does not introduce:
+
+* Per-Rider Awakening implementation files.
+* Per-Star executable scripts.
+* Duplicate Full Art assets.
+* Duplicate Rider Card image files.
+* Independent Awakening timers.
+* Additional combat loops.
+* Unnecessary per-frame calculations.
+* Unnecessary global state updates.
+* Heavy new dependencies.
+
+Reuse existing memoization and caching patterns where appropriate.
+
+Do not repeatedly generate Rider Card visual definitions during unrelated renders.
+
+Use shared asset references.
+
+Use the existing battle simulation driver.
+
+If performance measurement is available, compare before-and-after results.
+
+Do not claim guaranteed FPS or negligible performance impact without measurement.
+
+⸻
+
+34. STRICT PHASE BOUNDARIES
+
+Implement only:
+
+* Rider Card definitions.
+* Dynamic Rider Card Template.
+* Universal Rider Card.
+* Duplicate acquisition interface foundation.
+* Star Enhancement progression.
+* Star Stat bonuses.
+* Star Enhancement transactions.
+* Inventory integration.
+* Save persistence.
+* Existing UI integration.
+* Lightweight Awakening data architecture.
+* Future Awakening tier eligibility.
+* Battle initialization compatibility.
+
+Do not implement:
+
+* The 100 Rider-specific Awakening abilities.
+* Awakening combat effect execution.
+* New Passive Skill mechanics.
+* Summon System.
+* Summon banners.
+* Summon rates.
+* Summon animations.
+* Talent Trees.
+* Rider Fragments.
+* Universal Fragments.
+* Card conversion shops.
+* Card trading.
+* New gameplay currencies.
+* Paid purchases.
+* New character Forms.
+* New Riders.
+* Skill Upgrade System.
+* Equipment System.
+* Crest System.
+* Potential System.
+* Form Unlock System.
+* New Evolution Dungeons.
+* Unrelated combat mechanics.
+* Unrelated UI redesigns.
+
+⸻
+
+35. FINAL IMPLEMENTATION REPORT
+
+After implementation, run the existing project build and relevant tests.
+
+Report:
+
+* Existing files reused.
+* Existing files modified.
+* New files created.
+* Total new file count.
+* New asset references.
+* Rider Card generation results.
+* Duplicate acquisition validation.
+* Universal Card substitution validation.
+* Star Enhancement transaction results.
+* Stat calculation results.
+* Save migration results.
+* UI integration results.
+* Battle initialization compatibility.
+* Performance measurements, if available.
+* Build status.
+* Missing assets.
+* Unresolved issues.
+* Pending acquisition systems.
+* Pending Rider Awakening ability implementation.
+
+Do not claim successful implementation, testing, or performance validation unless actually verified.
+
+Complete Phase 03.5.3-B before proceeding to Phase 03.5.3-C.
+
+Maintain a lightweight, scalable, data-driven architecture throughout.
+
+END OF MASTER PROMPT.

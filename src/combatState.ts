@@ -36,6 +36,7 @@ import {
   RIDER_FORMS,
   getRiderAssetOrFallback,
   getRiderById,
+  normalizeStarLevelValue,
   resolveEffectiveFormTraits,
   resolveRiderBattleSprite,
   resolveRiderSkills,
@@ -66,6 +67,7 @@ import {
 } from './teamFormation';
 import { resolveProgressionRiderId } from './progression/progressionConfig';
 import { calculateCharacterStats } from './progression/statCalculator';
+import { resolveEligibleAwakeningAbilitiesForBattle } from './progression/starEnhancement';
 import type {
   BattleEntrySnapshot,
   DeployedBattleMember,
@@ -291,6 +293,9 @@ export interface CombatUnit {
   readonly slotId: BattleSlotId;
   readonly level: number;
   readonly limitBreakStage?: number;
+  readonly starLevel?: number;
+  /** Future Phase 03.5.3-C hook: strictly empty unless abilities are IMPLEMENTED. */
+  readonly awakeningAbilityIds?: readonly string[];
   /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
   readonly attribute?: RiderAttribute | null;
   /** Compatibility alias synchronized with `attribute`. */
@@ -1415,6 +1420,14 @@ export function initializeCombatSessionFromSnapshot(
       typeof member.limitBreakStage === 'number' && Number.isFinite(member.limitBreakStage)
         ? member.limitBreakStage
         : rosterRecord?.limitBreakStage ?? 0;
+    const resolvedStarLevel = normalizeStarLevelValue(
+      member.starLevel !== undefined ? member.starLevel : rosterRecord?.starLevel
+    );
+    const awakeningAbilityIds = resolveEligibleAwakeningAbilitiesForBattle(
+      identityId,
+      resolvedStarLevel,
+      resolvedForm?.formId ?? null
+    ).map((a) => a.awakeningId);
 
     const statSource =
       member.resolvedStats ??
@@ -1424,6 +1437,7 @@ export function initializeCombatSessionFromSnapshot(
         limitBreakStage: resolvedLimitBreakStage,
         originalRarity: member.originalRarity ?? rider.rarity,
         currentRarity: member.currentRarity ?? rosterRecord?.currentRarity ?? member.originalRarity ?? rider.rarity,
+        starLevel: resolvedStarLevel,
       }).finalStats;
     const statDiagnostics = validateCombatStats(statSource, `${slotId} (${rider.name})`, slotId);
     diagnostics.push(...statDiagnostics);
@@ -1528,6 +1542,8 @@ export function initializeCombatSessionFromSnapshot(
       slotId,
       level: resolvedLevel,
       limitBreakStage: resolvedLimitBreakStage,
+      starLevel: resolvedStarLevel,
+      awakeningAbilityIds,
       attribute: effectiveTraits.attribute,
       element: effectiveTraits.attribute,
       classId: effectiveTraits.riderClass,

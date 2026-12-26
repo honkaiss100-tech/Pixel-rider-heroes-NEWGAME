@@ -23,9 +23,12 @@
 
 import {
   RIDER_BY_ID,
+  getStarBonusPercent,
   normalizeCurrentRarity,
+  normalizeStarLevelValue,
   resolveEffectiveFormTraits,
   resolveRiderCurrentRarity,
+  resolveRiderStarLevel,
 } from '../riderDatabase';
 import type {
   PlayerRosterSaveData,
@@ -69,17 +72,19 @@ export interface CharacterStatLayers {
   readonly levelGrowthRaw: GrowthStatDelta;
   /** Layer 3: Unrounded Limit Break contribution (Base * 0.05 * LimitBreakStage). */
   readonly limitBreakBonusRaw: GrowthStatDelta;
-  /** Layer 4: Phase 03.5.3-A Rarity Upgrade bonus applied to HP/ATK/DEF only. */
+  /** Layer 4: Phase 03.5.3-A Rarity Upgrade bonus applied additively to HP/ATK/DEF only. */
   readonly rarityBonus: FutureStatBonusLayer;
-  /** Layer 5: Reserved for Equipment System (0 in 03.5.3-A). */
+  /** Layer 5: Phase 03.5.3-B Star Enhancement bonus (+3% per Star) applied additively with Rarity Bonus. */
+  readonly starBonus: FutureStatBonusLayer;
+  /** Layer 6: Reserved for Equipment System (0 in 03.5.3-B). */
   readonly equipmentBonus: FutureStatBonusLayer;
-  /** Layer 6: Reserved for Crest System (0 in 03.5.3-A). */
+  /** Layer 7: Reserved for Crest System (0 in 03.5.3-B). */
   readonly crestBonus: FutureStatBonusLayer;
-  /** Layer 7: Reserved for Potential System (0 in 03.5.3-A). */
+  /** Layer 8: Reserved for Potential System (0 in 03.5.3-B). */
   readonly potentialBonus: FutureStatBonusLayer;
-  /** Layer 8: Authoritative Final Character Stats (Growth + Rarity Bonus). */
+  /** Layer 9: Authoritative Final Character Stats (Growth + Rarity Bonus + Star Bonus). */
   readonly finalStats: RiderStats;
-  /** Layer 9: Isolated battle-entry Effective Stats clone (base for Buff/Debuff/Passive runtime). */
+  /** Layer 10: Isolated battle-entry Effective Stats clone (base for Buff/Debuff/Passive runtime). */
   readonly effectiveBattleStats: RiderStats;
 }
 
@@ -93,6 +98,9 @@ export interface CharacterStatCalculationResult {
   readonly originalRarity: RarityId | null;
   readonly currentRarity: RarityId | null;
   readonly rarityBonusPercent: number;
+  readonly starLevel: number;
+  readonly starBonusPercent: number;
+  readonly totalProgressionBonusPercent: number;
   readonly growthCoefficients: ClassGrowthCoefficients;
   /** Convenience alias matching layers.finalStats. */
   readonly finalStats: RiderStats;
@@ -112,6 +120,8 @@ export interface CalculateCharacterStatsOptions {
   readonly originalRarity?: RarityId | null;
   /** Optional Current upgraded Rarity (normalized safely against Original Rarity; defaults to Original). */
   readonly currentRarity?: RarityId | null;
+  /** Optional Star Enhancement level (clamped safely to integer 0..5; defaults to 0). */
+  readonly starLevel?: number;
 }
 
 export interface StatComparisonDelta {
@@ -234,17 +244,45 @@ export function computeGrowthStatValue(
 }
 
 /**
- * Phase 03.5.3-A Rarity Upgrade stat adjustment formula:
- *   Rarity-Adjusted Stat = round(Growth Stat * (100 + Rarity Bonus Percent) / 100)
- * Uses integer numerator arithmetic to prevent IEEE 754 drift (e.g., 1550 * 1.15 -> 1783).
+ * Authoritative combined Phase 03.5.3-A + 03.5.3-B additive stat adjustment formula:
+ *   Final Stat = round(Growth Stat * (100 + Rarity Bonus Percent + Star Bonus Percent) / 100)
+ * Uses integer numerator arithmetic to prevent IEEE 754 drift (e.g., 1550 * 130 / 100 -> 2015).
+ * Never compounds Rarity and Star bonuses.
  */
-export function applyRarityBonusToStat(growthStat: number, bonusPercent: number): number {
-  const safeGrowth = typeof growthStat === 'number' && Number.isFinite(growthStat) && growthStat >= 0 ? growthStat : 0;
-  const safeBonus = typeof bonusPercent === 'number' && Number.isFinite(bonusPercent) && bonusPercent > 0 ? bonusPercent : 0;
-  if (safeBonus === 0) {
+export function applyProgressionBonusesToStat(
+  growthStat: number,
+  rarityBonusPercent: number,
+  starBonusPercent: number = 0
+): number {
+  const safeGrowth =
+    typeof growthStat === 'number' && Number.isFinite(growthStat) && growthStat >= 0
+      ? growthStat
+      : 0;
+  const safeRarity =
+    typeof rarityBonusPercent === 'number' &&
+    Number.isFinite(rarityBonusPercent) &&
+    rarityBonusPercent > 0
+      ? rarityBonusPercent
+      : 0;
+  const safeStar =
+    typeof starBonusPercent === 'number' &&
+    Number.isFinite(starBonusPercent) &&
+    starBonusPercent > 0
+      ? starBonusPercent
+      : 0;
+  const totalBonus = safeRarity + safeStar;
+  if (totalBonus === 0) {
     return Math.round(safeGrowth);
   }
-  return Math.round((safeGrowth * (100 + safeBonus)) / 100);
+  return Math.round((safeGrowth * (100 + totalBonus)) / 100);
+}
+
+/**
+ * Phase 03.5.3-A Rarity Upgrade stat adjustment formula (backward-compatible helper):
+ *   Rarity-Adjusted Stat = round(Growth Stat * (100 + Rarity Bonus Percent) / 100)
+ */
+export function applyRarityBonusToStat(growthStat: number, bonusPercent: number): number {
+  return applyProgressionBonusesToStat(growthStat, bonusPercent, 0);
 }
 
 /**
@@ -274,6 +312,9 @@ export function calculateCharacterStats(
     options?.currentRarity ?? originalRarity
   );
   const rarityBonusPercent = getAccumulatedRarityBonusPercent(originalRarity, currentRarity);
+  const starLevel = normalizeStarLevelValue(options?.starLevel);
+  const starBonusPercent = getStarBonusPercent(starLevel);
+  const totalProgressionBonusPercent = rarityBonusPercent + starBonusPercent;
 
   // Layer 1: Resolved Base Stats (Level 1)
   const resolvedBaseStats = resolveBaseStatsForForm(rider, form);
@@ -299,26 +340,41 @@ export function calculateCharacterStats(
   const growthAttack = computeGrowthStatValue(resolvedBaseStats.attack, growthCoefficients.attack, level, limitBreakStage);
   const growthDefense = computeGrowthStatValue(resolvedBaseStats.defense, growthCoefficients.defense, level, limitBreakStage);
 
-  // Layer 4: Phase 03.5.3-A Additive Rarity Upgrade Bonus (HP, ATK, DEF only)
-  const finalHp = applyRarityBonusToStat(growthHp, rarityBonusPercent);
-  const finalAttack = applyRarityBonusToStat(growthAttack, rarityBonusPercent);
-  const finalDefense = applyRarityBonusToStat(growthDefense, rarityBonusPercent);
+  // Layer 4 & 5: Additive Rarity Upgrade + Star Enhancement Bonuses (HP, ATK, DEF only)
+  // Combined formula: round(Growth * (100 + RarityBonusPercent + StarBonusPercent) / 100)
+  // At starLevel = 0, matches Phase 03.5.3-A identically.
+  const rarityOnlyHp = applyProgressionBonusesToStat(growthHp, rarityBonusPercent, 0);
+  const rarityOnlyAttack = applyProgressionBonusesToStat(growthAttack, rarityBonusPercent, 0);
+  const rarityOnlyDefense = applyProgressionBonusesToStat(growthDefense, rarityBonusPercent, 0);
+
+  const finalHp = applyProgressionBonusesToStat(growthHp, rarityBonusPercent, starBonusPercent);
+  const finalAttack = applyProgressionBonusesToStat(growthAttack, rarityBonusPercent, starBonusPercent);
+  const finalDefense = applyProgressionBonusesToStat(growthDefense, rarityBonusPercent, starBonusPercent);
 
   const rarityBonus: FutureStatBonusLayer =
     rarityBonusPercent > 0
       ? {
-          hp: finalHp - growthHp,
-          attack: finalAttack - growthAttack,
-          defense: finalDefense - growthDefense,
+          hp: rarityOnlyHp - growthHp,
+          attack: rarityOnlyAttack - growthAttack,
+          defense: rarityOnlyDefense - growthDefense,
         }
       : ZERO_FUTURE_STAT_BONUS;
 
-  // Layers 5–7: Explicitly zero placeholders for future progression systems
+  const starBonus: FutureStatBonusLayer =
+    starBonusPercent > 0
+      ? {
+          hp: finalHp - rarityOnlyHp,
+          attack: finalAttack - rarityOnlyAttack,
+          defense: finalDefense - rarityOnlyDefense,
+        }
+      : ZERO_FUTURE_STAT_BONUS;
+
+  // Layers 6–8: Explicitly zero placeholders for future progression systems
   const equipmentBonus = ZERO_FUTURE_STAT_BONUS;
   const crestBonus = ZERO_FUTURE_STAT_BONUS;
   const potentialBonus = ZERO_FUTURE_STAT_BONUS;
 
-  // Layer 8: Final Character Stats
+  // Layer 9: Final Character Stats
   // Non-growing stats (SPD + all Advanced Stats) are preserved unchanged.
   const finalStats: RiderStats = {
     hp: finalHp,
@@ -333,7 +389,7 @@ export function calculateCharacterStats(
     healingBonus: resolvedBaseStats.healingBonus,
   };
 
-  // Layer 9: Isolated Effective Battle Stats snapshot (ready for runtime Buff/Debuff/Passive layer)
+  // Layer 10: Isolated Effective Battle Stats snapshot (ready for runtime Buff/Debuff/Passive layer)
   const effectiveBattleStats = cloneStats(finalStats);
 
   const layers: CharacterStatLayers = {
@@ -341,6 +397,7 @@ export function calculateCharacterStats(
     levelGrowthRaw,
     limitBreakBonusRaw,
     rarityBonus,
+    starBonus,
     equipmentBonus,
     crestBonus,
     potentialBonus,
@@ -358,6 +415,9 @@ export function calculateCharacterStats(
     originalRarity,
     currentRarity,
     rarityBonusPercent,
+    starLevel,
+    starBonusPercent,
+    totalProgressionBonusPercent,
     growthCoefficients,
     finalStats,
     baseStats: resolvedBaseStats,
@@ -379,6 +439,7 @@ export function calculateCharacterStatsForRoster(
     readonly overrideLevel?: number;
     readonly overrideLimitBreakStage?: number;
     readonly overrideCurrentRarity?: RarityId | null;
+    readonly overrideStarLevel?: number;
   }
 ): CharacterStatCalculationResult {
   const form = options?.form ?? null;
@@ -415,12 +476,20 @@ export function calculateCharacterStatsForRoster(
         ? resolveRiderCurrentRarity(rider, roster, form)
         : originalRarity;
 
+  const starLevel =
+    options?.overrideStarLevel !== undefined
+      ? normalizeStarLevelValue(options.overrideStarLevel)
+      : isOwned
+        ? resolveRiderStarLevel(rider, roster, form)
+        : 0;
+
   return calculateCharacterStats(rider, {
     form,
     level,
     limitBreakStage,
     originalRarity,
     currentRarity,
+    starLevel,
   });
 }
 

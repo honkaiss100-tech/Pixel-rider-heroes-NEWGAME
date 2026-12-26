@@ -24,6 +24,7 @@ import {
   RIDER_BY_ID,
   isValidRarity,
   normalizeCurrentRarity,
+  normalizeStarLevelValue,
 } from '../riderDatabase';
 import type {
   PlayerRiderRecord,
@@ -346,12 +347,14 @@ export function previewRarityUpgrade(
   const statForm =
     input.form?.formType === 'INDEPENDENT_VARIANT' ? null : input.form;
 
+  const currentStarLevel = normalizeStarLevelValue(record.starLevel);
   const currentCalc = calculateCharacterStats(statRider, {
     form: statForm,
     level: progSnap.level,
     limitBreakStage: actualLimitBreakStage,
     originalRarity,
     currentRarity,
+    starLevel: currentStarLevel,
   });
   const currentView = {
     hp: currentCalc.finalStats.hp,
@@ -509,6 +512,7 @@ export function previewRarityUpgrade(
     limitBreakStage: actualLimitBreakStage,
     originalRarity,
     currentRarity: nextStep.toRarity,
+    starLevel: currentStarLevel,
   });
   const comparison = compareCharacterStats(currentCalc, projectedCalc);
   const projectedBonusPercent = getAccumulatedRarityBonusPercent(

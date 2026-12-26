@@ -10,4 +10,5 @@ export * from './statGrowthConfig';
 export * from './statCalculator';
 export * from './rarityUpgradeConfig';
 export * from './rarityUpgradeEngine';
+export * from './starEnhancement';
 

@@ -325,6 +325,8 @@ export interface PlayerRiderRecord {
   ascensionStage?: number;
   /** Player's current upgraded Rarity (Phase 03.5.3-A). Immutable Original Rarity stays in RIDER_DATABASE. */
   currentRarity?: RarityId | null;
+  /** Authoritative Star Enhancement level 0..5 (Phase 03.5.3-B). Derived bonuses are never stored here. */
+  starLevel?: number;
   skillLevels?: Partial<Record<keyof RiderSkillReferences, number>>;
   equipmentReferences?: Readonly<Record<string, string | null>>;
   crestReferences?: Readonly<Record<string, string | null>>;
@@ -559,6 +561,70 @@ export function resolveRiderCurrentRarity(
     return originalRarity;
   }
   return normalizeCurrentRarity(originalRarity, record.currentRarity);
+}
+
+// =============================================================================
+// STAR ENHANCEMENT LEVEL HELPERS (PHASE 03.5.3-B)
+// =============================================================================
+
+export const MIN_STAR_LEVEL = 0 as const;
+export const MAX_STAR_LEVEL = 5 as const;
+export const STAR_BONUS_PERCENT_PER_STAR = 3 as const;
+
+/**
+ * Safely normalizes any raw starLevel input to an integer in [0, 5].
+ * Invalid, non-finite, or negative values safely default to 0.
+ * Non-integer values (e.g. 2.7) are rejected to 0 when strict, or floored otherwise.
+ */
+export function normalizeStarLevelValue(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return MIN_STAR_LEVEL;
+  }
+  const floored = Math.floor(raw);
+  if (floored < MIN_STAR_LEVEL) {
+    return MIN_STAR_LEVEL;
+  }
+  if (floored > MAX_STAR_LEVEL) {
+    return MAX_STAR_LEVEL;
+  }
+  return floored;
+}
+
+/**
+ * Derives total additive Star Stat Bonus in integer percentage points (0..15).
+ * Single source of truth used by both Stat Calculator and Star Enhancement config.
+ */
+export function getStarBonusPercent(starLevel: unknown): number {
+  return normalizeStarLevelValue(starLevel) * STAR_BONUS_PERCENT_PER_STAR;
+}
+
+/**
+ * Resolves the authoritative Star Level (0..5) for a Rider (optionally via Hybrid Form / Variant):
+ *  - Shared-progression Forms (BASE_FORM / UNLOCKABLE_FORM) inherit the parent Rider's Star Level.
+ *  - Independent Variants resolve their own linked Rider's Star Level.
+ *  - Unowned Riders always resolve to 0 (no fabricated Star progression).
+ */
+export function resolveRiderStarLevel(
+  rider: RiderDefinition,
+  roster: PlayerRosterSaveData | null | undefined,
+  form?: RiderFormDefinition | null
+): number {
+  if (!roster) {
+    return MIN_STAR_LEVEL;
+  }
+  const progressionId =
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+      ? form.independentRiderId
+      : form
+        ? resolveCanonicalRiderId(form.parentRiderId)
+        : resolveCanonicalRiderId(rider.id);
+  const record = roster.ownedRiders[progressionId];
+  if (!record || record.ownershipStatus !== 'OWNED') {
+    return MIN_STAR_LEVEL;
+  }
+  return normalizeStarLevelValue(record.starLevel);
 }
 
 // =============================================================================
@@ -1988,6 +2054,7 @@ export function createDefaultStarterRoster(): PlayerRosterSaveData {
         limitBreakStage: 0,
         pendingBattleExp: 0,
         currentRarity: RIDER_BY_ID[STARTER_RIDER_ID]?.rarity ?? null,
+        starLevel: 0,
         unlockedForms: ['Mighty Form'],
       },
     },
@@ -2092,6 +2159,7 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         originalRarity,
         record?.currentRarity
       );
+      const safeStarLevel = normalizeStarLevelValue(record?.starLevel);
 
       migrated[canonicalId] = {
         riderId: canonicalId,
@@ -2101,6 +2169,7 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         limitBreakStage,
         pendingBattleExp: level >= 100 ? 0 : safePending,
         currentRarity: safeCurrentRarity,
+        starLevel: safeStarLevel,
         skillLevels: migratedSkillLevels,
         equipmentReferences: record?.equipmentReferences,
         crestReferences: record?.crestReferences,
@@ -2204,6 +2273,7 @@ export function createDevAllRidersRoster(
           ? existing.pendingBattleExp
           : 0,
       currentRarity: normalizeCurrentRarity(rider.rarity, existing?.currentRarity),
+      starLevel: normalizeStarLevelValue(existing?.starLevel),
       unlockedForms: existing?.unlockedForms?.includes(rider.baseForm)
         ? existing.unlockedForms
         : [...(existing?.unlockedForms ?? []), rider.baseForm],

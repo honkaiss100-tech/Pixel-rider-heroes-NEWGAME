@@ -31,6 +31,7 @@ import {
   getRiderBaseForm,
   getRiderById,
   getRiderForms,
+  normalizeStarLevelValue,
   resolveCanonicalRiderId,
   resolveEffectiveFormTraits,
   resolveRiderBattleSprite,
@@ -151,6 +152,7 @@ export interface DeployedBattleMember {
   readonly formName: string;
   readonly level: number;
   readonly limitBreakStage?: number;
+  readonly starLevel?: number;
   readonly originalRarity?: RarityId | null;
   readonly currentRarity?: RarityId | null;
   readonly resolvedStats: RiderStats;
@@ -1056,12 +1058,14 @@ export function buildBattleEntrySnapshot(
         : rider;
     const originalRarity = sourceRider.rarity;
     const currentRarity = resolveRiderCurrentRarity(rider, roster, form);
+    const starLevel = normalizeStarLevelValue(progressionRecord.starLevel);
     const statCalc = calculateCharacterStats(rider, {
       form,
       level: progressionRecord.level,
       limitBreakStage: progressionRecord.limitBreakStage,
       originalRarity,
       currentRarity,
+      starLevel,
     });
     const resolvedStats: RiderStats = { ...statCalc.finalStats };
     const resolvedSkills = resolveRiderSkills(rider, form);
@@ -1076,6 +1080,7 @@ export function buildBattleEntrySnapshot(
       formName: form?.formName ?? rider.baseForm,
       level: statCalc.level,
       limitBreakStage: statCalc.limitBreakStage,
+      starLevel: statCalc.starLevel,
       originalRarity: statCalc.originalRarity,
       currentRarity: statCalc.currentRarity,
       resolvedStats,
