@@ -21,7 +21,14 @@
  *   9. Kamen Rider Kiva   (heisei_09_kiva)
  *  10. Kamen Rider Decade (heisei_10_decade)
  *
- * Combined total: 10 Riders × 5 tiers = 50 declarative definitions.
+ * Batch 03 (V1.0): 5 Heisei Riders × 5 cumulative Awakening tiers = 25 declarative definitions.
+ *  11. Kamen Rider W      (heisei_11_w)
+ *  12. Kamen Rider OOO    (heisei_12_ooo)
+ *  13. Kamen Rider Fourze (heisei_13_fourze)
+ *  14. Kamen Rider Wizard (heisei_14_wizard)
+ *  15. Kamen Rider Gaim   (heisei_15_gaim)
+ *
+ * Combined total: 15 Riders × 5 tiers = 75 declarative definitions.
  *
  * Strict architectural guarantees:
  *  - Pure declarative data ONLY (zero executable functions, zero per-Rider scripts).
@@ -35,7 +42,7 @@ import {
   normalizeStarLevelValue,
   resolveCanonicalRiderId,
 } from '../riderDatabase';
-import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS } from '../skillDatabase';
+import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS, BATCH_03_SKILL_IDS } from '../skillDatabase';
 import type { PassiveTriggerType, SkillEffectType } from '../skillDatabase';
 
 export const AWAKENING_RULES_VERSION = '1.0.0' as const;
@@ -1811,6 +1818,912 @@ export const AWAKENING_BATCH_02: readonly AwakeningAbilityDefinition[] = Object.
   },
 ]);
 
+// =============================================================================
+// BATCH 03 — 5 RIDERS × 5 AWAKENING ABILITIES = 25 DECLARATIVE DEFINITIONS
+// =============================================================================
+
+export const AWAKENING_BATCH_03: readonly AwakeningAbilityDefinition[] = Object.freeze([
+  // ---------------------------------------------------------------------------
+  // 11. KAMEN RIDER W (SSR · NATURE · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_11_w_01_cyclone_force',
+    collectibleId: 'heisei_11_w',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Cyclone Force',
+    description:
+      'Increases Cyclone Punch damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.w.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_11_w_02_accelerated_wind',
+    collectibleId: 'heisei_11_w',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Accelerated Wind',
+    description:
+      'Increases Cyclone Acceleration team SPD buff duration from 8s to 10s. Preserves +25% SPD bonus, 25s cooldown, living-ally targeting, refresh rules, and buff lifecycle (no Action Advance, no extra turns).',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'STATUS_DURATION_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.w.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesSpdBonusPercent: 25,
+      preservesCooldownSeconds: 25,
+      livingTargetsOnly: true,
+      preservesBuffRefreshBehavior: true,
+      noActionAdvance: true,
+      noAdditionalTurns: true,
+      noSecondSpeedBuff: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SPD_UP',
+      modifierCategory: 'SPD_UP',
+      spdBonusPercent: 25,
+      originalDurationSeconds: 8,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'SPD Buff Duration', original: '8s (+25% SPD)', awakened: '10s (+25% SPD)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_11_w_03_perfect_investigation',
+    collectibleId: 'heisei_11_w',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Perfect Investigation',
+    description:
+      'Replaces the Gaia Library team Effect Hit Rate aura from +20 to +25 percentage points for all living allies (including W) while W is alive. Removed on defeat and restored on valid future revive; no separate aura; respects existing Effect Resistance rules.',
+    awakeningCategory: 'PASSIVE_MODIFIER',
+    resolutionMode: 'AURA_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.w.passiveSkill,
+    triggerType: 'WHILE_SOURCE_ALIVE',
+    effectType: 'TEAM_AURA',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiresSourceAlive: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      auraSourceBound: true,
+      removeOnSourceDefeat: true,
+      restoreOnValidRevive: true,
+      noSeparateAura: true,
+      doesNotBypassEffectResistance: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'EFFECT_HIT_RATE',
+      unit: 'PERCENT_POINTS',
+      originalEffectHitRateBonusPoints: 20,
+      effectHitRateBonusPoints: 25,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team EHR Aura', original: '+20 pts', awakened: '+25 pts' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_11_w_04_joker_breaker',
+    collectibleId: 'heisei_11_w',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Joker Breaker',
+    description:
+      'Increases Joker Extreme enemy DEF reduction from 30% to 35%. Preserves 420% ATK damage, 100% base application chance, 10s duration, 65s cooldown, status resistance rules, and target selection (no separate DEF reduction status).',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.w.ultimateSkill,
+    triggerType: null,
+    effectType: 'APPLY_DEBUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDamageMultiplier: 4.2,
+      preservesActivationProbability: 100,
+      preservesDurationSeconds: 10,
+      preservesCooldownSeconds: 65,
+      subjectToStatusResistance: true,
+      preservesTargetSelection: true,
+      noSeparateDefReductionStatus: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'DEF_DOWN',
+      modifierCategory: 'DEF_DOWN',
+      originalDefReductionPercent: 30,
+      defReductionPercent: 35,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Enemy DEF Reduction', original: '30% (10s)', awakened: '35% (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_11_w_05_two_as_one',
+    collectibleId: 'heisei_11_w',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Two as One',
+    description:
+      'Cyclone Acceleration additionally grants affected living allies +10% ATK for the buff’s duration. Shares the existing buff lifecycle (expires and refreshes with it); non-stacking, no independent timer, no Action Advance, extra attacks, or permanent ATK change.',
+    awakeningCategory: 'STAT_MODIFIER',
+    resolutionMode: 'CONDITIONAL_STAT_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.w.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      associatedBuffStatusId: 'SPD_UP',
+      associatedBuffSkill: 'Cyclone Acceleration',
+      appliesToBuffRecipients: true,
+      expiresWithAssociatedBuff: true,
+      refreshesWithBuffRules: true,
+      nonStacking: true,
+      noIndependentTimer: true,
+      noActionAdvance: true,
+      noAdditionalAttacks: true,
+      doesNotModifyBaseAtk: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'ATK_UP',
+      modifierCategory: 'ATK_UP',
+      atkBonusPercent: 10,
+      atkBonusFraction: 0.1,
+      buffDurationSecondsAt5Stars: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Cyclone Acceleration', original: '+25% SPD (10s)', awakened: '+25% SPD / +10% ATK (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 12. KAMEN RIDER OOO (SSR · NATURE · DPS)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_12_ooo_01_tora_instinct',
+    collectibleId: 'heisei_12_ooo',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Tora Instinct',
+    description:
+      'Increases Tora Claw damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.ooo.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_12_ooo_02_medal_assault',
+    collectibleId: 'heisei_12_ooo',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Medal Assault',
+    description:
+      'Increases Medajalibur Assault per-hit damage from 90% ATK to 100% ATK (3 hits; 300% ATK isolated total). Preserves three-hit structure, same-target behavior, 22s cooldown, per-hit CRIT/Block calculations, defeated-target handling, and Core Medal generation (max 1 stack per cast).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.ooo.activeSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesHitCount: 3,
+      preservesSameTargetBehavior: true,
+      preservesCooldownSeconds: 22,
+      preservesPerHitCritAndBlock: true,
+      preservesDefeatedTargetHandling: true,
+      noAdditionalCoreMedalStacks: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      hitCount: 3,
+      originalPerHitScalingMultiplier: 0.9,
+      perHitScalingMultiplier: 1.0,
+      perHitMultiplierPercent: 100,
+      totalIsolatedCoefficient: 3.0,
+      totalIsolatedPercent: 300,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Per-Hit Damage', original: '3 × 90% ATK', awakened: '3 × 100% ATK (300%)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_12_ooo_03_core_evolution',
+    collectibleId: 'heisei_12_ooo',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Core Evolution',
+    description:
+      'Increases maximum temporary Core Medal stacks from 3 to 4. Preserves 1 stack per successful eligible Basic or Active Skill cast (multi-hit grants at most 1 stack; no stacks from Damage over Time; strictly separate from persistent inventory).',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.ooo.passiveSkill,
+    triggerType: 'AFTER_SKILL_USE',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      eligibleCasts: 'BASIC_OR_ACTIVE_SKILL',
+      maxStacksPerAbilityExecution: 1,
+      excludesMultiHitBonusStacks: true,
+      excludesDamageOverTime: true,
+      temporaryCombatResourceOnly: true,
+      isolatedFromPersistentInventory: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'OOO_CORE_MEDAL',
+      stackMechanicName: 'Core Medal',
+      originalStackLimit: 3,
+      stackLimit: 4,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Core Medal Stacks', original: '3 stacks', awakened: '4 stacks' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_12_ooo_04_medal_resonance',
+    collectibleId: 'heisei_12_ooo',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Medal Resonance',
+    description:
+      'Increases TaToBa Scanning Charge temporary CRIT DMG bonus per Core Medal stack from +15 to +20 percentage points (+80 pts at 4 stacks; isolated resolved CRIT DMG 240% from a 160% base). Preserves 450% ATK multiplier, 65s cooldown, and successful-Ultimate stack consumption; the bonus applies only to this Ultimate and never permanently modifies CRIT DMG.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.ooo.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      temporaryCritDmgOnlyForThisUltimate: true,
+      preservesBaseMultiplier: 4.5,
+      preservesCooldownSeconds: 65,
+      preservesUltimateStackConsumption: true,
+      doesNotPermanentlyModifyCritDmg: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'OOO_CORE_MEDAL',
+      stackMechanicName: 'Core Medal',
+      unit: 'PERCENT_POINTS',
+      baseScalingMultiplier: 4.5,
+      originalCritDmgPointsPerStack: 15,
+      critDmgPointsPerStack: 20,
+      maxConditionalStacks: 4,
+      maxStackCritDmgPointsAt4: 80,
+      isolatedResolvedCritDmgPercentAt4: 240,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'CRIT DMG / Medal Stack', original: '+15 pts', awakened: '+20 pts' }),
+      Object.freeze({ label: 'At 4 Stacks', original: '+45 pts (205%)', awakened: '+80 pts (240%)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_12_ooo_05_complete_combo',
+    collectibleId: 'heisei_12_ooo',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Complete Combo',
+    description:
+      'When TaToBa Scanning Charge executes at maximum Core Medal stacks (evaluated pre-consumption), grants that Ultimate an additional +25 percentage points of temporary CRIT Rate (isolated resolved CRIT Rate 40% from a 15% base at 4 stacks; isolated critical coefficient 1080% ATK). Does not guarantee a critical, respects the CRIT Rate cap, never grants permanent CRIT Rate, and does not affect consumption, hits, or stack generation.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_STAT_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.ooo.ultimateSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      resourceId: 'OOO_CORE_MEDAL',
+      stackMechanicName: 'Core Medal',
+      requiresMaxStacks: true,
+      usesPreConsumptionStackCount: true,
+      targetSkillOnly: true,
+      respectsCritRateCap: true,
+      doesNotGuaranteeCritical: true,
+      preservesStackConsumption: true,
+      noExtraStacks: true,
+      noExtraHits: true,
+      doesNotGrantPermanentCritRate: true,
+      preservesNonCriticalDamage: true,
+    }),
+    effectParameters: Object.freeze({
+      unit: 'PERCENT_POINTS',
+      bonusCritRatePoints: 25,
+      isolatedResolvedCritRatePercentAt4Stacks: 40,
+      isolatedCriticalCoefficientAt4Stacks: 10.8,
+      isolatedCriticalPercentAt4Stacks: 1080,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max-Stack Ult CRIT Rate', original: '+0 pts', awakened: '+25 pts' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 13. KAMEN RIDER FOURZE (SR · TECH · TANK)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_13_fourze_01_rocket_power',
+    collectibleId: 'heisei_13_fourze',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Rocket Power',
+    description:
+      'Increases Rocket Punch damage multiplier from 100% ATK to 115% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.fourze.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.15,
+      multiplierPercent: 115,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '115% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_13_fourze_02_reinforced_shield',
+    collectibleId: 'heisei_13_fourze',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Reinforced Shield',
+    description:
+      'Increases Shield Module team shield strength from 15% to 18% of Fourze’s resolved Max HP for each living ally (including Fourze). Preserves 25s cooldown and shared shield resolution rules; never uses the recipient’s Max HP.',
+    awakeningCategory: 'SHIELD_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.fourze.activeSkill,
+    triggerType: null,
+    effectType: 'SHIELD',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      preservesCooldownSeconds: 25,
+      preservesSharedShieldResolution: true,
+      scalingSource: 'CASTER_MAX_HP',
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SHIELD',
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.15,
+      scalingMultiplier: 0.18,
+      shieldMaxHpPercent: 18,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Shield', original: '15% Max HP', awakened: '18% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_13_fourze_03_cosmic_protection',
+    collectibleId: 'heisei_13_fourze',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Cosmic Protection',
+    description:
+      'Increases Shield Module shield duration from 8s to 10s. No second shield, no automatic shield regeneration, and no additional application events; preserves existing shield replacement, absorption, and expiration rules.',
+    awakeningCategory: 'SHIELD_MODIFIER',
+    resolutionMode: 'STATUS_DURATION_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.fourze.activeSkill,
+    triggerType: null,
+    effectType: 'SHIELD',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      noSecondShield: true,
+      noAutomaticRegeneration: true,
+      noAdditionalApplicationEvents: true,
+      preservesShieldReplacementAndAbsorption: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SHIELD',
+      originalDurationSeconds: 8,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Shield Duration', original: '8s', awakened: '10s' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_13_fourze_04_limit_break_impact',
+    collectibleId: 'heisei_13_fourze',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Limit Break Impact',
+    description:
+      'Increases Rocket Drill Limit Break DEF-scaling damage from 350% to 400% effective DEF (using Fourze’s resolved effective DEF at damage calculation). Preserves targeting, all-enemy Taunt (100% base chance, 5s duration), 70s cooldown, and the global Taunt targeting system.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.fourze.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      usesResolvedEffectiveDef: true,
+      preservesTargeting: true,
+      preservesTauntActivationProbability: 100,
+      preservesTauntDurationSeconds: 5,
+      preservesCooldownSeconds: 70,
+      doesNotModifyGlobalTauntTargeting: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'DEF',
+      originalScalingMultiplier: 3.5,
+      scalingMultiplier: 4.0,
+      multiplierPercent: 400,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '350% DEF', awakened: '400% DEF' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_13_fourze_05_bonds_of_friendship',
+    collectibleId: 'heisei_13_fourze',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Bonds of Friendship',
+    description:
+      'Replaces the Power of Friendship team DEF aura from +15% to +20% DEF for all living allies (including Fourze) while Fourze is alive. Removed on defeat and restored on valid future revive; no separate aura, shields, damage reflection, or automatic recovery.',
+    awakeningCategory: 'PASSIVE_MODIFIER',
+    resolutionMode: 'AURA_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.fourze.passiveSkill,
+    triggerType: 'WHILE_SOURCE_ALIVE',
+    effectType: 'TEAM_AURA',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiresSourceAlive: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      auraSourceBound: true,
+      removeOnSourceDefeat: true,
+      restoreOnValidRevive: true,
+      noSeparateAura: true,
+      noAdditionalShieldsOrReflection: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'DEF_UP',
+      modifierCategory: 'DEF_UP',
+      originalDefBonusPercent: 15,
+      defBonusPercent: 20,
+      defBonusFraction: 0.2,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team DEF Aura', original: '+15% DEF', awakened: '+20% DEF' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 14. KAMEN RIDER WIZARD (SSR · FORCE · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_14_wizard_01_flame_magic',
+    collectibleId: 'heisei_14_wizard',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Flame Magic',
+    description:
+      'Increases Flame Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.wizard.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_14_wizard_02_restoration_magic',
+    collectibleId: 'heisei_14_wizard',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Restoration Magic',
+    description:
+      'Increases Magic Restoration healing for all living allies (including Wizard) from 12% to 15% of Wizard’s Max HP. Preserves 25s cooldown, Healing Bonus calculations, heal-then-cleanse ordering, and the no-revive rule.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.wizard.activeSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      noRevive: true,
+      preservesCooldownSeconds: 25,
+      preservesHealingBonusCalculation: true,
+      preservesHealThenCleanseOrder: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.12,
+      scalingMultiplier: 0.15,
+      healMaxHpPercent: 15,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Heal', original: '12% Max HP', awakened: '15% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_14_wizard_03_magical_resistance',
+    collectibleId: 'heisei_14_wizard',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Magical Resistance',
+    description:
+      'Increases Strike Wizard team Effect Resistance buff from +30 to +35 percentage points. Preserves 400% ATK damage, 10s buff duration, 70s cooldown, living-ally targeting, existing Effect Resistance rules and caps (no complete status immunity).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.wizard.ultimateSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDamageMultiplier: 4.0,
+      preservesDurationSeconds: 10,
+      preservesCooldownSeconds: 70,
+      livingTargetsOnly: true,
+      respectsEffectResistanceCaps: true,
+      noCompleteImmunity: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'EFFECT_RESISTANCE_UP',
+      modifierCategory: 'EFFECT_RESISTANCE_UP',
+      unit: 'PERCENT_POINTS',
+      originalEffectResistanceBonusPoints: 30,
+      effectResistanceBonusPoints: 35,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Effect Resistance', original: '+30 pts (10s)', awakened: '+35 pts (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_14_wizard_04_purifying_magic',
+    collectibleId: 'heisei_14_wizard',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Purifying Magic',
+    description:
+      'Increases Magic Restoration cleanse limit from 1 to 2 removable debuffs per living ally (applied independently per recipient; fewer debuffs are removed if fewer exist; none if no removable debuffs). Preserves cleanse selection and ordering rules; never removes protected statuses, beneficial buffs, combat resource stacks, cooldowns, or permanent passives, and grants no immunity or extra casts. Cleanse resolution policy remains deferred to the Combat Skill Execution phase.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.wizard.activeSkill,
+    triggerType: null,
+    effectType: 'CLEANSE_DEBUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      perRecipientIndependentLimit: true,
+      removableDebuffsOnly: true,
+      preservesCleanseSelectionAndOrdering: true,
+      noProtectedStatusRemoval: true,
+      noBuffRemoval: true,
+      noResourceStackRemoval: true,
+      noCooldownReset: true,
+      noPermanentPassiveRemoval: true,
+      noStatusImmunity: true,
+      noAdditionalSkillCasts: true,
+      deferCleanseResolutionToCombatPhase: true,
+    }),
+    effectParameters: Object.freeze({
+      originalCleanseLimitPerAlly: 1,
+      cleanseLimitPerAlly: 2,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Debuffs Cleansed / Ally', original: 'Max 1', awakened: 'Max 2' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_14_wizard_05_final_hope',
+    collectibleId: 'heisei_14_wizard',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Final Hope',
+    description:
+      'Increases The Last Hope post-Death-Prevention recovery from 15% to 25% of the protected recipient’s own Max HP. Preserves the original Death Prevention sequence and the shared once-per-team-per-battle allowance (no additional activations at five stars, no per-ally allowance, no revive of defeated units, no invulnerability or immunity, no Action Timer reset, and no allowance restoration after revive). Resolution before defeated-state self-revive remains a future Combat Execution concern; this phase only defines the recovery enhancement.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.wizard.passiveSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      scalingSource: 'RECIPIENT_MAX_HP',
+      preservesDeathPreventionSequence: true,
+      maxActivationsPerTeamPerBattle: 1,
+      noPerAllyAllowance: true,
+      noAdditionalActivationsAtFiveStars: true,
+      requiresWizardAlive: true,
+      selfProtectionEligible: true,
+      noReviveOfDefeatedUnit: true,
+      noInvulnerabilityOrImmunity: true,
+      noInterrupt: true,
+      noAutomaticDebuffCleanse: true,
+      noActionTimerReset: true,
+      noExtraAction: true,
+      noAllowanceRestoreOnRevive: true,
+      multiHitProtectsSingleLethalHit: true,
+      deathPreventionResolvesBeforeSelfRevive: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'RECIPIENT_MAX_HP',
+      originalRecoveryMaxHpPercent: 15,
+      recoveryMaxHpPercent: 25,
+      recoveryScalingMultiplier: 0.25,
+      preservesExistingRecoveryModifiers: true,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Death Prevention Recovery', original: '15% Max HP', awakened: '25% Max HP (recipient)' }),
+      Object.freeze({ label: 'Allowance / Battle', original: '1 per team', awakened: '1 per team (unchanged)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 15. KAMEN RIDER GAIM (SSR · NATURE · TANK)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_15_gaim_01_samurai_slash',
+    collectibleId: 'heisei_15_gaim',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Samurai Slash',
+    description:
+      'Increases Daidaimaru Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.gaim.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_15_gaim_02_reinforced_armor',
+    collectibleId: 'heisei_15_gaim',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Reinforced Armor',
+    description:
+      'Increases Orange Armor Guard self DEF buff from +35% to +40% DEF. Preserves 10s duration, 25s cooldown, self-targeting, and buff refresh rules (no second DEF buff).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.gaim.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDurationSeconds: 10,
+      preservesCooldownSeconds: 25,
+      selfTargetOnly: true,
+      preservesBuffRefreshRules: true,
+      noSecondDefBuff: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'DEF_UP',
+      modifierCategory: 'DEF_UP',
+      originalDefBonusPercent: 35,
+      defBonusPercent: 40,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Self DEF Buff', original: '+35% DEF (10s)', awakened: '+40% DEF (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_15_gaim_03_unbreakable_guard',
+    collectibleId: 'heisei_15_gaim',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Unbreakable Guard',
+    description:
+      'Increases Orange Armor Guard self Block Rate bonus from +25 to +30 percentage points. Preserves the 10s duration and existing Block Rate cap; shares the buff’s existing timer (no independent Block Rate timer) and does not modify the global Block damage reduction multiplier or guarantee blocking.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.gaim.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDurationSeconds: 10,
+      respectsBlockRateCap: true,
+      noIndependentBlockRateTimer: true,
+      doesNotModifyGlobalBlockDamageReduction: true,
+      doesNotGuaranteeBlock: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'BLOCK_RATE_UP',
+      modifierCategory: 'BLOCK_RATE_UP',
+      unit: 'PERCENT_POINTS',
+      originalBlockRateBonusPoints: 25,
+      blockRateBonusPoints: 30,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Block Rate Bonus', original: '+25 pts (10s)', awakened: '+30 pts (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_15_gaim_04_armor_evolution',
+    collectibleId: 'heisei_15_gaim',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Armor Evolution',
+    description:
+      'Increases maximum Armor stacks from 5 to 6 (5% DEF per stack; max passive DEF bonus 25% → 30%). Preserves generation rules (max 1 stack per enemy cast on a successful eligible incoming direct attack; no per-hit stacks from multi-hit attacks; no stacks from Damage over Time) and existing stack persistence and consumption rules (no new defensive resource).',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.gaim.passiveSkill,
+    triggerType: 'ON_DAMAGE_RECEIVED',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      maxStacksPerEnemyCast: 1,
+      excludesMultiHitBonusStacks: true,
+      excludesDamageOverTime: true,
+      requiresSuccessfulEligibleDirectAttack: true,
+      preservesStackPersistenceAndConsumption: true,
+      noNewDefensiveResource: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'GAIM_ARMOR_STACK',
+      stackMechanicName: 'Armor',
+      originalStackLimit: 5,
+      stackLimit: 6,
+      defBonusPercentPerStack: 5,
+      originalMaxDefBonusPercent: 25,
+      maxDefBonusPercent: 30,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Armor Stacks', original: '5 stacks (+25% DEF)', awakened: '6 stacks (+30% DEF)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_15_gaim_05_warlords_resolve',
+    collectibleId: 'heisei_15_gaim',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Warlord’s Resolve',
+    description:
+      'When Orange Charge executes at maximum Armor stacks (evaluated pre-consumption), grants an additional 15% conditional Direct Damage bonus (at 6 stacks: 400% effective DEF × 1.15 = 460% equivalent coefficient per eligible enemy before other modifiers). Preserves the 250% DEF base coefficient, +25 percentage points of DEF scaling per stack, area-of-effect targeting, 70s cooldown, and stack consumption; snapshots effective DEF and stack count consistently for the entire cast. No extra targets, stacks, attacks, reflection, or shields; stack processing and damage execution remain future Combat Execution concerns.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_03_SKILL_IDS.gaim.ultimateSkill,
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      resourceId: 'GAIM_ARMOR_STACK',
+      stackMechanicName: 'Armor',
+      requiresMaxStacks: true,
+      usesPreConsumptionStackCount: true,
+      targetSkillOnly: true,
+      directDamageOnly: true,
+      snapshotEffectiveDefAndStacksForWholeCast: true,
+      consumptionDoesNotReduceCoefficientForSubsequentTargets: true,
+      preservesBaseDefCoefficient: 2.5,
+      preservesPerStackDefCoefficientPoints: 25,
+      preservesAreaOfEffectTargeting: true,
+      preservesCooldownSeconds: 70,
+      preservesStackConsumption: true,
+      noExtraTargets: true,
+      noExtraStacks: true,
+      noAdditionalAttacks: true,
+      noDamageReflection: true,
+      noAutomaticShields: true,
+    }),
+    effectParameters: Object.freeze({
+      directDamageBonusPercent: 15,
+      directDamageMultiplier: 1.15,
+      maxStackCoefficientAt6Stacks: 4.0,
+      combinedMaxCoefficientAt6Stacks: 4.6,
+      combinedMaxPercentAt6Stacks: 460,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max-Stack Ult Bonus', original: '×1.00 (400% DEF)', awakened: '×1.15 (460% DEF)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+]);
+
 /**
  * Future PvP balance testing priorities for Batch 02 (documentation metadata only).
  * Does not activate PvP caps, healing/damage reductions, or restrictions in this phase.
@@ -1854,12 +2767,59 @@ export const AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST: Readonly<
 });
 
 /**
- * Centralized Awakening Ability Registry (Phase 03.5.3-C1 + C2: Batch 01 + Batch 02 = 50 definitions).
- * Batch 03–04 definitions remain empty until future phases.
+ * Future PvP balance testing priorities for Batch 03 (documentation metadata only).
+ * Does not activate PvP caps, healing/damage reductions, or restrictions in this phase.
+ */
+export const AWAKENING_BATCH_03_PVP_BALANCE_WATCHLIST: Readonly<
+  Record<string, readonly string[]>
+> = Object.freeze({
+  heisei_11_w: Object.freeze([
+    'Team SPD buff uptime',
+    'Team ATK amplification',
+    'Effect Hit Rate aura',
+    'Enemy DEF reduction',
+    'Combined offensive support stacking',
+  ]),
+  heisei_12_ooo: Object.freeze([
+    'Critical burst damage',
+    'Temporary CRIT Rate amplification',
+    'Temporary CRIT DMG amplification',
+    'Core Medal generation frequency',
+    'Multi-hit interaction with defensive effects',
+  ]),
+  heisei_13_fourze: Object.freeze([
+    'Team shield strength',
+    'Shield uptime',
+    'Team DEF amplification',
+    'DEF-scaling damage',
+    'Defensive team compositions',
+  ]),
+  heisei_14_wizard: Object.freeze([
+    'Healing efficiency',
+    'Double-debuff cleanse',
+    'Effect Resistance amplification',
+    'Death Prevention recovery',
+    'Death Prevention and self-revive interaction',
+    'Excessive defensive battle duration',
+  ]),
+  heisei_15_gaim: Object.freeze([
+    'DEF stacking',
+    'Block Rate amplification',
+    'Armor stack generation',
+    'DEF-scaling area damage',
+    'Maximum-stack Ultimate burst damage',
+    'Defensive team compositions',
+  ]),
+});
+
+/**
+ * Centralized Awakening Ability Registry (Phase 03.5.3-C1 + C2 + C3: Batch 01 + 02 + 03 = 75 definitions).
+ * Batch 04 definitions remain empty until future phases.
  */
 export const AWAKENING_REGISTRY: readonly AwakeningAbilityDefinition[] = Object.freeze([
   ...AWAKENING_BATCH_01,
   ...AWAKENING_BATCH_02,
+  ...AWAKENING_BATCH_03,
 ]);
 
 /**

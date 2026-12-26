@@ -59,6 +59,8 @@ import {
   AWAKENING_BATCH_01,
   AWAKENING_BATCH_02,
   AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST,
+  AWAKENING_BATCH_03,
+  AWAKENING_BATCH_03_PVP_BALANCE_WATCHLIST,
   AWAKENING_COMING_SOON_LABEL,
   AWAKENING_COMBAT_PENDING_LABEL,
   AWAKENING_REGISTRY,
@@ -82,6 +84,7 @@ import type { AwakeningAbilityDefinition } from './starEnhancement';
 import {
   BATCH_01_SKILL_IDS,
   BATCH_02_SKILL_IDS,
+  BATCH_03_SKILL_IDS,
   COMBAT_RESOURCES,
   SKILL_BY_ID,
   STATUS_EFFECT_BY_ID,
@@ -610,10 +613,11 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 34-36: Awakening Declarative Architecture & Pending Safety
   // ---------------------------------------------------------------------------
-  test('T34', 'Phase 03.5.3-C1/C2 registers 50 DEFINED Batch 01+02 abilities while battle hook returns []', () => {
-    assertEqual(AWAKENING_REGISTRY.length, 50, 'Registry must contain exactly 50 combined Batch 01+02 definitions');
+  test('T34', 'Phase 03.5.3-C1/C2/C3 registers 75 DEFINED Batch 01–03 abilities while battle hook returns []', () => {
+    assertEqual(AWAKENING_REGISTRY.length, 75, 'Registry must contain exactly 75 combined Batch 01+02+03 definitions');
     assertEqual(AWAKENING_BATCH_01.length, 25, 'AWAKENING_BATCH_01 must contain 25 definitions');
     assertEqual(AWAKENING_BATCH_02.length, 25, 'AWAKENING_BATCH_02 must contain 25 definitions');
+    assertEqual(AWAKENING_BATCH_03.length, 25, 'AWAKENING_BATCH_03 must contain 25 definitions');
 
     const definedRiderIds = [
       'heisei_01_kuuga',
@@ -626,6 +630,11 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
       'heisei_08_den_o',
       'heisei_09_kiva',
       'heisei_10_decade',
+      'heisei_11_w',
+      'heisei_12_ooo',
+      'heisei_13_fourze',
+      'heisei_14_wizard',
+      'heisei_15_gaim',
     ];
     for (const riderId of definedRiderIds) {
       const tiers = getAwakeningTierStates(riderId, 5);
@@ -643,12 +652,12 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
       );
     }
 
-    // Batch 03+ Riders must remain empty and show COMING SOON
-    const wTiers = getAwakeningTierStates('heisei_11_w', 5);
-    assertEqual(wTiers.length, 5, 'W must still expose 5 tier slots');
-    for (const tier of wTiers) {
-      assert(!tier.definitionAvailable, 'W must have no Awakening definition in Batch 01/02');
-      assert(!tier.effectImplemented, 'W must have no implemented effect');
+    // Batch 04+ Riders must remain empty and show COMING SOON
+    const driveTiers = getAwakeningTierStates('heisei_16_drive', 5);
+    assertEqual(driveTiers.length, 5, 'Drive must still expose 5 tier slots');
+    for (const tier of driveTiers) {
+      assert(!tier.definitionAvailable, 'Drive must have no Awakening definition in Batch 01/02/03');
+      assert(!tier.effectImplemented, 'Drive must have no implemented effect');
       assertEqual(tier.statusLabel, AWAKENING_COMING_SOON_LABEL, 'Undefined Rider status must be COMING SOON');
     }
   });
@@ -1009,9 +1018,9 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 47-53: Phase 03.5.3-C2 Batch 02 Awakening Data Validation Suite
   // ---------------------------------------------------------------------------
-  test('T47', 'Batch 02 has 25 unique declarative records (50 total with Batch 01) covering Stars 1–5', () => {
+  test('T47', 'Batch 02 has 25 unique declarative records (75 total with Batches 01+03) covering Stars 1–5', () => {
     assertEqual(AWAKENING_BATCH_02.length, 25, 'Exactly 25 Batch 02 definitions');
-    assertEqual(AWAKENING_REGISTRY.length, 50, 'Exactly 50 combined definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 75, 'Exactly 75 combined definitions');
 
     const seenCombinedIds = new Set<string>();
     for (const def of AWAKENING_REGISTRY) {
@@ -1209,6 +1218,221 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
     assertEqual(SKILL_BY_ID[BATCH_02_SKILL_IDS.decade.ultimateSkill]?.effects[0]?.defIgnorePercent, 30, 'Decade Ult DEF pen base 30%');
     assertEqual(COMBAT_RESOURCES.DECADE_RIDER_CARD.maxValue, 3, 'Combat Rider Card base max stays 3');
     assertEqual(COMBAT_RESOURCES.DECADE_RIDER_CARD.persistentInPlayerSave, false, 'Combat Rider Card never persisted in save');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 54-60: Phase 03.5.3-C3 Batch 03 Awakening Data Validation Suite
+  // ---------------------------------------------------------------------------
+  test('T54', 'Batch 03 has 25 unique declarative records (75 total) covering Stars 1–5 with watchlist metadata', () => {
+    assertEqual(AWAKENING_BATCH_03.length, 25, 'Exactly 25 Batch 03 definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 75, 'Exactly 75 combined definitions');
+
+    const seenCombinedIds = new Set<string>();
+    for (const def of AWAKENING_REGISTRY) {
+      assert(!seenCombinedIds.has(def.awakeningId), `Duplicate awakeningId across registry: ${def.awakeningId}`);
+      seenCombinedIds.add(def.awakeningId);
+    }
+
+    const countsByRider: Record<string, number[]> = {};
+    for (const def of AWAKENING_BATCH_03) {
+      assertEqual(def.implementationStatus, 'DEFINED', `${def.awakeningId} must be DEFINED (pending combat execution)`);
+      assertEqual(def.awakeningRulesVersion, AWAKENING_RULES_VERSION, 'Rules version mismatch');
+      assertEqual(def.awakeningTier, def.requiredStar, `${def.awakeningId} tier must match requiredStar`);
+
+      for (const value of Object.values(def)) {
+        assert(typeof value !== 'function', `${def.awakeningId} must not contain functions`);
+      }
+      if (def.conditionParameters) {
+        for (const value of Object.values(def.conditionParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} conditionParameters must be declarative`);
+        }
+      }
+      if (def.effectParameters) {
+        for (const value of Object.values(def.effectParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} effectParameters must be declarative`);
+        }
+      }
+
+      const list = countsByRider[def.collectibleId] ?? [];
+      list.push(def.requiredStar);
+      countsByRider[def.collectibleId] = list;
+    }
+
+    const expectedRiders = [
+      'heisei_11_w',
+      'heisei_12_ooo',
+      'heisei_13_fourze',
+      'heisei_14_wizard',
+      'heisei_15_gaim',
+    ];
+    assertEqual(Object.keys(countsByRider).length, 5, 'Exactly 5 Riders in Batch 03');
+    for (const riderId of expectedRiders) {
+      const stars = (countsByRider[riderId] ?? []).slice().sort((a, b) => a - b);
+      assertEqual(stars.join(','), '1,2,3,4,5', `${riderId} must have exactly Stars 1,2,3,4,5`);
+      assert(
+        Boolean(AWAKENING_BATCH_03_PVP_BALANCE_WATCHLIST[riderId]?.length),
+        `${riderId} must have PvP balance watchlist metadata`
+      );
+      const tiers = getAwakeningTierStates(riderId, 5);
+      for (const tier of tiers) {
+        assert(tier.definitionAvailable, `${riderId} tier ${tier.requiredStar} must have a definition`);
+        assert(!tier.effectImplemented, `${riderId} tier ${tier.requiredStar} must NOT be implemented`);
+        assertEqual(tier.statusLabel, AWAKENING_COMBAT_PENDING_LABEL, 'Defined status must be COMBAT IMPLEMENTATION PENDING');
+      }
+      for (let star = 0; star <= 5; star++) {
+        const starTiers = getAwakeningTierStates(riderId, star);
+        assertEqual(starTiers.filter((t) => t.starRequirementMet).length, star, `${riderId} at ${star}★ unlocked count`);
+        assertEqual(
+          resolveEligibleAwakeningAbilitiesForBattle(riderId, star).length,
+          0,
+          `${riderId} at ${star}★ battle hook must return []`
+        );
+      }
+    }
+  });
+
+  test('T55', 'All Batch 03 collectibleId and target skill references resolve to the owning Rider', () => {
+    for (const def of AWAKENING_BATCH_03) {
+      const rider = RIDER_BY_ID[def.collectibleId];
+      assert(Boolean(rider), `Missing RIDER_BY_ID entry for ${def.collectibleId}`);
+      const targetIds = getAwakeningTargetSkillIds(def);
+      assert(targetIds.length >= 1, `${def.awakeningId} must reference at least one skill`);
+      for (const skillId of targetIds) {
+        const skill = SKILL_BY_ID[skillId];
+        assert(Boolean(skill), `Missing SKILL_BY_ID entry for ${skillId}`);
+        assertEqual(skill?.riderId, def.collectibleId, `Skill ${skillId} does not belong to ${def.collectibleId}`);
+      }
+    }
+  });
+
+  test('T56', 'Batch 03 resolved declarative values match exact specification (W, OOO)', () => {
+    const byKey = (riderId: string, star: number) => {
+      const def = getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star);
+      assert(Boolean(def), `Missing Awakening for ${riderId} ${star}★`);
+      return resolveAwakeningParameters(def!, 'pve').effectParameters;
+    };
+
+    // W (Section D)
+    assertEqual(byKey('heisei_11_w', 1).scalingMultiplier, 1.1, 'W 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_11_w', 2).spdBonusPercent, 25, 'W 2★ SPD bonus unchanged 25%');
+    assertEqual(byKey('heisei_11_w', 2).durationSeconds, 10, 'W 2★ buff duration 10s');
+    assertEqual(byKey('heisei_11_w', 3).effectHitRateBonusPoints, 25, 'W 3★ EHR aura +25 pp');
+    assertEqual(byKey('heisei_11_w', 3).originalEffectHitRateBonusPoints, 20, 'W 3★ replaces original +20 pp');
+    assertEqual(byKey('heisei_11_w', 4).defReductionPercent, 35, 'W 4★ 35% DEF reduction');
+    assertEqual(byKey('heisei_11_w', 5).atkBonusPercent, 10, 'W 5★ +10% ATK via Cyclone Acceleration');
+
+    // OOO (Section D)
+    assertEqual(byKey('heisei_12_ooo', 1).scalingMultiplier, 1.1, 'OOO 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_12_ooo', 2).perHitScalingMultiplier, 1.0, 'OOO 2★ 3 × 100% ATK');
+    assertEqual(byKey('heisei_12_ooo', 2).totalIsolatedPercent, 300, 'OOO 2★ 300% isolated total');
+    assertEqual(byKey('heisei_12_ooo', 3).stackLimit, 4, 'OOO 3★ max 4 Core Medal stacks');
+    assertEqual(byKey('heisei_12_ooo', 4).critDmgPointsPerStack, 20, 'OOO 4★ +20 pp CRIT DMG/stack');
+    assertEqual(byKey('heisei_12_ooo', 4).maxStackCritDmgPointsAt4, 80, 'OOO 4★ +80 pp at 4 stacks');
+    assertEqual(byKey('heisei_12_ooo', 4).isolatedResolvedCritDmgPercentAt4, 240, 'OOO 4★ resolved CRIT DMG 240%');
+    assertEqual(byKey('heisei_12_ooo', 5).bonusCritRatePoints, 25, 'OOO 5★ +25 pp max-stack CRIT Rate');
+    assertEqual(byKey('heisei_12_ooo', 5).isolatedResolvedCritRatePercentAt4Stacks, 40, 'OOO 5★ resolved CRIT Rate 40%');
+    assertEqual(byKey('heisei_12_ooo', 5).isolatedCriticalPercentAt4Stacks, 1080, 'OOO 5★ isolated critical 1080% ATK');
+  });
+
+  test('T57', 'Batch 03 resolved declarative values match exact specification (Fourze, Wizard, Gaim)', () => {
+    const byKey = (riderId: string, star: number) => {
+      const def = getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star);
+      assert(Boolean(def), `Missing Awakening for ${riderId} ${star}★`);
+      return resolveAwakeningParameters(def!, 'pve').effectParameters;
+    };
+
+    // Fourze (Section E)
+    assertEqual(byKey('heisei_13_fourze', 1).scalingMultiplier, 1.15, 'Fourze 1★ Basic 115% ATK');
+    assertEqual(byKey('heisei_13_fourze', 2).shieldMaxHpPercent, 18, 'Fourze 2★ 18% Max HP shield');
+    assertEqual(byKey('heisei_13_fourze', 2).scalingSource, 'CASTER_MAX_HP', 'Fourze 2★ shield sourced from Fourze Max HP');
+    assertEqual(byKey('heisei_13_fourze', 3).durationSeconds, 10, 'Fourze 3★ shield duration 10s');
+    assertEqual(byKey('heisei_13_fourze', 4).scalingMultiplier, 4.0, 'Fourze 4★ 400% DEF');
+    assertEqual(byKey('heisei_13_fourze', 4).scalingStat, 'DEF', 'Fourze 4★ DEF-scaling');
+    assertEqual(byKey('heisei_13_fourze', 5).defBonusPercent, 20, 'Fourze 5★ +20% team DEF aura');
+
+    // Wizard (Section F)
+    assertEqual(byKey('heisei_14_wizard', 1).scalingMultiplier, 1.1, 'Wizard 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_14_wizard', 2).healMaxHpPercent, 15, 'Wizard 2★ heal 15% Max HP');
+    assertEqual(byKey('heisei_14_wizard', 2).scalingSource, 'CASTER_MAX_HP', 'Wizard 2★ heal sourced from Wizard Max HP');
+    assertEqual(byKey('heisei_14_wizard', 3).effectResistanceBonusPoints, 35, 'Wizard 3★ Effect Resistance +35 pp');
+    assertEqual(byKey('heisei_14_wizard', 4).cleanseLimitPerAlly, 2, 'Wizard 4★ max 2 cleansed debuffs');
+    assertEqual(byKey('heisei_14_wizard', 5).recoveryMaxHpPercent, 25, 'Wizard 5★ recovery 25% recipient Max HP');
+    assertEqual(byKey('heisei_14_wizard', 5).scalingSource, 'RECIPIENT_MAX_HP', 'Wizard 5★ recovery uses recipient Max HP');
+
+    const wiz5 = getAwakeningAbilitiesForRider('heisei_14_wizard').find((d) => d.requiredStar === 5)!;
+    assertEqual(
+      wiz5.conditionParameters?.maxActivationsPerTeamPerBattle,
+      1,
+      'Wizard Death Prevention allowance stays 1 per team per battle'
+    );
+
+    // Gaim (Section G)
+    assertEqual(byKey('heisei_15_gaim', 1).scalingMultiplier, 1.1, 'Gaim 1★ Basic 110% ATK');
+    assertEqual(byKey('heisei_15_gaim', 2).defBonusPercent, 40, 'Gaim 2★ +40% self DEF');
+    assertEqual(byKey('heisei_15_gaim', 3).blockRateBonusPoints, 30, 'Gaim 3★ +30 pp Block Rate');
+    assertEqual(byKey('heisei_15_gaim', 4).stackLimit, 6, 'Gaim 4★ max 6 Armor stacks');
+    assertEqual(byKey('heisei_15_gaim', 4).maxDefBonusPercent, 30, 'Gaim 4★ max +30% passive DEF');
+    assertEqual(byKey('heisei_15_gaim', 5).directDamageBonusPercent, 15, 'Gaim 5★ +15% conditional bonus');
+    assertEqual(byKey('heisei_15_gaim', 5).combinedMaxPercentAt6Stacks, 460, 'Gaim 5★ 460% isolated max coefficient');
+  });
+
+  test('T58', 'Original Batch 03 SKILL_DATABASE values and combat resources remain untouched by Awakening data', () => {
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'W Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.activeSkill]?.effects[0]?.scalingMultiplier, 1.0, 'W Active damage base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.passiveSkill]?.effects[0]?.flatValue, 20, 'W Gaia Library base +20 pp');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.ultimateSkill]?.effects[1]?.flatValue, 30, 'W Ult DEF reduction base 30%');
+
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.ooo.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'OOO Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.ooo.ultimateSkill]?.effects[0]?.scalingMultiplier, 4.5, 'OOO Ult base 450% ATK');
+    assertEqual(COMBAT_RESOURCES.OOO_CORE_MEDAL.maxValue, 3, 'OOO Core Medal base max stays 3');
+    assertEqual(COMBAT_RESOURCES.OOO_CORE_MEDAL.persistentInPlayerSave, false, 'Core Medals never persisted in save');
+
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.fourze.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Fourze Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.fourze.activeSkill]?.effects[0]?.scalingMultiplier, 0.15, 'Fourze shield base 0.15');
+
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.wizard.activeSkill]?.effects[0]?.scalingMultiplier, 0.12, 'Wizard heal base 0.12');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.wizard.ultimateSkill]?.effects[1]?.flatValue, 30, 'Wizard Effect Resistance base +30 pp');
+
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.gaim.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Gaim Basic base 1.0');
+    assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.maxValue, 5, 'Gaim Armor base max stays 5');
+    assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.persistentInPlayerSave, false, 'Armor stacks never persisted in save');
+  });
+
+  test('T59', 'Batch 03 mode overrides remain representable and resolve without mutation or duplication', () => {
+    const wizardHealDef = getAwakeningAbilitiesForRider('heisei_14_wizard').find((d) => d.requiredStar === 2)!;
+    const defaultRes = resolveAwakeningParameters(wizardHealDef, 'pvp');
+    assertEqual(defaultRes.overrideApplied, false, 'Batch 03 ships with zero active mode overrides');
+    assertEqual(defaultRes.effectParameters.healMaxHpPercent, 15, 'PvP inherits default 15% heal');
+
+    const isolatedOverride: AwakeningAbilityDefinition = {
+      ...wizardHealDef,
+      optionalModeOverrides: {
+        fair_arena: {
+          effectParameters: {
+            healMaxHpPercent: 12,
+          },
+        },
+      },
+    };
+    const fairRes = resolveAwakeningParameters(isolatedOverride, 'fair_arena');
+    assertEqual(fairRes.overrideApplied, true, 'Fair Arena override applied');
+    assertEqual(fairRes.effectParameters.healMaxHpPercent, 12, 'Override replaces key without stacking');
+    assertEqual(fairRes.effectParameters.scalingMultiplier, 0.15, 'Unoverridden keys inherited');
+    assertEqual(wizardHealDef.effectParameters?.healMaxHpPercent, 15, 'Base Batch 03 record unmutated');
+    assertEqual(
+      wizardHealDef.optionalModeOverrides,
+      undefined,
+      'Batch 03 records ship without stored overrides (no duplicated mode values)'
+    );
+  });
+
+  test('T60', 'Batch 03 temporary combat resources stay isolated from persistent progression', () => {
+    assertEqual(COMBAT_RESOURCES.OOO_CORE_MEDAL.persistentBetweenBattles, false, 'Core Medals reset per battle');
+    assertEqual(COMBAT_RESOURCES.OOO_CORE_MEDAL.resetOnNewBattle, true, 'Core Medals reset on new battle');
+    assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.persistentBetweenBattles, false, 'Armor stacks reset per battle');
+    assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.resetOnNewBattle, true, 'Armor stacks reset on new battle');
+    // Wizard Death Prevention allowance is battle state, not a persistent resource or inventory item
+    assert(!('WIZARD_DEATH_PREVENTION' in COMBAT_RESOURCES), 'Death Prevention allowance must not be a persistent resource');
   });
 
   const passed = results.filter((r) => r.passed).length;
