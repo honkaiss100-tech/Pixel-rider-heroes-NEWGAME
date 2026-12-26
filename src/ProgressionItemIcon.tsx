@@ -6,6 +6,7 @@
 import { memo, useEffect, useState } from 'react';
 import { ITEM_BY_ID } from './progression/itemDatabase';
 import type { ItemDefinition } from './progression/itemDatabase';
+import { DynamicRiderCard } from './DynamicRiderCard';
 
 export interface ProgressionItemIconProps {
   itemId: string;
@@ -212,6 +213,24 @@ export const ProgressionItemIcon = memo(function ProgressionItemIcon({
 
   const resolvedTitle =
     title ?? (showTooltip && def ? `${def.name} — ${def.description}` : undefined);
+
+  // Route duplicate Rider Cards through the shared 2:3 Dynamic Rider Card Template
+  // so Inventory, Requirements, Confirmation, Tooltips, and Reward Previews stay consistent.
+  // Universal Rider Card continues to render its untouched dedicated PNG artwork below.
+  if (def?.category === 'RIDER_CARD') {
+    return (
+      <DynamicRiderCard
+        itemId={itemId}
+        size="micro"
+        showQuantity={false}
+        showTooltip={showTooltip}
+        title={title}
+        alt={alt || undefined}
+        loading={loading}
+        className={`shrink-0 ${className}`}
+      />
+    );
+  }
 
   if (!iconAsset || imgFailed) {
     return (

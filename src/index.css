@@ -3108,102 +3108,439 @@
 .star-card-preview-box {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px;
+  gap: 10px;
+  padding: 8px;
   border: 1px solid var(--color-dprpg-border);
   background-color: var(--color-dprpg-bg);
 }
 
-.rider-card-template {
+.star-universal-ref {
+  padding-top: 4px;
+  border-top: 1px solid rgba(48, 54, 66, 0.7);
+  width: 100%;
+}
+
+/* Phase 03.5.3-B3 — Shared Dynamic Collectible Rider Card Template (strictly static) */
+.drc-root {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  aspect-ratio: 2 / 3;
+  vertical-align: middle;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.drc-size-md {
+  width: 96px;
+}
+
+.drc-size-sm {
+  width: 76px;
+}
+
+.drc-size-xs {
+  width: 22px;
+}
+
+.drc-size-micro {
+  width: 18px;
+  height: auto;
+}
+
+.drc-card-surface {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 72px;
-  height: 100px;
-  flex-shrink: 0;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
-  border: 2px solid var(--color-dprpg-border);
-  background: linear-gradient(180deg, #1b202b 0%, #0c0e12 100%);
+  background-color: #0b0e14;
+  box-shadow: 0 2px 0 0 rgba(5, 7, 10, 0.9);
 }
 
-.rider-card-template-compact {
-  width: 58px;
-  height: 82px;
-}
-
-.rct-rarity-pill {
+/* Inner mechanical recessed background */
+.drc-mech-bg {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  z-index: 2;
-  padding: 1px 3px;
-  border: 1px solid var(--color-dprpg-border);
-  font-size: 6px;
-  line-height: 1;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
 }
 
-.rct-qty-pill {
+/* Subtle recessed vertical conduit rails flanking Rider Full Art */
+.drc-conduits {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  z-index: 2;
-  padding: 1px 3px;
-  border: 1px solid var(--color-dprpg-border);
-  background-color: rgba(12, 14, 18, 0.9);
-  color: var(--color-dprpg-gold);
-  font-size: 6px;
-  line-height: 1;
+  inset: 18% 9% 22% 9%;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 0.28;
 }
 
-.rct-art-wrap {
+.drc-conduit-line {
+  width: 1px;
+  height: 100%;
+}
+
+/* Shared angular stepped metallic pixel frame overlay */
+.drc-frame-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* Top section: compact metallic decorative header + Original Rarity emblem */
+.drc-header {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 5% 6% 0;
+  padding: 2px 4px;
+  border-bottom: 1px solid #303642;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.drc-size-sm .drc-header {
+  gap: 2px;
+  padding: 2px 3px;
+}
+
+.drc-header-rail {
+  flex: 1;
+  height: 2px;
+  opacity: 0.72;
+}
+
+.drc-rarity-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border: 1px solid #303642;
+  font-size: 6px;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.drc-size-md .drc-rarity-emblem {
+  padding: 2px 5px;
+  font-size: 7px;
+}
+
+/* Mini top header bar for Material Requirements / Confirmation / Inventory icons */
+.drc-mini-topbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 7% 9% 0;
+  height: 7px;
+  border-bottom: 1px solid #303642;
+}
+
+.drc-size-micro .drc-mini-topbar {
+  height: 3px;
+  margin: 8% 10% 0;
+}
+
+.drc-mini-rarity {
+  font-size: 4px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transform: scale(0.95);
+}
+
+/* Center section: large existing non-chibi Rider Full Art */
+.drc-art-stage {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex: 1;
+  min-height: 0;
   align-items: flex-end;
   justify-content: center;
-  padding-top: 12px;
+  margin: 0 5.5%;
+  padding-top: 2px;
   overflow: hidden;
 }
 
-.rct-art-img {
+.drc-art-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   object-position: bottom center;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.9));
 }
 
-.rct-footer {
+.drc-art-fallback {
   display: flex;
-  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.drc-art-scrim {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 28%;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(9, 11, 16, 0.82) 0%,
+    rgba(9, 11, 16, 0.25) 55%,
+    transparent 100%
+  );
+}
+
+/* Bottom section: refined metallic nameplate (Rider name only) */
+.drc-nameplate {
+  position: relative;
+  z-index: 3;
+  display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 0 6% 5.5%;
   padding: 2px 3px;
-  border-top: 1px solid var(--color-dprpg-border);
-  background-color: rgba(12, 14, 18, 0.94);
+  border-width: 1px;
+  border-style: solid;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.drc-nameplate-with-qty {
+  justify-content: flex-start;
+  padding: 2px 16px 2px 4px;
+}
+
+.drc-size-md .drc-nameplate {
+  padding: 3px 4px;
+}
+
+.drc-size-md .drc-nameplate-with-qty {
+  padding: 3px 20px 3px 5px;
+}
+
+.drc-rivet {
+  width: 2px;
+  height: 2px;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.drc-rider-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-body);
+  font-size: 7.5px;
+  font-weight: 700;
   line-height: 1.1;
+  letter-spacing: 0.05em;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.95);
+}
+
+.drc-size-md .drc-rider-name {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+
+.drc-mini-basebar {
+  position: relative;
+  z-index: 3;
+  height: 3px;
+  margin: 0 9% 8%;
+  border-top: 1px solid #303642;
+}
+
+/* Detached Inventory Quantity Overlay (bottom-right corner, separate from artwork) */
+.drc-qty-overlay {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  border: 1px solid var(--color-dprpg-gold);
+  background-color: #0b0e14;
+  color: var(--color-dprpg-gold);
+  font-size: 6px;
+  line-height: 1;
+  box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+}
+
+.drc-size-md .drc-qty-overlay {
+  padding: 2px 5px;
+  font-size: 7px;
+}
+
+@media (max-width: 820px) {
+  .star-card-preview-box {
+    gap: 7px;
+    padding: 6px;
+  }
+
+  .drc-size-sm {
+    width: 60px;
+  }
+
+  .drc-size-sm .drc-rarity-emblem {
+    padding: 1px 3px;
+    font-size: 5.5px;
+  }
+
+  .drc-size-sm .drc-rider-name {
+    font-size: 6.5px;
+  }
+
+  .drc-size-sm .drc-nameplate-with-qty {
+    padding: 1.5px 14px 1.5px 3px;
+  }
 }
 
 .awk-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 
 .awk-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 6px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
   border: 1px solid var(--color-dprpg-border);
   background-color: #12161e;
 }
 
 .awk-row-unlocked {
-  border-color: rgba(212, 180, 119, 0.55);
+  border-color: rgba(212, 180, 119, 0.65);
   background-color: #1b1914;
 }
 
 .awk-row-locked {
-  opacity: 0.78;
+  border-color: #262c37;
+  background-color: #10131a;
+}
+
+.awk-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.awk-eligibility-badge {
+  padding: 1px 4px;
+  border: 1px solid #303642;
+  font-family: var(--font-pixel);
+  font-size: 5.5px;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+}
+
+.awk-badge-unlocked {
+  border-color: rgba(212, 180, 119, 0.75);
+  background-color: rgba(212, 180, 119, 0.14);
+  color: #d4b477;
+}
+
+.awk-badge-locked {
+  border-color: #303642;
+  background-color: #181c24;
+  color: #7c8494;
+}
+
+.awk-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(48, 54, 66, 0.65);
+}
+
+.awk-row-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 1px;
+}
+
+.awk-skill-ref {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.awk-skill-icon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+}
+
+.awk-skill-type-tag {
+  flex-shrink: 0;
+  padding: 0 3px;
+  border: 1px solid #303642;
+  background-color: #181c24;
+  color: #9299a6;
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+}
+
+.awk-desc {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.35;
+  color: #b4bac6;
+}
+
+.awk-row-unlocked .awk-desc {
+  color: #e2e4ea;
+}
+
+.awk-compare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 5px;
+  border: 1px solid rgba(48, 54, 66, 0.8);
+  background-color: #0c0e12;
+}
+
+.awk-compare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 8.5px;
+  line-height: 1.25;
+}
+
+.awk-status-line {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
 }
 
 /* Responsive landscape compact phone & narrow tablet adjustments */

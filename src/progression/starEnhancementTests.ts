@@ -56,8 +56,11 @@ import {
   calculateCharacterStatsForRoster,
 } from './statCalculator';
 import {
-  AWAKENING_PENDING_LABEL,
+  AWAKENING_BATCH_01,
+  AWAKENING_COMING_SOON_LABEL,
+  AWAKENING_COMBAT_PENDING_LABEL,
   AWAKENING_REGISTRY,
+  AWAKENING_RULES_VERSION,
   STAR_ENHANCEMENT_CONFIG,
   acquireRider,
   acquireRidersBatch,
@@ -69,9 +72,11 @@ import {
   getTotalStarEnhancementCost,
   isStarEnhancementEligibleRarity,
   previewStarEnhancement,
+  resolveAwakeningParameters,
   resolveEligibleAwakeningAbilitiesForBattle,
 } from './starEnhancement';
 import type { AwakeningAbilityDefinition } from './starEnhancement';
+import { BATCH_01_SKILL_IDS, SKILL_BY_ID } from '../skillDatabase';
 
 export interface StarEnhancementTestCaseResult {
   id: string;
@@ -596,17 +601,41 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 34-36: Awakening Declarative Architecture & Pending Safety
   // ---------------------------------------------------------------------------
-  test('T34', 'Production AWAKENING_REGISTRY is empty in Phase 03.5.3-B and shows pending label', () => {
-    assertEqual(AWAKENING_REGISTRY.length, 0, 'Registry must be empty in 03.5.3-B');
-    const tiers = getAwakeningTierStates(kuuga.id, 5);
-    assertEqual(tiers.length, 5, 'Must expose 5 Awakening tiers');
-    for (const tier of tiers) {
-      assert(tier.starRequirementMet, `At 5★ tier ${tier.requiredStar} starRequirementMet must be true`);
-      assert(!tier.definitionAvailable, 'No fabricated definition allowed');
-      assert(!tier.effectImplemented, 'No effect implemented yet');
-      assertEqual(tier.statusLabel, AWAKENING_PENDING_LABEL, 'Must display pending label');
+  test('T34', 'Phase 03.5.3-C1 registers 25 DEFINED Batch 01 abilities while battle hook returns []', () => {
+    assertEqual(AWAKENING_REGISTRY.length, 25, 'Registry must contain exactly 25 Batch 01 definitions');
+    assertEqual(AWAKENING_BATCH_01.length, 25, 'AWAKENING_BATCH_01 must contain 25 definitions');
+
+    const batch01Ids = [
+      'heisei_01_kuuga',
+      'heisei_02_agito',
+      'heisei_03_ryuki',
+      'heisei_04_faiz',
+      'heisei_05_blade',
+    ];
+    for (const riderId of batch01Ids) {
+      const tiers = getAwakeningTierStates(riderId, 5);
+      assertEqual(tiers.length, 5, `${riderId} must expose 5 Awakening tiers`);
+      for (const tier of tiers) {
+        assert(tier.starRequirementMet, `${riderId} tier ${tier.requiredStar} starRequirementMet must be true at 5★`);
+        assert(tier.definitionAvailable, `${riderId} tier ${tier.requiredStar} must have a definition`);
+        assert(!tier.effectImplemented, `${riderId} tier ${tier.requiredStar} must NOT be implemented in C1`);
+        assertEqual(tier.statusLabel, AWAKENING_COMBAT_PENDING_LABEL, 'Batch 01 status must be COMBAT IMPLEMENTATION PENDING');
+      }
+      assertEqual(
+        resolveEligibleAwakeningAbilitiesForBattle(riderId, 5).length,
+        0,
+        `${riderId} battle hook must return [] until combat implementation phase`
+      );
     }
-    assertEqual(resolveEligibleAwakeningAbilitiesForBattle(kuuga.id, 5).length, 0, 'Battle hook must return []');
+
+    // Non-Batch-01 Riders must remain empty and show COMING SOON
+    const hibikiTiers = getAwakeningTierStates('heisei_06_hibiki', 5);
+    assertEqual(hibikiTiers.length, 5, 'Hibiki must still expose 5 tier slots');
+    for (const tier of hibikiTiers) {
+      assert(!tier.definitionAvailable, 'Hibiki must have no Awakening definition in Batch 01');
+      assert(!tier.effectImplemented, 'Hibiki must have no implemented effect');
+      assertEqual(tier.statusLabel, AWAKENING_COMING_SOON_LABEL, 'Undefined Rider status must be COMING SOON');
+    }
   });
 
   test('T35', 'Declarative Awakening schema resolves IMPLEMENTED only via isolated test registry', () => {
@@ -615,6 +644,7 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
         awakeningId: 'test_awk_1',
         collectibleId: kuuga.id,
         requiredStar: 1,
+        awakeningTier: 1,
         displayName: 'Test Awakening I',
         description: 'Defined only',
         awakeningCategory: 'STAT_MODIFIER',
@@ -624,6 +654,7 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
         awakeningId: 'test_awk_2',
         collectibleId: kuuga.id,
         requiredStar: 2,
+        awakeningTier: 2,
         displayName: 'Test Awakening II',
         description: 'Implemented mock',
         awakeningCategory: 'PASSIVE_MODIFIER',
@@ -787,7 +818,177 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
     const unit = session.playerUnits.find((u) => u.riderId === kuuga.id);
     assertEqual(unit?.starLevel, 5, 'CombatUnit starLevel must be 5');
     assertEqual(unit?.maxHp, expected.finalStats.hp, 'CombatUnit maxHp mismatch');
-    assertEqual(unit?.awakeningAbilityIds?.length ?? 0, 0, 'Awakening IDs must remain empty in 03.5.3-B');
+    assertEqual(unit?.awakeningAbilityIds?.length ?? 0, 0, 'Awakening IDs must remain empty in C1');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 41-46: Phase 03.5.3-C1 Batch 01 Awakening Data Validation Suite
+  // ---------------------------------------------------------------------------
+  test('T41', 'All 25 Batch 01 Awakening IDs are unique, declarative, and cover Stars 1–5 per Rider', () => {
+    const seenIds = new Set<string>();
+    const countsByRider: Record<string, number[]> = {};
+
+    for (const def of AWAKENING_BATCH_01) {
+      assert(!seenIds.has(def.awakeningId), `Duplicate awakeningId: ${def.awakeningId}`);
+      seenIds.add(def.awakeningId);
+      assertEqual(def.implementationStatus, 'DEFINED', `${def.awakeningId} must be DEFINED`);
+      assertEqual(def.awakeningRulesVersion, AWAKENING_RULES_VERSION, 'Rules version mismatch');
+      assertEqual(def.awakeningTier, def.requiredStar, `${def.awakeningId} tier must match requiredStar`);
+
+      // Ensure pure declarative data (no executable functions anywhere in top-level record or parameter maps)
+      for (const value of Object.values(def)) {
+        assert(typeof value !== 'function', `${def.awakeningId} must not contain functions`);
+      }
+      if (def.conditionParameters) {
+        for (const value of Object.values(def.conditionParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} conditionParameters must be declarative`);
+        }
+      }
+      if (def.effectParameters) {
+        for (const value of Object.values(def.effectParameters)) {
+          assert(typeof value !== 'function', `${def.awakeningId} effectParameters must be declarative`);
+        }
+      }
+
+      const list = countsByRider[def.collectibleId] ?? [];
+      list.push(def.requiredStar);
+      countsByRider[def.collectibleId] = list;
+    }
+
+    const expectedRiders = [
+      'heisei_01_kuuga',
+      'heisei_02_agito',
+      'heisei_03_ryuki',
+      'heisei_04_faiz',
+      'heisei_05_blade',
+    ];
+    assertEqual(Object.keys(countsByRider).length, 5, 'Exactly 5 Riders in Batch 01');
+    for (const riderId of expectedRiders) {
+      const stars = (countsByRider[riderId] ?? []).slice().sort((a, b) => a - b);
+      assertEqual(stars.join(','), '1,2,3,4,5', `${riderId} must have exactly Stars 1,2,3,4,5`);
+    }
+  });
+
+  test('T42', 'All Batch 01 collectibleId and targetSkillId references resolve accurately in existing databases', () => {
+    for (const def of AWAKENING_BATCH_01) {
+      const rider = RIDER_BY_ID[def.collectibleId];
+      assert(Boolean(rider), `Missing RIDER_BY_ID entry for ${def.collectibleId}`);
+      assert(Boolean(def.targetSkillId), `${def.awakeningId} must specify targetSkillId`);
+      const skill = def.targetSkillId ? SKILL_BY_ID[def.targetSkillId] : undefined;
+      assert(Boolean(skill), `Missing SKILL_BY_ID entry for ${def.targetSkillId}`);
+      assertEqual(
+        skill?.riderId,
+        def.collectibleId,
+        `Skill ${def.targetSkillId} does not belong to ${def.collectibleId}`
+      );
+    }
+  });
+
+  test('T43', 'Star Level 0–5 cumulative eligibility unlocks 0/1/2/3/4/5 tiers without combat activation', () => {
+    for (let star = 0; star <= 5; star++) {
+      const tiers = getAwakeningTierStates(kuuga.id, star);
+      const unlockedCount = tiers.filter((t) => t.starRequirementMet).length;
+      assertEqual(unlockedCount, star, `At ${star}★ exactly ${star} tiers should be unlocked`);
+      assertEqual(
+        tiers.filter((t) => t.effectImplemented).length,
+        0,
+        `At ${star}★ zero effects may be marked implemented in C1`
+      );
+      assertEqual(
+        resolveEligibleAwakeningAbilitiesForBattle(kuuga.id, star).length,
+        0,
+        `Battle eligibility must remain [] at ${star}★ in C1`
+      );
+    }
+  });
+
+  test('T44', 'Batch 01 resolved declarative values match exact specification for all 5 Riders', () => {
+    const byKey = (riderId: string, star: number) => {
+      const def = getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star);
+      assert(Boolean(def), `Missing Awakening for ${riderId} ${star}★`);
+      return resolveAwakeningParameters(def!, 'pve').effectParameters;
+    };
+
+    // Kuuga
+    assertEqual(byKey('heisei_01_kuuga', 1).scalingMultiplier, 1.1, 'Kuuga 1★ Mighty Punch 110%');
+    assertEqual(byKey('heisei_01_kuuga', 2).activationProbability, 75, 'Kuuga 2★ Burn 75%');
+    assertEqual(byKey('heisei_01_kuuga', 3).stackLimit, 6, 'Kuuga 3★ 6 stacks');
+    assertEqual(byKey('heisei_01_kuuga', 3).maxAtkBonusPercent, 30, 'Kuuga 3★ +30% max ATK');
+    assertEqual(byKey('heisei_01_kuuga', 4).conditionalDamageBonusPercent, 30, 'Kuuga 4★ +30% vs Burn');
+    assertEqual(byKey('heisei_01_kuuga', 5).directDamageBonusPercent, 10, 'Kuuga 5★ +10% Direct DMG');
+
+    // Agito
+    assertEqual(byKey('heisei_02_agito', 1).scalingMultiplier, 0.25, 'Agito 1★ 25% Max HP shield');
+    assertEqual(byKey('heisei_02_agito', 2).durationSeconds, 6, 'Agito 2★ 6s Taunt');
+    assertEqual(byKey('heisei_02_agito', 3).defBonusPercent, 35, 'Agito 3★ +35% DEF');
+    assertEqual(byKey('heisei_02_agito', 4).damageReductionPercent, 25, 'Agito 4★ 25% DMG reduction');
+    assertEqual(byKey('heisei_02_agito', 5).healMaxHpPercent, 25, 'Agito 5★ 25% heal');
+    assertEqual(byKey('heisei_02_agito', 5).additionalShieldMaxHpPercent, 15, 'Agito 5★ 15% shield');
+    assertEqual(byKey('heisei_02_agito', 5).additionalShieldDurationSeconds, 8, 'Agito 5★ 8s shield');
+
+    // Ryuki
+    assertEqual(byKey('heisei_03_ryuki', 1).scalingMultiplier, 1.15, 'Ryuki 1★ Drag Saber 115%');
+    assertEqual(byKey('heisei_03_ryuki', 2).activationProbability, 85, 'Ryuki 2★ Burn 85%');
+    assertEqual(byKey('heisei_03_ryuki', 3).durationSeconds, 8, 'Ryuki 3★ Burn 8s');
+    assertEqual(byKey('heisei_03_ryuki', 4).secondaryScalingMultiplier, 1.8, 'Ryuki 4★ splash 180%');
+    assertEqual(byKey('heisei_03_ryuki', 5).conditionalDamageBonusPercent, 30, 'Ryuki 5★ +30% vs Burn');
+
+    // Faiz
+    assertEqual(byKey('heisei_04_faiz', 1).scalingMultiplier, 1.1, 'Faiz 1★ Faiz Edge Slash 110%');
+    assertEqual(byKey('heisei_04_faiz', 2).bonusCritRatePoints, 35, 'Faiz 2★ +35 CRIT Rate pts');
+    assertEqual(byKey('heisei_04_faiz', 3).spdBonusPercent, 20, 'Faiz 3★ +20% SPD');
+    assertEqual(byKey('heisei_04_faiz', 4).defIgnorePercent, 35, 'Faiz 4★ 35% DEF pen');
+    assertEqual(byKey('heisei_04_faiz', 5).bonusCritDamagePoints, 25, 'Faiz 5★ +25 CRIT DMG pts');
+
+    // Blade
+    assertEqual(byKey('heisei_05_blade', 1).scalingMultiplier, 1.15, 'Blade 1★ Blay Rouzer 115%');
+    assertEqual(byKey('heisei_05_blade', 2).activationProbability, 65, 'Blade 2★ Shock 65%');
+    assertEqual(byKey('heisei_05_blade', 3).stackLimit, 6, 'Blade 3★ 6 Rouse stacks');
+    assertEqual(byKey('heisei_05_blade', 4).perStackScalingMultiplier, 0.45, 'Blade 4★ +45%/stack');
+    assertEqual(byKey('heisei_05_blade', 4).maxStackPercentAt6, 670, 'Blade 4★ 670% at 6 stacks');
+    assertEqual(byKey('heisei_05_blade', 5).directDamageMultiplier, 1.15, 'Blade 5★ ×1.15');
+    assertEqual(byKey('heisei_05_blade', 5).equivalentCoefficientAt6Stacks, 7.705, 'Blade 5★ 770.5% equiv');
+  });
+
+  test('T45', 'resolveAwakeningParameters inherits PvE defaults and replaces keys for PvP overrides without mutation', () => {
+    const baseDef = AWAKENING_BATCH_01[0];
+    const pveDefault = resolveAwakeningParameters(baseDef, 'pve');
+    assertEqual(pveDefault.overrideApplied, false, 'No override on base Batch 01 record');
+    assertEqual(pveDefault.effectParameters.scalingMultiplier, 1.1, 'Default PvE multiplier');
+
+    const isolatedWithOverride: AwakeningAbilityDefinition = {
+      ...baseDef,
+      optionalModeOverrides: {
+        ranked_arena: {
+          effectParameters: {
+            scalingMultiplier: 1.05,
+            multiplierPercent: 105,
+          },
+        },
+      },
+    };
+    const arenaResolved = resolveAwakeningParameters(isolatedWithOverride, 'ranked_arena');
+    assertEqual(arenaResolved.overrideApplied, true, 'PvP override should apply');
+    assertEqual(arenaResolved.effectParameters.scalingMultiplier, 1.05, 'Override must replace key (no stacking)');
+    assertEqual(arenaResolved.effectParameters.scalingStat, 'ATK', 'Unoverridden keys must inherit');
+    assertEqual(baseDef.effectParameters?.scalingMultiplier, 1.1, 'Base definition must remain unmutated');
+  });
+
+  test('T46', 'Original SKILL_DATABASE values and Star Enhancement additive bonus remain untouched', () => {
+    const kuugaBasic = SKILL_BY_ID[BATCH_01_SKILL_IDS.kuuga.basicAttack];
+    const kuugaActive = SKILL_BY_ID[BATCH_01_SKILL_IDS.kuuga.activeSkill];
+    const agitoActive = SKILL_BY_ID[BATCH_01_SKILL_IDS.agito.activeSkill];
+    const ryukiBasic = SKILL_BY_ID[BATCH_01_SKILL_IDS.ryuki.basicAttack];
+    const faizBasic = SKILL_BY_ID[BATCH_01_SKILL_IDS.faiz.basicAttack];
+    const bladeBasic = SKILL_BY_ID[BATCH_01_SKILL_IDS.blade.basicAttack];
+
+    assertEqual(kuugaBasic?.effects[0]?.scalingMultiplier, 1.0, 'Kuuga Mighty Punch base stays 1.0');
+    assertEqual(kuugaActive?.effects[1]?.activationProbability, 60, 'Kuuga Mighty Assault Burn base stays 60%');
+    assertEqual(agitoActive?.effects[0]?.scalingMultiplier, 0.2, 'Agito Ground Guard shield base stays 0.2');
+    assertEqual(ryukiBasic?.effects[0]?.scalingMultiplier, 1.0, 'Ryuki Drag Saber base stays 1.0');
+    assertEqual(faizBasic?.effects[0]?.scalingMultiplier, 1.0, 'Faiz Edge Slash base stays 1.0');
+    assertEqual(bladeBasic?.effects[0]?.scalingMultiplier, 1.0, 'Blade Blay Rouzer Slash base stays 1.0');
+    assertEqual(STAR_ENHANCEMENT_CONFIG.statBonusPercentPerStar, 3, 'Star bonus remains +3% per star (not duplicated)');
   });
 
   const passed = results.filter((r) => r.passed).length;

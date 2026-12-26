@@ -21,6 +21,7 @@ import type {
 } from './riderDatabase';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon } from './RiderCard';
+import { DynamicRiderCard } from './DynamicRiderCard';
 import { ProgressionItemIcon } from './ProgressionItemIcon';
 import {
   ITEM_BY_ID,
@@ -29,7 +30,8 @@ import {
 } from './progression/itemDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
 import {
-  AWAKENING_PENDING_LABEL,
+  AWAKENING_COMING_SOON_LABEL,
+  AWAKENING_COMBAT_PENDING_LABEL,
   STAR_ENHANCEMENT_CONFIG,
   executeStarEnhancement,
   previewStarEnhancement,
@@ -38,6 +40,9 @@ import type {
   AwakeningTierState,
   StarEnhancementPreview,
 } from './progression/starEnhancement';
+import { SKILL_BY_ID } from './skillDatabase';
+import type { SkillType } from './skillDatabase';
+import { SkillIcon } from './SkillIcon';
 import { UI_STRINGS, useLanguage } from './i18n';
 
 function getRarityColorToken(rarity: RarityId | null): {
@@ -145,7 +150,8 @@ export interface RiderCardPreviewProps {
 }
 
 /**
- * Dynamic Rider Card Template (Phase 03.5.3-B).
+ * Dynamic Rider Card Template (Phase 03.5.3-B3).
+ * Thin backward-compatible wrapper delegating to the shared `DynamicRiderCard` component.
  * Always uses the Rider's immutable Original Rarity border and existing non-chibi
  * Full Art asset (never Current Rarity and never Battle Chibi sprites).
  */
@@ -155,118 +161,167 @@ export function RiderCardPreview({
   quantity,
   compact = false,
 }: RiderCardPreviewProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const colors = getRarityColorToken(originalRarity);
-  const fullArt = rider.assets.fullArt ?? rider.assets.portrait;
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [fullArt]);
-
   return (
-    <div
-      className={`rider-card-template ${compact ? 'rider-card-template-compact' : ''}`}
-      style={{ borderColor: colors.border }}
-      data-card-id={getRiderCardItemId(rider.id)}
-      data-original-rarity={originalRarity ?? 'TBD'}
-    >
-      <div
-        className="rct-rarity-pill font-pixel"
-        style={{
-          color: colors.text,
-          borderColor: colors.border,
-          backgroundColor: colors.bg,
-        }}
-      >
-        {originalRarity ?? 'TBD'}
-      </div>
-
-      <div className="rct-qty-pill font-pixel tabular-nums">
-        ×{formatNumber(Math.max(0, quantity))}
-      </div>
-
-      <div className="rct-art-wrap">
-        {fullArt && !imgFailed ? (
-          <img
-            src={fullArt}
-            alt={`${rider.name} Rider Card`}
-            draggable={false}
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="pixel-art rct-art-img"
-          />
-        ) : (
-          <ProgressionItemIcon
-            itemId={getRiderCardItemId(rider.id)}
-            className="h-9 w-9"
-            alt={`${rider.name} Rider Card`}
-            showTooltip
-          />
-        )}
-      </div>
-
-      <div className="rct-footer">
-        <span className="truncate font-pixel text-[6px] tracking-[0.04em] text-[#E8E9ED]">
-          {rider.name.toUpperCase()}
-        </span>
-        <span className="text-[8px] font-semibold tracking-[0.06em] text-[#9299A6]">
-          CARD
-        </span>
-      </div>
-    </div>
+    <DynamicRiderCard
+      itemId={getRiderCardItemId(rider.id)}
+      rider={rider}
+      originalRarity={originalRarity}
+      quantity={quantity}
+      showQuantity
+      size={compact ? 'sm' : 'md'}
+      showTooltip
+    />
   );
 }
 
+const SKILL_TYPE_SHORT_LABEL: Record<SkillType, string> = {
+  BASIC_ATTACK: 'BASIC',
+  ACTIVE_SKILL: 'ACTIVE',
+  ULTIMATE_SKILL: 'ULTIMATE',
+  PASSIVE_SKILL: 'PASSIVE',
+};
+
 export interface AwakeningProgressionListProps {
   tiers: readonly AwakeningTierState[];
+  accentColor?: string;
   pendingLabel?: string;
 }
 
 /**
  * Shared 5-tier Awakening progression overview (Awakening I–IV + True Awakening).
- * Displays defined ability metadata when available, otherwise the explicit pending label.
+ * Displays declarative Batch 01 ability details, affected skill icon (reusing SkillIcon),
+ * original → awakened comparison values, Star eligibility (LOCKED / UNLOCKED), and
+ * explicit implementation status (COMING SOON vs COMBAT IMPLEMENTATION PENDING).
+ * Strictly static — zero animations and zero combat execution triggers.
  */
 export function AwakeningProgressionList({
   tiers,
-  pendingLabel = AWAKENING_PENDING_LABEL,
+  accentColor = '#D4B477',
+  pendingLabel = AWAKENING_COMING_SOON_LABEL,
 }: AwakeningProgressionListProps) {
   return (
     <div className="awk-list" aria-label="Rider Awakening tiers">
       {tiers.map((tier) => {
-        const hasDef = tier.definitionAvailable && tier.definition !== null;
+        const def = tier.definitionAvailable ? tier.definition : null;
+        const targetSkill =
+          def?.targetSkillId ? SKILL_BY_ID[def.targetSkillId] ?? null : null;
+        const statusText = def
+          ? tier.effectImplemented
+            ? 'IMPLEMENTED'
+            : AWAKENING_COMBAT_PENDING_LABEL
+          : pendingLabel;
+
         return (
           <div
             key={tier.requiredStar}
             className={`awk-row ${tier.starRequirementMet ? 'awk-row-unlocked' : 'awk-row-locked'}`}
             data-awakening-star={tier.requiredStar}
             data-star-met={tier.starRequirementMet ? 'true' : 'false'}
+            data-awakening-status={def ? def.implementationStatus : 'NONE'}
           >
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className="font-pixel text-[7px] text-[#D4B477] tabular-nums">
-                {tier.requiredStar}★
-              </span>
-              <span className="text-[10px] font-semibold text-[#E8E9ED]">
-                {tier.tierName}
-              </span>
-            </div>
-            <div className="min-w-0 text-right">
-              {hasDef && tier.definition ? (
-                <div className="truncate text-[9px] text-[#E8E9ED]" title={tier.definition.description}>
-                  {tier.definition.displayName}
-                  {!tier.effectImplemented && (
-                    <span className="ml-1 text-[#9299A6]">(Pending)</span>
-                  )}
-                </div>
-              ) : (
-                <div className="truncate text-[9px] text-[#9299A6]">
-                  {pendingLabel}
-                </div>
-              )}
-              <div className="text-[8px] tracking-[0.04em] text-[#9299A6]">
-                {tier.starRequirementMet ? 'STAR UNLOCKED' : `REQ ${tier.requiredStar}★`}
+            {/* Row Header: Star level, Tier & Name, Eligibility Badge */}
+            <div className="awk-row-header">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={`font-pixel shrink-0 text-[7px] tabular-nums ${
+                    tier.starRequirementMet ? 'text-[#D4B477]' : 'text-[#6E7685]'
+                  }`}
+                >
+                  {tier.requiredStar}★
+                </span>
+                <span className="shrink-0 text-[9px] font-semibold tracking-[0.02em] text-[#9299A6]">
+                  {tier.tierName}
+                </span>
+                {def && (
+                  <span
+                    className={`truncate text-[10px] font-semibold ${
+                      tier.starRequirementMet ? 'text-[#D4B477]' : 'text-[#E8E9ED]'
+                    }`}
+                  >
+                    · {def.displayName}
+                  </span>
+                )}
               </div>
+              <span
+                className={`awk-eligibility-badge shrink-0 ${
+                  tier.starRequirementMet
+                    ? 'awk-badge-unlocked'
+                    : 'awk-badge-locked'
+                }`}
+              >
+                {tier.starRequirementMet ? 'UNLOCKED' : 'LOCKED'}
+              </span>
             </div>
+
+            {def ? (
+              <div className="awk-row-body">
+                {/* Affected Skill Reference (reusing SkillIcon + SKILL_BY_ID) */}
+                {targetSkill && (
+                  <div className="awk-skill-ref">
+                    <span className="awk-skill-icon-box">
+                      <SkillIcon
+                        skillId={targetSkill.skillId}
+                        skillType={targetSkill.skillType}
+                        iconAsset={targetSkill.iconAsset}
+                        accentColor={accentColor}
+                        alt={targetSkill.skillName}
+                        className="h-4 w-4"
+                      />
+                    </span>
+                    <span className="truncate text-[9px] font-semibold text-[#E8E9ED]">
+                      {targetSkill.skillName}
+                    </span>
+                    <span className="awk-skill-type-tag">
+                      {SKILL_TYPE_SHORT_LABEL[targetSkill.skillType]}
+                    </span>
+                  </div>
+                )}
+
+                {/* Declarative Awakening Description */}
+                <p className="awk-desc">{def.description}</p>
+
+                {/* Original → Awakened Comparison */}
+                {def.displayComparison && def.displayComparison.length > 0 && (
+                  <div className="awk-compare-list">
+                    {def.displayComparison.map((delta) => (
+                      <div key={delta.label} className="awk-compare-row">
+                        <span className="text-[#9299A6]">{delta.label}</span>
+                        <span className="tabular-nums">
+                          <span className="text-[#9299A6]">{delta.original}</span>
+                          <span className="mx-1 text-[#6E7685]" aria-hidden="true">
+                            →
+                          </span>
+                          <span
+                            className={
+                              tier.starRequirementMet
+                                ? 'font-semibold text-[#D4B477]'
+                                : 'font-semibold text-[#E8E9ED]'
+                            }
+                          >
+                            {delta.awakened}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Implementation Status */}
+                <div
+                  className={`awk-status-line ${
+                    tier.effectImplemented
+                      ? 'text-[#22C55E]'
+                      : 'text-[#9299A6]'
+                  }`}
+                >
+                  {statusText}
+                </div>
+              </div>
+            ) : (
+              <div className="awk-row-empty">
+                <span className="text-[9px] text-[#9299A6]">{statusText}</span>
+              </div>
+            )}
           </div>
         );
       })}
@@ -576,14 +631,14 @@ export default function StarEnhancementModal({
                 compact
               />
               <div className="min-w-0 flex-1 text-[10px] leading-snug">
-                <div className="font-semibold text-[#E8E9ED] truncate">
+                <div className="truncate font-semibold text-[#E8E9ED]">
                   {cardOwnerRider.name} {t.riderCard}
                 </div>
                 <div className="mt-0.5 text-[9px] text-[#9299A6]">
                   {t.originalRarity}: {preview.originalRarity ?? 'TBD'}
                 </div>
                 <div
-                  className="mt-1 inline-flex items-center gap-1 text-[9px] text-[#D4B477] tabular-nums"
+                  className="star-universal-ref mt-1.5 inline-flex items-center gap-1.5 text-[9px] text-[#D4B477] tabular-nums"
                   title={
                     ITEM_BY_ID[UNIVERSAL_RIDER_CARD_ID]
                       ? `${ITEM_BY_ID[UNIVERSAL_RIDER_CARD_ID].name} — ${ITEM_BY_ID[UNIVERSAL_RIDER_CARD_ID].description}`
@@ -592,12 +647,17 @@ export default function StarEnhancementModal({
                 >
                   <ProgressionItemIcon
                     itemId={UNIVERSAL_RIDER_CARD_ID}
-                    className="h-4 w-4 shrink-0"
+                    className="h-6 w-6 shrink-0"
                     alt={t.universalCard}
                     showTooltip
                   />
-                  <span>
-                    {t.universalCard}: {formatNumber(sub.ownedUniversalCards)}
+                  <span className="leading-tight">
+                    <span className="block text-[8px] text-[#9299A6]">
+                      {t.universalCard}
+                    </span>
+                    <strong className="font-semibold text-[#D4B477]">
+                      ×{formatNumber(sub.ownedUniversalCards)}
+                    </strong>
                   </span>
                 </div>
               </div>
@@ -736,19 +796,67 @@ export default function StarEnhancementModal({
                 </div>
 
                 {/* Next Awakening Tier Callout */}
-                {preview.nextAwakeningTier && (
-                  <div className="ru-section-box">
-                    <div className="ru-section-title">
-                      <span>{preview.nextAwakeningTier.displayName}</span>
-                      <span className="text-[#D4B477] tabular-nums">
-                        {preview.nextAwakeningTier.requiredStar}★
-                      </span>
+                {preview.nextAwakeningTier && (() => {
+                  const nextTierState =
+                    preview.awakeningTiers.find(
+                      (tier) =>
+                        tier.requiredStar === preview.nextAwakeningTier!.requiredStar
+                    ) ?? null;
+                  const nextDef = nextTierState?.definition ?? null;
+                  const nextSkill =
+                    nextDef?.targetSkillId
+                      ? SKILL_BY_ID[nextDef.targetSkillId] ?? null
+                      : null;
+                  return (
+                    <div className="ru-section-box">
+                      <div className="ru-section-title">
+                        <span className="truncate">
+                          {preview.nextAwakeningTier.displayName}
+                          {nextDef ? ` · ${nextDef.displayName}` : ''}
+                        </span>
+                        <span className="shrink-0 text-[#D4B477] tabular-nums">
+                          {preview.nextAwakeningTier.requiredStar}★
+                        </span>
+                      </div>
+                      {nextDef ? (
+                        <div className="flex flex-col gap-1">
+                          {nextSkill && (
+                            <div className="flex items-center gap-1.5 text-[9.5px] text-[#E8E9ED]">
+                              <span className="awk-skill-icon-box">
+                                <SkillIcon
+                                  skillId={nextSkill.skillId}
+                                  skillType={nextSkill.skillType}
+                                  iconAsset={nextSkill.iconAsset}
+                                  accentColor={attributeMeta.color}
+                                  alt={nextSkill.skillName}
+                                  className="h-3.5 w-3.5"
+                                />
+                              </span>
+                              <span className="truncate font-semibold">
+                                {nextSkill.skillName}
+                              </span>
+                              <span className="awk-skill-type-tag">
+                                {SKILL_TYPE_SHORT_LABEL[nextSkill.skillType]}
+                              </span>
+                            </div>
+                          )}
+                          <div className="text-[9.5px] leading-snug text-[#9299A6]">
+                            {nextDef.description}
+                          </div>
+                          <div className="awk-status-line text-[#9299A6]">
+                            {nextTierState?.effectImplemented
+                              ? 'IMPLEMENTED'
+                              : AWAKENING_COMBAT_PENDING_LABEL}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-[9.5px] text-[#9299A6]">
+                          {AWAKENING_COMING_SOON_LABEL}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[10px] text-[#9299A6]">
-                      {AWAKENING_PENDING_LABEL}
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Cost & Universal Substitution Requirements */}
                 <div className="ru-section-box">
@@ -768,13 +876,16 @@ export default function StarEnhancementModal({
                           : undefined
                       }
                     >
-                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[#E8E9ED]">
+                      <span className="inline-flex min-w-0 items-center gap-2 text-[#E8E9ED]">
                         {preview.cardItemId && (
-                          <ProgressionItemIcon
+                          <DynamicRiderCard
                             itemId={preview.cardItemId}
-                            className="h-5 w-5 shrink-0"
-                            alt={`${cardOwnerRider.name} ${t.riderCard}`}
+                            rider={cardOwnerRider}
+                            originalRarity={preview.originalRarity}
+                            size="xs"
+                            showQuantity={false}
                             showTooltip
+                            alt={`${cardOwnerRider.name} ${t.riderCard}`}
                           />
                         )}
                         <span className="truncate">
@@ -801,10 +912,10 @@ export default function StarEnhancementModal({
                             : undefined
                         }
                       >
-                        <span className="inline-flex min-w-0 items-center gap-1.5 text-[#D4B477]">
+                        <span className="inline-flex min-w-0 items-center gap-2 text-[#D4B477]">
                           <ProgressionItemIcon
                             itemId={UNIVERSAL_RIDER_CARD_ID}
-                            className="h-6 w-6 shrink-0"
+                            className="h-7 w-7 shrink-0"
                             alt={t.universalCard}
                             showTooltip
                           />
@@ -875,7 +986,8 @@ export default function StarEnhancementModal({
               </div>
               <AwakeningProgressionList
                 tiers={preview.awakeningTiers}
-                pendingLabel={AWAKENING_PENDING_LABEL}
+                accentColor={attributeMeta.color}
+                pendingLabel={AWAKENING_COMING_SOON_LABEL}
               />
             </div>
 
@@ -887,11 +999,14 @@ export default function StarEnhancementModal({
                     <div className="flex flex-wrap items-center gap-1 text-[10px] leading-snug text-[#E8E9ED] tabular-nums">
                       <span>Consume</span>
                       {preview.cardItemId && (
-                        <ProgressionItemIcon
+                        <DynamicRiderCard
                           itemId={preview.cardItemId}
-                          className="h-4 w-4 shrink-0"
-                          alt={`${cardOwnerRider.name} ${t.riderCard}`}
+                          rider={cardOwnerRider}
+                          originalRarity={preview.originalRarity}
+                          size="xs"
+                          showQuantity={false}
                           showTooltip
+                          alt={`${cardOwnerRider.name} ${t.riderCard}`}
                         />
                       )}
                       <strong className="text-[#D4B477]">{formatNumber(sub.specificCardsUsed)}</strong>
@@ -901,7 +1016,7 @@ export default function StarEnhancementModal({
                           <span>+</span>
                           <ProgressionItemIcon
                             itemId={UNIVERSAL_RIDER_CARD_ID}
-                            className="h-5 w-5 shrink-0"
+                            className="h-6 w-6 shrink-0"
                             alt={t.universalCard}
                             showTooltip
                           />

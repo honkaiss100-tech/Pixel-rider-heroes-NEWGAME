@@ -23,7 +23,7 @@ export interface RarityFrameProps {
   children?: ReactNode;
 }
 
-interface FramePalette {
+export interface FramePalette {
   outer: string;
   main: string;
   dark: string;
@@ -36,7 +36,7 @@ interface FramePalette {
   emblemText: string;
 }
 
-const UNASSIGNED_PALETTE: FramePalette = {
+export const UNASSIGNED_PALETTE: FramePalette = {
   outer: '#090B0E',
   main: '#303642',
   dark: '#181C24',
@@ -49,7 +49,7 @@ const UNASSIGNED_PALETTE: FramePalette = {
   emblemText: '#9299A6',
 };
 
-const FRAME_PALETTES: Readonly<Record<RarityId, FramePalette>> = {
+export const FRAME_PALETTES: Readonly<Record<RarityId, FramePalette>> = {
   SECRET: {
     outer: '#241B3E',
     main: '#C7B6FF',
@@ -112,7 +112,7 @@ const FRAME_PALETTES: Readonly<Record<RarityId, FramePalette>> = {
   },
 };
 
-function FrameSvg({
+export function FrameSvg({
   rarity,
   palette,
   uid,

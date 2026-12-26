@@ -27,7 +27,6 @@ import {
   isValidRarity,
   normalizeCurrentRarity,
   normalizeStarLevelValue,
-  resolveCanonicalRiderId,
 } from '../riderDatabase';
 import type {
   PlayerRiderRecord,
@@ -36,7 +35,6 @@ import type {
   RiderDefinition,
   RiderFormDefinition,
 } from '../riderDatabase';
-import type { PassiveTriggerType, SkillEffectType } from '../skillDatabase';
 import {
   UNIVERSAL_RIDER_CARD_ID,
   getInventoryItemCount,
@@ -48,6 +46,16 @@ import { isNormalRarity } from './rarityUpgradeConfig';
 import { calculateCharacterStats, compareCharacterStats } from './statCalculator';
 import type { GrowthStatDelta } from './statCalculator';
 
+import {
+  AWAKENING_REGISTRY,
+  AWAKENING_TIER_META,
+  getAwakeningTierStates,
+} from './awakeningDatabase';
+import type {
+  AwakeningTierMeta,
+  AwakeningTierState,
+} from './awakeningDatabase';
+
 export {
   MAX_STAR_LEVEL,
   MIN_STAR_LEVEL,
@@ -55,6 +63,8 @@ export {
   getStarBonusPercent,
   normalizeStarLevelValue,
 };
+
+export * from './awakeningDatabase';
 
 // =============================================================================
 // CENTRALIZED STAR ENHANCEMENT CONFIGURATION
@@ -239,137 +249,8 @@ export function calculateUniversalCardSubstitution(
 }
 
 // =============================================================================
-// LIGHTWEIGHT HYBRID RIDER AWAKENING DATA ARCHITECTURE
+// LIGHTWEIGHT HYBRID RIDER AWAKENING HELPERS (DEFINED IN awakeningDatabase.ts)
 // =============================================================================
-
-export const AWAKENING_PENDING_LABEL =
-  'AWAKENING ABILITY — PENDING IMPLEMENTATION' as const;
-
-export type AwakeningCategory =
-  | 'SKILL_MODIFIER'
-  | 'PASSIVE_MODIFIER'
-  | 'CONDITIONAL_EFFECT'
-  | 'STACK_MODIFIER'
-  | 'STATUS_MODIFIER'
-  | 'HEALING_MODIFIER'
-  | 'SHIELD_MODIFIER'
-  | 'COOLDOWN_MODIFIER'
-  | 'ACTION_TIMING_MODIFIER'
-  | 'STAT_MODIFIER';
-
-export type AwakeningImplementationStatus =
-  | 'PENDING'
-  | 'DEFINED'
-  | 'IMPLEMENTED';
-
-export interface AwakeningTierMeta {
-  readonly requiredStar: 1 | 2 | 3 | 4 | 5;
-  readonly displayName: string;
-  readonly shortLabel: string;
-}
-
-export const AWAKENING_TIER_META: readonly AwakeningTierMeta[] = [
-  { requiredStar: 1, displayName: 'Awakening I', shortLabel: 'AWK I' },
-  { requiredStar: 2, displayName: 'Awakening II', shortLabel: 'AWK II' },
-  { requiredStar: 3, displayName: 'Awakening III', shortLabel: 'AWK III' },
-  { requiredStar: 4, displayName: 'Awakening IV', shortLabel: 'AWK IV' },
-  { requiredStar: 5, displayName: 'True Awakening', shortLabel: 'TRUE' },
-] as const;
-
-/**
- * Pure declarative Awakening definition schema for Phase 03.5.3-C.
- * Strictly data-only (NO executable functions or per-Rider scripts).
- */
-export interface AwakeningAbilityDefinition {
-  readonly awakeningId: string;
-  readonly collectibleId: string;
-  readonly requiredStar: 1 | 2 | 3 | 4 | 5;
-  readonly displayName: string;
-  readonly description: string;
-  readonly awakeningCategory: AwakeningCategory;
-  /** Optional explicit Form scope for future Form-specific Awakening enhancements. */
-  readonly formId?: string | null;
-  readonly targetSkillId?: string | null;
-  readonly triggerType?: PassiveTriggerType | null;
-  readonly effectType?: SkillEffectType | null;
-  readonly conditionParameters?: Readonly<Record<string, string | number | boolean | null>>;
-  readonly effectParameters?: Readonly<Record<string, string | number | boolean | null>>;
-  readonly implementationStatus: AwakeningImplementationStatus;
-}
-
-/**
- * Centralized Awakening Ability Registry (empty during Phase 03.5.3-B).
- * The 100 Rider-specific Awakening abilities will be populated in Phase 03.5.3-C.
- */
-export const AWAKENING_REGISTRY: readonly AwakeningAbilityDefinition[] = Object.freeze([]);
-
-/**
- * Lazy-safe lookup helper returning all registered Awakening definitions for a collectible Rider.
- */
-export function getAwakeningAbilitiesForRider(
-  collectibleId: string,
-  registry: readonly AwakeningAbilityDefinition[] = AWAKENING_REGISTRY,
-  formId?: string | null
-): readonly AwakeningAbilityDefinition[] {
-  const canonicalId = resolveCanonicalRiderId(collectibleId);
-  return registry.filter(
-    (entry) =>
-      entry.collectibleId === canonicalId &&
-      (entry.formId === undefined || entry.formId === null || entry.formId === formId)
-  );
-}
-
-export interface AwakeningTierState {
-  readonly requiredStar: 1 | 2 | 3 | 4 | 5;
-  readonly tierName: string;
-  readonly shortLabel: string;
-  /** True when the Rider's current Star Level satisfies this tier's requirement. */
-  readonly starRequirementMet: boolean;
-  /** True only when a declarative Awakening definition exists in the registry. */
-  readonly definitionAvailable: boolean;
-  /** True only when the definition is marked IMPLEMENTED. */
-  readonly effectImplemented: boolean;
-  readonly definition: AwakeningAbilityDefinition | null;
-  readonly statusLabel: string;
-}
-
-/**
- * Resolves the 5 sequential Awakening tiers for UI display and eligibility checks.
- * Clearly distinguishes:
- *  - Star requirement satisfied
- *  - Awakening definition available
- *  - Awakening effect implemented
- */
-export function getAwakeningTierStates(
-  collectibleId: string,
-  starLevel: number,
-  registry: readonly AwakeningAbilityDefinition[] = AWAKENING_REGISTRY,
-  formId?: string | null
-): readonly AwakeningTierState[] {
-  const safeStar = normalizeStarLevelValue(starLevel);
-  const defs = getAwakeningAbilitiesForRider(collectibleId, registry, formId);
-  return AWAKENING_TIER_META.map((tier) => {
-    const def = defs.find((d) => d.requiredStar === tier.requiredStar) ?? null;
-    const starRequirementMet = safeStar >= tier.requiredStar;
-    const definitionAvailable = def !== null;
-    const effectImplemented = def?.implementationStatus === 'IMPLEMENTED';
-    const statusLabel = !definitionAvailable
-      ? AWAKENING_PENDING_LABEL
-      : effectImplemented
-        ? 'IMPLEMENTED'
-        : 'DEFINED — NOT YET ACTIVE';
-    return {
-      requiredStar: tier.requiredStar,
-      tierName: tier.displayName,
-      shortLabel: tier.shortLabel,
-      starRequirementMet,
-      definitionAvailable,
-      effectImplemented,
-      definition: def,
-      statusLabel,
-    };
-  });
-}
 
 export function getNextAwakeningTierMeta(currentStar: number): AwakeningTierMeta | null {
   const nextStep = getNextStarEnhancementStep(currentStar);
@@ -378,28 +259,6 @@ export function getNextAwakeningTierMeta(currentStar: number): AwakeningTierMeta
   }
   return (
     AWAKENING_TIER_META.find((t) => t.requiredStar === nextStep.toStar) ?? null
-  );
-}
-
-/**
- * Future Battle Session initializer hook.
- * Strictly returns ONLY Awakening abilities whose Star requirement is satisfied
- * AND whose `implementationStatus === 'IMPLEMENTED'`.
- * Returns an empty array in Phase 03.5.3-B so undefined abilities NEVER execute.
- */
-export function resolveEligibleAwakeningAbilitiesForBattle(
-  collectibleId: string,
-  starLevel: number,
-  formId?: string | null,
-  registry: readonly AwakeningAbilityDefinition[] = AWAKENING_REGISTRY
-): readonly AwakeningAbilityDefinition[] {
-  const safeStar = normalizeStarLevelValue(starLevel);
-  if (safeStar <= 0 || registry.length === 0) {
-    return [];
-  }
-  return getAwakeningAbilitiesForRider(collectibleId, registry, formId).filter(
-    (entry) =>
-      safeStar >= entry.requiredStar && entry.implementationStatus === 'IMPLEMENTED'
   );
 }
 
