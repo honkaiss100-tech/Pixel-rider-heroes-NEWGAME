@@ -640,7 +640,7 @@ export default function App() {
 
   const handleStartBattleWithSnapshot = useCallback(
     (snapshot: BattleEntrySnapshot) => {
-      if (transitionLockRef.current) {
+      if (transitionLockRef.current || screen === 'battle') {
         return;
       }
       setActiveBattleSnapshot(snapshot);
@@ -648,7 +648,7 @@ export default function App() {
       hasNavigatedRef.current = true;
       setScreen('battle');
     },
-    []
+    [screen]
   );
 
   const handleOpenBattlePreview = useCallback(() => {
@@ -1036,6 +1036,7 @@ export default function App() {
         <TeamFormationScreen
           mode={teamMode}
           roster={roster}
+          inventory={inventory}
           teamState={teamState}
           saveStatus={teamSaveStatus}
           saveError={teamSaveError}

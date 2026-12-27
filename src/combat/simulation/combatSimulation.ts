@@ -68,6 +68,8 @@ import type {
   LockedActionTargets,
   TargetResolutionResult,
 } from '../targeting';
+import { resolveNextScheduledSkillHit } from '../skills';
+import type { SkillExecutionOptions } from '../skills';
 import { createDevEnemyBasicAttackFixture } from './combatFixtures';
 
 // =============================================================================
@@ -88,6 +90,8 @@ export interface CombatSimulationStepOptions {
   /** Optional developer-only forced Crit/Block flags for controlled tests. */
   readonly forceCritical?: boolean;
   readonly forceBlock?: boolean;
+  /** @internal Optional isolated test override forwarded strictly to Skill Execution Service. */
+  readonly resolvedSkillOverride?: SkillExecutionOptions['resolvedSkillOverride'];
 }
 
 export interface CombatSimulationStepResult {
@@ -784,10 +788,36 @@ function cancelActiveAction(
       actionId: action.actionId,
       skillId: action.skillId,
       message: `Action cancelled: ${reason}`,
-      payload: { reason },
+      payload: {
+        reason,
+        executionId: action.executionId ?? null,
+        executionState: 'CANCELLED',
+      },
     },
     emitted
   );
+
+  if (action.executionId) {
+    next = appendEvent(
+      next,
+      'SKILL_EXECUTION_REJECTED',
+      {
+        timestampMs: nowMs,
+        actorBattleUnitId: action.actorBattleUnitId,
+        targetBattleUnitId: action.targetBattleUnitId,
+        actionId: action.actionId,
+        skillId: action.skillId,
+        message: `Skill execution cancelled: ${reason}`,
+        payload: {
+          executionId: action.executionId,
+          skillSlot: action.skillSlot ?? null,
+          executionState: 'CANCELLED',
+          reason,
+        },
+      },
+      emitted
+    );
+  }
 
   return next;
 }
@@ -854,9 +884,37 @@ function completeActiveAction(
       actionId: action.actionId,
       skillId: action.skillId,
       message: `${actor?.slotId ?? ''} ${actor?.displayName ?? action.actorBattleUnitId} ACTION_COMPLETED`,
+      payload: action.executionId
+        ? {
+            executionId: action.executionId,
+            skillSlot: action.skillSlot ?? null,
+            executionState: 'COMPLETED',
+          }
+        : undefined,
     },
     emitted
   );
+
+  if (action.executionId) {
+    next = appendEvent(
+      next,
+      'SKILL_EXECUTION_COMPLETED',
+      {
+        timestampMs: nowMs,
+        actorBattleUnitId: action.actorBattleUnitId,
+        targetBattleUnitId: action.targetBattleUnitId,
+        actionId: action.actionId,
+        skillId: action.skillId,
+        message: `${actor?.displayName ?? action.actorBattleUnitId} completed ${action.skillName}`,
+        payload: {
+          executionId: action.executionId,
+          skillSlot: action.skillSlot ?? null,
+          executionState: 'COMPLETED',
+        },
+      },
+      emitted
+    );
+  }
 
   return next;
 }
@@ -1240,7 +1298,18 @@ function findNextEventTimestamp(
 
   if (session.activeAction) {
     const act = session.activeAction;
-    if (act.phase === 'windup' && !act.damageApplied && act.hitAtMs < nextMs) {
+    if (act.hitPlan && act.hitPlan.length > 0 && !act.damageApplied) {
+      const applied = new Set(act.appliedHitKeys ?? []);
+      const earliestPending = act.hitPlan
+        .filter((s) => !applied.has(s.hitKey))
+        .reduce(
+          (min, s) => (s.scheduledAtMs < min ? s.scheduledAtMs : min),
+          Number.POSITIVE_INFINITY
+        );
+      if (Number.isFinite(earliestPending) && earliestPending < nextMs) {
+        nextMs = earliestPending;
+      }
+    } else if (act.phase === 'windup' && !act.damageApplied && act.hitAtMs < nextMs) {
       nextMs = act.hitAtMs;
     } else if (act.phase === 'hit' && act.recoveryAtMs < nextMs) {
       nextMs = act.recoveryAtMs;
@@ -1294,6 +1363,17 @@ export function stepCombatSimulation(
 
   let next = session;
   const emitted: CombatEventRecord[] = [];
+
+  const immediateOutcome = checkBattleOutcome(next);
+  if (immediateOutcome) {
+    next = finalizeBattleOutcome(next, immediateOutcome, emitted);
+    return {
+      session: next,
+      emittedEvents: emitted,
+      meaningfulChange: true,
+    };
+  }
+
   let sameTimestampCount = 0;
   let lastTimestamp = next.simulationTimeMs;
   let totalGuard = 0;
@@ -1344,11 +1424,72 @@ export function stepCombatSimulation(
           break;
         }
       } else if (
+        (act.phase === 'windup' || act.phase === 'hit') &&
+        !act.damageApplied &&
+        (act.actionType === 'active' || act.actionType === 'ultimate') &&
+        act.hitPlan &&
+        act.hitPlan.length > 0 &&
+        act.hitPlan.some(
+          (s) =>
+            !(act.appliedHitKeys ?? []).includes(s.hitKey) &&
+            next.simulationTimeMs + eps >= s.scheduledAtMs
+        )
+      ) {
+        const hitRes = resolveNextScheduledSkillHit(next, act, emitted, options);
+        if (hitRes.ok) {
+          next = hitRes.session;
+          const outcome = checkBattleOutcome(next);
+          if (outcome) {
+            next = finalizeBattleOutcome(next, outcome, emitted);
+          }
+        } else {
+          const resetTimer = hitRes.errorCode !== 'ACTOR_INVALIDATED';
+          next = cancelActiveAction(
+            hitRes.session,
+            act,
+            hitRes.errorCode ?? 'SKILL_EXECUTION_FAILED',
+            resetTimer,
+            emitted
+          );
+          const outcome = checkBattleOutcome(next);
+          if (outcome) {
+            next = finalizeBattleOutcome(next, outcome, emitted);
+          }
+        }
+        progressed = true;
+        if (next.battleOutcome !== null || next.phase === 'finished') {
+          break;
+        }
+      } else if (
         act.phase === 'windup' &&
         !act.damageApplied &&
         next.simulationTimeMs + eps >= act.hitAtMs
       ) {
-        next = executeBasicAttackHit(next, act, emitted, options);
+        if (act.actionType === 'active' || act.actionType === 'ultimate') {
+          const hitRes = resolveNextScheduledSkillHit(next, act, emitted, options);
+          if (hitRes.ok) {
+            next = hitRes.session;
+            const outcome = checkBattleOutcome(next);
+            if (outcome) {
+              next = finalizeBattleOutcome(next, outcome, emitted);
+            }
+          } else {
+            const resetTimer = hitRes.errorCode !== 'ACTOR_INVALIDATED';
+            next = cancelActiveAction(
+              hitRes.session,
+              act,
+              hitRes.errorCode ?? 'SKILL_EXECUTION_FAILED',
+              resetTimer,
+              emitted
+            );
+            const outcome = checkBattleOutcome(next);
+            if (outcome) {
+              next = finalizeBattleOutcome(next, outcome, emitted);
+            }
+          }
+        } else {
+          next = executeBasicAttackHit(next, act, emitted, options);
+        }
         progressed = true;
         if (next.battleOutcome !== null || next.phase === 'finished') {
           break;

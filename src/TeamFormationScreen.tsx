@@ -27,6 +27,7 @@ import type {
   RiderClassId,
   RiderDefinition,
 } from './riderDatabase';
+import type { PlayerInventoryState } from './progression/itemDatabase';
 import {
   BURNING_CHURCH_STAGE,
   DEFAULT_FORMATION_SLOTS,
@@ -73,6 +74,7 @@ export interface TeamFormationScreenProps {
   stageCode?: string;
   stageName?: string;
   roster: PlayerRosterSaveData;
+  inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
   teamState: TeamFormationState;
   saveStatus: AutoSaveStatus;
   saveError: string | null;
@@ -651,6 +653,7 @@ export default function TeamFormationScreen({
   stageCode = BURNING_CHURCH_STAGE.stageCode,
   stageName = BURNING_CHURCH_STAGE.stageName,
   roster,
+  inventory = null,
   teamState,
   saveStatus,
   saveError,
@@ -856,13 +859,14 @@ export default function TeamFormationScreen({
   const handleStartBattle = useCallback(() => {
     const built = buildBattleEntrySnapshot(activePreset, roster, {
       stageId: BURNING_CHURCH_STAGE.stageId,
+      inventory,
     });
     if (!built.ok || !built.snapshot) {
       setFeedback(built.validation.issues[0]?.message ?? 'Team is not ready for battle.');
       return;
     }
     onStartBattle(built.snapshot);
-  }, [activePreset, onStartBattle, roster]);
+  }, [activePreset, inventory, onStartBattle, roster]);
 
   const formModalMember = formSelectorPos ? activePreset.slots[formSelectorPos] : null;
   const formModalRider = formModalMember ? RIDER_BY_ID[formModalMember.riderId] : null;

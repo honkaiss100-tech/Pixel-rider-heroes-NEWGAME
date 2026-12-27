@@ -45,6 +45,58 @@ import {
   getClassGrowthCoefficients,
 } from './statGrowthConfig';
 import type { ClassGrowthCoefficients, GrowingStatKey } from './statGrowthConfig';
+import {
+  getRiderEquipmentLoadout,
+  resolveEquipmentLoadoutOwner,
+  resolveEquipmentSetBonusesFromLoadout,
+} from './equipmentDatabase';
+import type {
+  EquipmentLoadout,
+  EquipmentSetBonusResolution,
+} from './equipmentDatabase';
+import {
+  aggregateEquipmentLoadoutModifiers,
+  computeProjectedBuildStats,
+} from './equipmentPreview';
+import type { AggregatedEquipmentItemModifiers } from './equipmentPreview';
+import type { PlayerInventoryState } from './itemDatabase';
+
+export interface DeclarativeEquipmentCombatModifiers {
+  /** Penetration set 4pc DEF Ignore decimal ratio (0.15 = 15%). Declarative only until Phase 04.4. */
+  readonly defIgnore: number;
+  /** Immortal set 4pc Lifesteal decimal ratio (0.10 = 10%). Declarative only until Phase 04.4. */
+  readonly lifesteal: number;
+}
+
+export const ZERO_DECLARATIVE_EQUIPMENT_COMBAT_MODIFIERS: DeclarativeEquipmentCombatModifiers =
+  Object.freeze({
+    defIgnore: 0,
+    lifesteal: 0,
+  });
+
+function resolveEquipmentSetBonusesAndBuildStats(
+  progressionStats: RiderStats,
+  itemMods: AggregatedEquipmentItemModifiers,
+  loadout: EquipmentLoadout,
+  inventory: Pick<PlayerInventoryState, 'equipmentInstances'>,
+  collectibleId: string | null
+): {
+  readonly buildStats: RiderStats;
+  readonly setResolution: EquipmentSetBonusResolution;
+  readonly combatModifiers: DeclarativeEquipmentCombatModifiers;
+} {
+  const setResolution = resolveEquipmentSetBonusesFromLoadout(loadout, inventory, {
+    collectibleId,
+  });
+  const buildStats = computeProjectedBuildStats(progressionStats, itemMods, setResolution);
+  const defIgnore = setResolution.modifiers.specialEffects.def_ignore;
+  const lifesteal = setResolution.modifiers.specialEffects.lifesteal;
+  const combatModifiers: DeclarativeEquipmentCombatModifiers =
+    defIgnore !== 0 || lifesteal !== 0
+      ? Object.freeze({ defIgnore, lifesteal })
+      : ZERO_DECLARATIVE_EQUIPMENT_COMBAT_MODIFIERS;
+  return { buildStats, setResolution, combatModifiers };
+}
 
 export interface GrowthStatDelta {
   readonly hp: number;
@@ -76,13 +128,21 @@ export interface CharacterStatLayers {
   readonly rarityBonus: FutureStatBonusLayer;
   /** Layer 5: Phase 03.5.3-B Star Enhancement bonus (+3% per Star) applied additively with Rarity Bonus. */
   readonly starBonus: FutureStatBonusLayer;
-  /** Layer 6: Reserved for Equipment System (0 in 03.5.3-B). */
+  /** Layer 5b: Authoritative Progression Stats P (Growth + Rarity + Star, BEFORE Equipment & Set Bonuses). */
+  readonly progressionStats: RiderStats;
+  /** Layer 6: Standard Equipment Main/Sub Stats + Set Bonus net delta (HP/ATK/DEF); zero when omitted. */
   readonly equipmentBonus: FutureStatBonusLayer;
-  /** Layer 7: Reserved for Crest System (0 in 03.5.3-B). */
+  /** Aggregated equipped standard item modifiers (null when equipment context is omitted). */
+  readonly equipmentItemModifiers: AggregatedEquipmentItemModifiers | null;
+  /** Resolved equipment set bonuses (null when equipment context is omitted). */
+  readonly equipmentSetResolution: EquipmentSetBonusResolution | null;
+  /** Declarative-only set combat modifiers (DEF Ignore, Lifesteal) — NOT executed in combat until Phase 04.4. */
+  readonly equipmentSetCombatModifiers: DeclarativeEquipmentCombatModifiers;
+  /** Layer 7: Reserved for Crest System (strictly zero). */
   readonly crestBonus: FutureStatBonusLayer;
-  /** Layer 8: Reserved for Potential System (0 in 03.5.3-B). */
+  /** Layer 8: Reserved for Potential System (strictly zero). */
   readonly potentialBonus: FutureStatBonusLayer;
-  /** Layer 9: Authoritative Final Character Stats (Growth + Rarity Bonus + Star Bonus). */
+  /** Layer 9: Authoritative Final Character Stats (Progression + Standard Equipment + Set Bonuses). */
   readonly finalStats: RiderStats;
   /** Layer 10: Isolated battle-entry Effective Stats clone (base for Buff/Debuff/Passive runtime). */
   readonly effectiveBattleStats: RiderStats;
@@ -122,6 +182,12 @@ export interface CalculateCharacterStatsOptions {
   readonly currentRarity?: RarityId | null;
   /** Optional Star Enhancement level (clamped safely to integer 0..5; defaults to 0). */
   readonly starLevel?: number;
+  /** Optional authoritative standard Equipment loadout (Phase 03.5.5-J). Exclusive slot is excluded. */
+  readonly equipmentLoadout?: EquipmentLoadout | null;
+  /** Optional inventory snapshot providing owned `equipmentInstances` for loadout stat resolution. */
+  readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
+  /** Optional canonical collectible owner ID for set bonus diagnostics. */
+  readonly collectibleId?: string | null;
 }
 
 export interface StatComparisonDelta {
@@ -369,14 +435,8 @@ export function calculateCharacterStats(
         }
       : ZERO_FUTURE_STAT_BONUS;
 
-  // Layers 6–8: Explicitly zero placeholders for future progression systems
-  const equipmentBonus = ZERO_FUTURE_STAT_BONUS;
-  const crestBonus = ZERO_FUTURE_STAT_BONUS;
-  const potentialBonus = ZERO_FUTURE_STAT_BONUS;
-
-  // Layer 9: Final Character Stats
-  // Non-growing stats (SPD + all Advanced Stats) are preserved unchanged.
-  const finalStats: RiderStats = {
+  // Progression Stats P (after Level, Limit Break, Rarity Upgrade, Star Enhancement; BEFORE Equipment)
+  const progressionStats: RiderStats = {
     hp: finalHp,
     attack: finalAttack,
     defense: finalDefense,
@@ -389,6 +449,44 @@ export function calculateCharacterStats(
     healingBonus: resolvedBaseStats.healingBonus,
   };
 
+  // Layer 6: Equipped Standard Equipment Main/Sub Stats + Set Bonuses (Phase 03.5.5-J)
+  // Exclusive Equipment, Crest, and Potential remain strictly zero/excluded.
+  let equipmentBonus: FutureStatBonusLayer = ZERO_FUTURE_STAT_BONUS;
+  let equipmentItemModifiers: AggregatedEquipmentItemModifiers | null = null;
+  let equipmentSetResolution: EquipmentSetBonusResolution | null = null;
+  let equipmentSetCombatModifiers: DeclarativeEquipmentCombatModifiers =
+    ZERO_DECLARATIVE_EQUIPMENT_COMBAT_MODIFIERS;
+  let finalStats: RiderStats = progressionStats;
+
+  if (options?.equipmentLoadout && options?.inventory) {
+    const itemMods = aggregateEquipmentLoadoutModifiers(
+      options.equipmentLoadout,
+      options.inventory
+    );
+    const previewRes = resolveEquipmentSetBonusesAndBuildStats(
+      progressionStats,
+      itemMods,
+      options.equipmentLoadout,
+      options.inventory,
+      options.collectibleId ?? progressionRiderId
+    );
+    equipmentItemModifiers = itemMods;
+    equipmentSetResolution = previewRes.setResolution;
+    equipmentSetCombatModifiers = previewRes.combatModifiers;
+    finalStats = previewRes.buildStats;
+    const hpDelta = finalStats.hp - progressionStats.hp;
+    const atkDelta = finalStats.attack - progressionStats.attack;
+    const defDelta = finalStats.defense - progressionStats.defense;
+    equipmentBonus =
+      hpDelta !== 0 || atkDelta !== 0 || defDelta !== 0
+        ? { hp: hpDelta, attack: atkDelta, defense: defDelta }
+        : ZERO_FUTURE_STAT_BONUS;
+  }
+
+  // Layers 7–8: Explicitly zero placeholders for Crest and Potential systems
+  const crestBonus = ZERO_FUTURE_STAT_BONUS;
+  const potentialBonus = ZERO_FUTURE_STAT_BONUS;
+
   // Layer 10: Isolated Effective Battle Stats snapshot (ready for runtime Buff/Debuff/Passive layer)
   const effectiveBattleStats = cloneStats(finalStats);
 
@@ -398,7 +496,11 @@ export function calculateCharacterStats(
     limitBreakBonusRaw,
     rarityBonus,
     starBonus,
+    progressionStats,
     equipmentBonus,
+    equipmentItemModifiers,
+    equipmentSetResolution,
+    equipmentSetCombatModifiers,
     crestBonus,
     potentialBonus,
     finalStats,
@@ -440,6 +542,8 @@ export function calculateCharacterStatsForRoster(
     readonly overrideLimitBreakStage?: number;
     readonly overrideCurrentRarity?: RarityId | null;
     readonly overrideStarLevel?: number;
+    /** Optional inventory snapshot enabling Phase 03.5.5-J equipped standard equipment stats. */
+    readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
   }
 ): CharacterStatCalculationResult {
   const form = options?.form ?? null;
@@ -470,7 +574,7 @@ export function calculateCharacterStatsForRoster(
         : STAT_GROWTH_CONFIG.minLimitBreakStage;
 
   const currentRarity: RarityId | null =
-    options?.overrideCurrentRarity !== undefined && options.overrideCurrentRarity !== null
+    options?.overrideCurrentRarity !== undefined && options?.overrideCurrentRarity !== null
       ? normalizeCurrentRarity(originalRarity, options.overrideCurrentRarity)
       : isOwned
         ? resolveRiderCurrentRarity(rider, roster, form)
@@ -483,6 +587,14 @@ export function calculateCharacterStatsForRoster(
         ? resolveRiderStarLevel(rider, roster, form)
         : 0;
 
+  const inventory = options?.inventory ?? null;
+  const equipmentOwner = inventory
+    ? resolveEquipmentLoadoutOwner(rider.id, form?.formId ?? null)
+    : null;
+  const equipmentLoadout = inventory
+    ? getRiderEquipmentLoadout(roster, rider.id, form?.formId ?? null)
+    : null;
+
   return calculateCharacterStats(rider, {
     form,
     level,
@@ -490,6 +602,9 @@ export function calculateCharacterStatsForRoster(
     originalRarity,
     currentRarity,
     starLevel,
+    equipmentLoadout,
+    inventory,
+    collectibleId: equipmentOwner?.collectibleId ?? progressionRiderId,
   });
 }
 

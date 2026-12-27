@@ -416,6 +416,8 @@ export interface BattleControlProps {
   onInspectSkill: (skill: SkillDefinition) => void;
   /** Optional demo-only cooldown map keyed by skillId (empty by default). */
   demoCooldownBySkillId?: Readonly<Record<string, number>>;
+  /** When true (victory/defeat/draw), disables skill reservation controls. */
+  isBattleFinished?: boolean;
 }
 
 /**
@@ -436,6 +438,7 @@ export const BattleControl = memo(function BattleControl({
   onResetReservations,
   onInspectSkill,
   demoCooldownBySkillId,
+  isBattleFinished = false,
 }: BattleControlProps) {
   const { lang } = useLanguage();
   const t = UI_STRINGS[lang];
@@ -531,7 +534,7 @@ export const BattleControl = memo(function BattleControl({
             cooldown: number | null
           ): BattleSkillVisualState => {
             if (!skill) return 'unavailable';
-            if (isDefeated) return 'disabled';
+            if (isDefeated || isBattleFinished) return 'disabled';
             if (typeof cooldown === 'number' && cooldown > 0) return 'cooldown';
             if (order !== null) return 'reserved';
             if (key && selectedSkillKey === key) return 'selected';
@@ -817,7 +820,7 @@ export function BattlePauseOverlay({
             onClick={onExit}
             className="battle-modal-secondary-btn"
           >
-            EXIT PREVIEW
+            EXIT BATTLE
           </button>
         </div>
       </div>
@@ -879,7 +882,7 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
       <div className={`battle-outcome-card is-${outcome}`}>
         <div className="font-pixel battle-outcome-title">{label}</div>
         <div className="mt-1 text-[10px] text-[#9299A6]">
-          Phase 04.3.3 simulation finished (no rewards applied)
+          Test battle finished (no rewards applied)
         </div>
         <div className="mt-3 flex items-center justify-center gap-2">
           <button

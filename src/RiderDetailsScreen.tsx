@@ -563,8 +563,9 @@ export default function RiderDetailsScreen({
     () =>
       calculateCharacterStatsForRoster(rider, roster, {
         form: activePreviewForm,
+        inventory: effectiveInventory,
       }),
-    [activePreviewForm, rider, roster]
+    [activePreviewForm, effectiveInventory, rider, roster]
   );
   const isProgressionTargetOwned =
     roster.ownedRiders[statCalc.progressionRiderId]?.ownershipStatus === 'OWNED';
@@ -2245,7 +2246,7 @@ export default function RiderDetailsScreen({
             return (
               <>
                 <RiderEquipmentSummaryPanel
-                  progressionStats={statCalc.finalStats}
+                  progressionStats={statCalc.layers.progressionStats}
                   loadout={targetLoadout}
                   inventory={effectiveInventory}
                   collectibleId={targetCollectibleId}
@@ -2266,7 +2267,7 @@ export default function RiderDetailsScreen({
                   activeRiderName={rider.fullName}
                   activeRiderFormId={activePreviewForm?.formId ?? null}
                   activeRiderOwned={targetOwned}
-                  progressionStats={statCalc.finalStats}
+                  progressionStats={statCalc.layers.progressionStats}
                   currentLoadout={targetLoadout}
                   roster={roster}
                   inventory={effectiveInventory}

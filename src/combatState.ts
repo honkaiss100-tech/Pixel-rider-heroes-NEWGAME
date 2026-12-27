@@ -294,6 +294,8 @@ export interface CombatUnit {
   readonly level: number;
   readonly limitBreakStage?: number;
   readonly starLevel?: number;
+  /** Read-only battle snapshot of player skill levels (defaults to 1 when absent). */
+  readonly skillLevels?: Readonly<Partial<Record<SkillSlotKey, number>>>;
   /** Future Phase 03.5.3-C hook: strictly empty unless abilities are IMPLEMENTED. */
   readonly awakeningAbilityIds?: readonly string[];
   /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
@@ -329,6 +331,32 @@ export interface CombatAction {
   readonly lifecycle: 'PENDING' | 'STARTED' | 'RESOLVING' | 'COMPLETED' | 'CANCELLED';
 }
 
+export type SkillExecutionState =
+  | 'REQUESTED'
+  | 'VALIDATED'
+  | 'EXECUTING'
+  | 'RESOLVED'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type SkillDamagePattern =
+  | 'single'
+  | 'multi_hit'
+  | 'multi_target'
+  | 'aoe'
+  | 'splash';
+
+export interface ActiveSkillHitStep {
+  readonly hitKey: string;
+  readonly effectIndex: number;
+  readonly hitIndex: number;
+  readonly totalHits: number;
+  readonly targetBattleUnitId: string;
+  readonly role: 'primary' | 'secondary' | 'splash' | 'aoe';
+  readonly scheduledAtMs: number;
+}
+
 export interface ActiveCombatAction {
   readonly actionId: string;
   readonly combatSessionId: string;
@@ -336,7 +364,15 @@ export interface ActiveCombatAction {
   readonly targetBattleUnitId: string;
   readonly skillId: string;
   readonly skillName: string;
-  readonly actionType: 'basic';
+  readonly actionType: 'basic' | 'active' | 'ultimate';
+  /** Authoritative Phase 04.4-A/B Skill Execution tracking metadata. */
+  readonly executionId?: string;
+  readonly skillSlot?: SkillSlotKey;
+  readonly executionState?: SkillExecutionState;
+  /** Phase 04.4-B sequential multi-hit / multi-target / AoE / splash plan. */
+  readonly damagePattern?: SkillDamagePattern;
+  readonly hitPlan?: readonly ActiveSkillHitStep[];
+  readonly appliedHitKeys?: readonly string[];
   readonly startedAtMs: number;
   readonly hitAtMs: number;
   readonly recoveryAtMs: number;
@@ -364,6 +400,11 @@ export type CombatEventType =
   | 'DAMAGE_APPLIED'
   | 'ACTION_COMPLETED'
   | 'ACTION_CANCELLED'
+  | 'SKILL_EXECUTION_REQUESTED'
+  | 'SKILL_EXECUTION_VALIDATED'
+  | 'SKILL_EXECUTION_REJECTED'
+  | 'SKILL_EXECUTION_RESOLVED'
+  | 'SKILL_EXECUTION_COMPLETED'
   | 'UNIT_DEFEATED'
   | 'BATTLE_PAUSED'
   | 'BATTLE_RESUMED'
@@ -433,6 +474,8 @@ export interface CombatSession {
   readonly activeAction: ActiveCombatAction | null;
   readonly actionSequence: number;
   readonly eventSequence: number;
+  /** Bounded FIFO list of consumed Phase 04.4-A skill execution IDs for duplicate prevention. */
+  readonly executedSkillExecutionIds?: readonly string[];
   /** Base seed and immutable state cursor for dedicated TARGET_SELECTION_RNG stream. */
   readonly targetingSeed: number;
   readonly targetingRngState: number;
@@ -1530,6 +1573,33 @@ export function initializeCombatSessionFromSnapshot(
       });
     }
 
+    const resolvedSkillLevels: Readonly<Partial<Record<SkillSlotKey, number>>> = Object.freeze({
+      basicAttack:
+        typeof rosterRecord?.skillLevels?.basicAttack === 'number' &&
+        Number.isFinite(rosterRecord.skillLevels.basicAttack) &&
+        rosterRecord.skillLevels.basicAttack >= 1
+          ? Math.floor(rosterRecord.skillLevels.basicAttack)
+          : 1,
+      activeSkill:
+        typeof rosterRecord?.skillLevels?.activeSkill === 'number' &&
+        Number.isFinite(rosterRecord.skillLevels.activeSkill) &&
+        rosterRecord.skillLevels.activeSkill >= 1
+          ? Math.floor(rosterRecord.skillLevels.activeSkill)
+          : 1,
+      ultimateSkill:
+        typeof rosterRecord?.skillLevels?.ultimateSkill === 'number' &&
+        Number.isFinite(rosterRecord.skillLevels.ultimateSkill) &&
+        rosterRecord.skillLevels.ultimateSkill >= 1
+          ? Math.floor(rosterRecord.skillLevels.ultimateSkill)
+          : 1,
+      passiveSkill:
+        typeof rosterRecord?.skillLevels?.passiveSkill === 'number' &&
+        Number.isFinite(rosterRecord.skillLevels.passiveSkill) &&
+        rosterRecord.skillLevels.passiveSkill >= 1
+          ? Math.floor(rosterRecord.skillLevels.passiveSkill)
+          : 1,
+    });
+
     playerUnits.push({
       battleUnitId,
       riderId: rider.id,
@@ -1543,6 +1613,7 @@ export function initializeCombatSessionFromSnapshot(
       level: resolvedLevel,
       limitBreakStage: resolvedLimitBreakStage,
       starLevel: resolvedStarLevel,
+      skillLevels: resolvedSkillLevels,
       awakeningAbilityIds,
       attribute: effectiveTraits.attribute,
       element: effectiveTraits.attribute,

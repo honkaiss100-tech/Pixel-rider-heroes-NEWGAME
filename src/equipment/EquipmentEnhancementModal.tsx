@@ -575,17 +575,24 @@ export function EquipmentEnhancementModal({
                 <div>
                   <div className="text-[9px] text-[#9299A6]">{t.goldCost}</div>
                   <div
-                    className={`font-semibold ${
+                    className={`inline-flex items-center gap-1 font-semibold ${
                       preview.goldCost > preview.availableGold ? 'text-rose-400' : 'text-[#D4B477]'
                     }`}
                   >
-                    {preview.goldCost.toLocaleString()} / {preview.availableGold.toLocaleString()}
+                    <ProgressionItemIcon itemId="gold" className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {preview.goldCost.toLocaleString()} / {preview.availableGold.toLocaleString()}
+                    </span>
                   </div>
                 </div>
                 <div>
                   <div className="text-[9px] text-[#9299A6]">{t.refundedCredit}</div>
-                  <div className="font-semibold text-[#E8E9ED]">
-                    {preview.refundedCredit.toLocaleString()}
+                  <div className="inline-flex items-center gap-1 font-semibold text-[#E8E9ED]">
+                    <ProgressionItemIcon
+                      itemId="equipment_exp_credit"
+                      className="h-3.5 w-3.5 shrink-0"
+                    />
+                    <span>{preview.refundedCredit.toLocaleString()}</span>
                   </div>
                 </div>
                 <div>

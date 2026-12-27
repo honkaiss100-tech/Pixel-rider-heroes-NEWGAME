@@ -26,6 +26,7 @@ import {
   BattleCamera,
   BattleFormation,
 } from './BattleArena';
+import type { FloatingCombatTextItem } from './BattleArena';
 import {
   AutoBattleControl,
   BattleControl,
@@ -45,6 +46,9 @@ export interface BattleScreenProps {
   roster?: PlayerRosterSaveData;
   onExit: () => void;
 }
+
+const FLOATING_TEXT_LIFETIME_SIM_MS = 900;
+const MAX_FLOATING_COMBAT_TEXTS = 18;
 
 interface ViewportSize {
   width: number;
@@ -149,6 +153,10 @@ export default function BattleScreen({
 
   const driverRef = useRef<CombatSimulationDriver | null>(null);
   const [activeDriver, setActiveDriver] = useState<CombatSimulationDriver | null>(null);
+  const [floatingTexts, setFloatingTexts] = useState<FloatingCombatTextItem[]>([]);
+  const seenDamageEventIdsRef = useRef<Set<string>>(new Set());
+  const fctOffsetCounterRef = useRef<number>(0);
+  const finishCleanupTimerRef = useRef<number | null>(null);
 
   // Create, subscribe to, start, and cleanly dispose ONE simulation driver per session
   useEffect(() => {
@@ -158,6 +166,13 @@ export default function BattleScreen({
     setSelectedSkillKey(null);
     setInspectedSkill(null);
     setNotice(null);
+    setFloatingTexts([]);
+    seenDamageEventIdsRef.current = new Set();
+    fctOffsetCounterRef.current = 0;
+    if (finishCleanupTimerRef.current !== null) {
+      window.clearTimeout(finishCleanupTimerRef.current);
+      finishCleanupTimerRef.current = null;
+    }
 
     if (freshSession.status === 'ERROR') {
       driverRef.current = null;
@@ -169,12 +184,87 @@ export default function BattleScreen({
     driverRef.current = driver;
     setActiveDriver(driver);
 
-    // Subscribe ONLY to meaningful combat events/lifecycle/controls so the
-    // Battlefield does not rerender continuously during idle waiting ticks.
+    // Subscribe ONLY to meaningful combat events/lifecycle/controls for Battlefield rerenders.
+    // Tick notifications are used solely to prune expired floating combat text without rerendering
+    // unless an item actually expires.
     const unsubscribe = driver.subscribe((nextSession, reason) => {
       if (driverRef.current !== driver) return;
+
       if (reason === 'meaningful' || reason === 'lifecycle' || reason === 'control') {
         setCombatSession(nextSession);
+      }
+
+      if (reason === 'meaningful' || reason === 'tick' || reason === 'lifecycle') {
+        const seen = seenDamageEventIdsRef.current;
+        const incoming: FloatingCombatTextItem[] = [];
+
+        if (reason === 'meaningful' || reason === 'lifecycle') {
+          for (const evt of nextSession.events) {
+            if (
+              evt.type !== 'DAMAGE_APPLIED' ||
+              !evt.damageResult ||
+              !evt.targetBattleUnitId ||
+              seen.has(evt.eventId)
+            ) {
+              continue;
+            }
+            seen.add(evt.eventId);
+            const eventSimMs = evt.timestampMs ?? nextSession.simulationTimeMs;
+            incoming.push({
+              eventId: evt.eventId,
+              targetBattleUnitId: evt.targetBattleUnitId,
+              displayDamage: evt.damageResult.displayDamage,
+              isCritical: evt.damageResult.isCritical,
+              isBlocked: evt.damageResult.isBlocked,
+              isTrueDamage: evt.damageResult.damageType === 'true',
+              isSplash: evt.payload?.role === 'splash',
+              hitIndex:
+                typeof evt.payload?.hitIndex === 'number'
+                  ? evt.payload.hitIndex
+                  : undefined,
+              damagePattern:
+                typeof evt.payload?.damagePattern === 'string'
+                  ? evt.payload.damagePattern
+                  : undefined,
+              attributeRelationship: evt.damageResult.attributeRelationship,
+              createdAtSimMs: eventSimMs,
+              expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+              offsetIndex: fctOffsetCounterRef.current++,
+            });
+          }
+          // Keep deduplication set bounded alongside the rolling combat event log
+          if (seen.size > 200) {
+            const recentIds = new Set(nextSession.events.map((e) => e.eventId));
+            for (const id of seen) {
+              if (!recentIds.has(id)) {
+                seen.delete(id);
+              }
+            }
+          }
+        }
+
+        const simNowMs = nextSession.simulationTimeMs;
+        setFloatingTexts((prev) => {
+          const surviving = prev.filter((item) => simNowMs < item.expiresAtSimMs);
+          if (incoming.length === 0 && surviving.length === prev.length) {
+            return prev;
+          }
+          const combined =
+            incoming.length > 0 ? [...surviving, ...incoming] : surviving;
+          return combined.length > MAX_FLOATING_COMBAT_TEXTS
+            ? combined.slice(combined.length - MAX_FLOATING_COMBAT_TEXTS)
+            : combined;
+        });
+
+        if (
+          nextSession.phase === 'finished' &&
+          finishCleanupTimerRef.current === null
+        ) {
+          finishCleanupTimerRef.current = window.setTimeout(() => {
+            finishCleanupTimerRef.current = null;
+            setFloatingTexts([]);
+          }, FLOATING_TEXT_LIFETIME_SIM_MS + 100);
+        }
       }
     });
 
@@ -182,6 +272,10 @@ export default function BattleScreen({
 
     return () => {
       unsubscribe();
+      if (finishCleanupTimerRef.current !== null) {
+        window.clearTimeout(finishCleanupTimerRef.current);
+        finishCleanupTimerRef.current = null;
+      }
       if (driverRef.current === driver) {
         driverRef.current = null;
       }
@@ -314,11 +408,17 @@ export default function BattleScreen({
   }, []);
 
   const handleExitBattle = useCallback(() => {
+    if (finishCleanupTimerRef.current !== null) {
+      window.clearTimeout(finishCleanupTimerRef.current);
+      finishCleanupTimerRef.current = null;
+    }
     const driver = driverRef.current;
     if (driver) {
       driverRef.current = null;
       driver.dispose();
     }
+    setFloatingTexts([]);
+    seenDamageEventIdsRef.current.clear();
     setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
@@ -390,6 +490,10 @@ export default function BattleScreen({
           enemies={PROTOTYPE_ENEMY_PLACEHOLDERS}
           playerUnits={combatSession.playerUnits}
           enemyUnits={combatSession.enemyUnits}
+          activeAction={combatSession.activeAction}
+          isPaused={combatSession.isPaused}
+          battleSpeed={combatSession.battleSpeed}
+          floatingTexts={floatingTexts}
           baseCanvasSize={baseCanvasSize}
           bgRect={bgRect}
           floorRegion={BURNING_CHURCH_STAGE.floorRegion}
@@ -438,6 +542,7 @@ export default function BattleScreen({
         maxReservations={BURNING_CHURCH_STAGE.maxReservations}
         selectedSkillKey={selectedSkillKey}
         notice={notice}
+        isBattleFinished={combatSession.phase === 'finished'}
         onToggleReserve={handleToggleReserve}
         onResetReservations={handleResetReservations}
         onInspectSkill={handleInspectSkill}

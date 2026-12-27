@@ -5935,11 +5935,14 @@
 
 .battle-unit-defeated {
   opacity: 0;
+  filter: grayscale(1) brightness(0.45);
   pointer-events: none;
+  transition: opacity 320ms ease-out, filter 320ms ease-out;
 }
 
 .battle-portrait-defeated {
-  filter: grayscale(1) brightness(0.62);
+  filter: grayscale(1) brightness(0.55);
+  transition: filter 280ms ease-out;
 }
 
 .battle-unit-card-defeated {
@@ -6273,6 +6276,289 @@
 
 .battle-outcome-card.is-defeat .battle-outcome-title {
   color: #ef4444;
+}
+
+/* =============================================================================
+   PHASE 04.3.5 — LIGHTWEIGHT ATTACK, HIT, IMPACT & FLOATING COMBAT TEXT
+   (Transform & opacity only; never drives gameplay timing or damage.)
+   ============================================================================= */
+
+.battle-unit-motion {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 88%;
+  will-change: transform, opacity;
+}
+
+.battle-unit-anchor[data-side='PLAYER'] .battle-anim-windup {
+  transform: translate3d(-10px, -2px, 0) rotate(-3deg);
+  transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.battle-unit-anchor[data-side='ENEMY'] .battle-anim-windup {
+  transform: translate3d(10px, -2px, 0) rotate(3deg);
+  transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.battle-unit-anchor[data-side='PLAYER'] .battle-anim-lunge {
+  transform: translate3d(34px, -3px, 0) scale(1.03);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.battle-unit-anchor[data-side='ENEMY'] .battle-anim-lunge {
+  transform: translate3d(-34px, -3px, 0) scale(1.03);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.battle-unit-anchor .battle-anim-recovery {
+  transform: translate3d(0, 0, 0);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes battleHitRecoilRight {
+  0% {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1.85);
+  }
+  45% {
+    transform: translate3d(11px, -2px, 0);
+    filter: brightness(1.45);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes battleHitRecoilLeft {
+  0% {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1.85);
+  }
+  45% {
+    transform: translate3d(-11px, -2px, 0);
+    filter: brightness(1.45);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    filter: brightness(1);
+  }
+}
+
+.battle-unit-anchor[data-side='ENEMY'] .battle-anim-hit {
+  animation: battleHitRecoilRight 180ms ease-out both;
+}
+
+.battle-unit-anchor[data-side='PLAYER'] .battle-anim-hit {
+  animation: battleHitRecoilLeft 180ms ease-out both;
+}
+
+@keyframes battleImpactBurst {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+}
+
+.battle-impact-burst {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 68px;
+  height: 68px;
+  pointer-events: none;
+  animation: battleImpactBurst 180ms ease-out forwards;
+}
+
+.battle-floating-text-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes battleFloatCombatText {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -60%) scale(0.86);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -95%) scale(1.08);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -115%) scale(1);
+  }
+  75% {
+    opacity: 1;
+    transform: translate(-50%, -148%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -178%) scale(0.96);
+  }
+}
+
+.battle-fct-item {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation-name: battleFloatCombatText;
+  animation-timing-function: ease-out;
+  animation-fill-mode: forwards;
+}
+
+.battle-fct-labels {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.battle-fct-tag {
+  font-family: var(--font-pixel, monospace);
+  font-size: 7px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-shadow:
+    -1px -1px 0 #08090d,
+    1px -1px 0 #08090d,
+    -1px 1px 0 #08090d,
+    1px 1px 0 #08090d;
+}
+
+.battle-fct-tag.is-critical {
+  color: #f5c85b;
+}
+
+.battle-fct-tag.is-block {
+  color: #aab4c2;
+}
+
+.battle-fct-tag.is-advantage {
+  color: #4ade80;
+}
+
+.battle-fct-tag.is-weak {
+  color: #9ca3af;
+}
+
+.battle-fct-tag.is-true {
+  color: #67e8f9;
+}
+
+.battle-fct-tag.is-splash {
+  color: #fdba74;
+}
+
+.battle-impact-burst.is-aoe {
+  width: 82px;
+  height: 82px;
+}
+
+.battle-impact-burst.is-splash {
+  width: 60px;
+  height: 60px;
+}
+
+.battle-impact-burst.is-multi-hit {
+  width: 56px;
+  height: 56px;
+}
+
+.battle-fct-number {
+  font-family: var(--font-pixel, monospace);
+  font-size: clamp(13px, 1.9vw, 18px);
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: #f0f2f7;
+  text-shadow:
+    -2px -2px 0 #08090d,
+    2px -2px 0 #08090d,
+    -2px 2px 0 #08090d,
+    2px 2px 0 #08090d,
+    0 3px 0 #08090d;
+}
+
+.battle-fct-item.is-true .battle-fct-number {
+  color: #e0f2fe;
+}
+
+.battle-fct-item.is-splash .battle-fct-number {
+  font-size: clamp(11px, 1.6vw, 15px);
+}
+
+.battle-fct-item.is-critical .battle-fct-number {
+  color: #f5c85b;
+  font-size: clamp(15px, 2.2vw, 22px);
+}
+
+.battle-fct-item.is-blocked:not(.is-critical) .battle-fct-number {
+  color: #aab4c2;
+  font-size: clamp(12px, 1.7vw, 16px);
+}
+
+.battle-anim-paused {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-unit-defeated,
+  .battle-portrait-defeated,
+  .battle-unit-anchor[data-side='PLAYER'] .battle-anim-windup,
+  .battle-unit-anchor[data-side='ENEMY'] .battle-anim-windup,
+  .battle-unit-anchor[data-side='PLAYER'] .battle-anim-lunge,
+  .battle-unit-anchor[data-side='ENEMY'] .battle-anim-lunge,
+  .battle-unit-anchor .battle-anim-recovery {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .battle-unit-anchor[data-side='ENEMY'] .battle-anim-hit,
+  .battle-unit-anchor[data-side='PLAYER'] .battle-anim-hit {
+    animation: none !important;
+    filter: brightness(1.35);
+  }
+
+  .battle-impact-burst {
+    animation: none !important;
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(1);
+  }
+
+  @keyframes battleFloatCombatTextReduced {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -95%);
+    }
+    15% {
+      opacity: 1;
+      transform: translate(-50%, -95%);
+    }
+    80% {
+      opacity: 1;
+      transform: translate(-50%, -95%);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -95%);
+    }
+  }
+
+  .battle-fct-item {
+    animation-name: battleFloatCombatTextReduced !important;
+  }
 }
 
 /* Dev-only Phase 04.3.2 Damage Lab Modal */

@@ -11,7 +11,8 @@ import type { TeamFormationSlot } from './skillDatabase';
 import { BattleSprite } from './BattleSprite';
 import { PremiumPixelHPBar } from './PremiumPixelHPBar';
 import { getUnitCurrentHp, getUnitMaxHp } from './combatState';
-import type { CombatLifeState, CombatUnit } from './combatState';
+import type { ActiveCombatAction, CombatLifeState, CombatUnit } from './combatState';
+import type { AttributeRelationship } from './combat/damage';
 import {
   BATTLE_LAYER_Z_INDEX,
   DEFAULT_FORMATION_SLOTS,
@@ -27,8 +28,25 @@ import type {
   BattleFloorRegion,
   BattleSide,
   BattleSlotId,
+  BattleSpeedMode,
   OverheadStatusSlotData,
 } from './battleData';
+
+export interface FloatingCombatTextItem {
+  readonly eventId: string;
+  readonly targetBattleUnitId: string;
+  readonly displayDamage: number;
+  readonly isCritical: boolean;
+  readonly isBlocked: boolean;
+  readonly isTrueDamage?: boolean;
+  readonly isSplash?: boolean;
+  readonly hitIndex?: number;
+  readonly damagePattern?: string;
+  readonly attributeRelationship: AttributeRelationship;
+  readonly createdAtSimMs: number;
+  readonly expiresAtSimMs: number;
+  readonly offsetIndex: number;
+}
 
 // =============================================================================
 // LAYER 1–2: DEDICATED BURNING CHURCH BATTLE BACKGROUND & CAMERA
@@ -370,6 +388,14 @@ export interface BattleFormationProps {
   playerUnits?: readonly CombatUnit[];
   /** Authoritative enemy Combat Units from CombatSession (overrides demo HP when provided). */
   enemyUnits?: readonly CombatUnit[];
+  /** Authoritative active action from CombatSession for lightweight visual feedback only. */
+  activeAction?: ActiveCombatAction | null;
+  /** True when combat simulation is paused (freezes feedback animations). */
+  isPaused?: boolean;
+  /** Simulation speed (x1/x2) scaling visual animation duration only. */
+  battleSpeed?: BattleSpeedMode;
+  /** Bounded transient floating combat text items from resolved DAMAGE_APPLIED events. */
+  floatingTexts?: readonly FloatingCombatTextItem[];
   baseCanvasSize: number;
   bgRect: BattleBackgroundRect;
   floorRegion: BattleFloorRegion;
@@ -387,6 +413,10 @@ export const BattleFormation = memo(function BattleFormation({
   enemies,
   playerUnits,
   enemyUnits,
+  activeAction = null,
+  isPaused = false,
+  battleSpeed = 1,
+  floatingTexts = [],
   baseCanvasSize,
   bgRect,
   floorRegion,
@@ -565,47 +595,122 @@ export const BattleFormation = memo(function BattleFormation({
         ))}
       </div>
 
-      {/* Layer 4: Depth-Sorted Character Sprites */}
+      {/* Layer 4: Depth-Sorted Character Sprites + Lightweight Attack/Hit Feedback */}
       <div
         className="battle-layer battle-formation-layer"
         style={{ zIndex: BATTLE_LAYER_Z_INDEX.characterSprites }}
         aria-label="Battlefield 3v3 formation"
       >
-        {units.map((unit, idx) => (
-          <div
-            key={unit.key}
-            className={`battle-unit-anchor ${
-              unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
-            }`}
-            data-slot-id={unit.slotId}
-            data-role={unit.role}
-            data-life-state={unit.lifeState}
-            data-render-depth={unit.renderDepth}
-            data-perspective-scale={unit.perspectiveScale}
-            style={{
-              left: `${unit.screenX}px`,
-              top: `${unit.screenY}px`,
-              zIndex: idx + 1,
-              width: `${unit.canvasPx}px`,
-              height: `${unit.canvasPx}px`,
-              transform: `translate(-${unit.anchorX * 100}%, -${unit.anchorY * 100}%)`,
-            }}
-          >
-            {unit.side === 'PLAYER' && unit.riderId ? (
-              <BattleSprite
-                riderId={unit.riderId}
-                formId={unit.formId ?? null}
-                animationState="idle"
-                facing={unit.facing}
-                baseSize={unit.canvasPx}
-                scale={1}
-                className="battle-unit-sprite"
-              />
-            ) : unit.enemy ? (
-              <EnemyRiderSilhouette enemy={unit.enemy} canvasPx={unit.canvasPx} />
-            ) : null}
-          </div>
-        ))}
+        {units.map((unit, idx) => {
+          const isAttacker = activeAction?.actorBattleUnitId === unit.key;
+          const isTargetHit =
+            unit.lifeState === 'alive' &&
+            activeAction?.phase === 'hit' &&
+            (activeAction.targetBattleUnitId === unit.key ||
+              (activeAction.damagePattern === 'aoe' &&
+                (activeAction.lockedTargets?.targetIds.includes(unit.key) ?? false)) ||
+              (activeAction.damagePattern === 'multi_target' &&
+                (activeAction.lockedTargets?.targetIds.includes(unit.key) ?? false)));
+          const burstModifier =
+            activeAction?.damagePattern === 'aoe'
+              ? 'is-aoe'
+              : activeAction?.damagePattern === 'splash'
+                ? 'is-splash'
+                : activeAction?.damagePattern === 'multi_hit'
+                  ? 'is-multi-hit'
+                  : '';
+          const motionClass = isAttacker
+            ? activeAction.phase === 'windup'
+              ? 'battle-anim-windup'
+              : activeAction.phase === 'hit'
+                ? 'battle-anim-lunge'
+                : 'battle-anim-recovery'
+            : isTargetHit
+              ? 'battle-anim-hit'
+              : '';
+          const pausedClass = isPaused ? 'battle-anim-paused' : '';
+          const animDurationMs = isAttacker
+            ? (activeAction.phase === 'windup'
+                ? 200
+                : activeAction.phase === 'hit'
+                  ? 100
+                  : 300) / battleSpeed
+            : undefined;
+
+          return (
+            <div
+              key={unit.key}
+              className={`battle-unit-anchor ${
+                unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
+              } ${pausedClass}`}
+              data-side={unit.side}
+              data-slot-id={unit.slotId}
+              data-role={unit.role}
+              data-life-state={unit.lifeState}
+              data-render-depth={unit.renderDepth}
+              data-perspective-scale={unit.perspectiveScale}
+              style={{
+                left: `${unit.screenX}px`,
+                top: `${unit.screenY}px`,
+                zIndex: isAttacker ? units.length + 2 : idx + 1,
+                width: `${unit.canvasPx}px`,
+                height: `${unit.canvasPx}px`,
+                transform: `translate(-${unit.anchorX * 100}%, -${unit.anchorY * 100}%)`,
+              }}
+            >
+              <div
+                className={`battle-unit-motion ${motionClass} ${pausedClass}`}
+                style={
+                  animDurationMs && !isPaused
+                    ? { transitionDuration: `${animDurationMs}ms` }
+                    : isTargetHit && !isPaused
+                      ? { animationDuration: `${Math.round(180 / battleSpeed)}ms` }
+                      : undefined
+                }
+              >
+                {unit.side === 'PLAYER' && unit.riderId ? (
+                  <BattleSprite
+                    riderId={unit.riderId}
+                    formId={unit.formId ?? null}
+                    animationState="idle"
+                    facing={unit.facing}
+                    baseSize={unit.canvasPx}
+                    scale={1}
+                    className="battle-unit-sprite"
+                  />
+                ) : unit.enemy ? (
+                  <EnemyRiderSilhouette enemy={unit.enemy} canvasPx={unit.canvasPx} />
+                ) : null}
+
+                {isTargetHit && (
+                  <svg
+                    key={`impact_${activeAction.actionId}_${activeAction.appliedHitKeys?.length ?? 0}_${unit.key}`}
+                    viewBox="0 0 64 64"
+                    className={`battle-impact-burst ${burstModifier} ${pausedClass}`}
+                    style={{ animationDuration: `${Math.round(180 / battleSpeed)}ms` }}
+                    aria-hidden="true"
+                  >
+                    <polygon
+                      points="32,4 37,25 58,20 40,32 56,48 35,40 30,60 25,40 6,46 22,32 8,16 27,25"
+                      fill={
+                        burstModifier === 'is-aoe'
+                          ? '#FCA5A5'
+                          : burstModifier === 'is-splash'
+                            ? '#FDBA74'
+                            : burstModifier === 'is-multi-hit'
+                              ? '#67E8F9'
+                              : '#FDE68A'
+                      }
+                      stroke="#08090D"
+                      strokeWidth="2"
+                    />
+                    <circle cx="32" cy="32" r="7" fill="#FFFFFF" />
+                  </svg>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Layer 5: Overhead HP Bars & Element Icons (always readable above sprites) */}
@@ -625,7 +730,7 @@ export const BattleFormation = memo(function BattleFormation({
               key={`hud_${unit.key}`}
               className={`battle-overhead-anchor ${
                 unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
-              }`}
+              } ${isPaused ? 'battle-anim-paused' : ''}`}
               data-hud-slot={unit.slotId}
               style={{
                 left: `${unit.screenX}px`,
@@ -646,6 +751,83 @@ export const BattleFormation = memo(function BattleFormation({
           );
         })}
       </div>
+
+      {/* Layer 5.5: Bounded Floating Combat Text (read-only from resolved DAMAGE_APPLIED events) */}
+      {floatingTexts.length > 0 && (
+        <div
+          className="battle-layer battle-floating-text-layer"
+          style={{ zIndex: BATTLE_LAYER_Z_INDEX.overheadHud + 2 }}
+          aria-hidden="true"
+        >
+          {floatingTexts.map((item) => {
+            const targetUnit = units.find((u) => u.key === item.targetBattleUnitId);
+            if (!targetUnit) return null;
+            const visibleHeightAboveFoot =
+              (targetUnit.anchorY - targetUnit.headTopY) * targetUnit.canvasPx;
+            const hitVerticalStep =
+              typeof item.hitIndex === 'number' && item.hitIndex > 1
+                ? (item.hitIndex - 1) * -14
+                : 0;
+            const baseY =
+              targetUnit.screenY - visibleHeightAboveFoot * 0.72 + hitVerticalStep;
+            const staggerX = ((item.offsetIndex % 3) - 1) * 18;
+            const durationMs = Math.round(900 / battleSpeed);
+
+            return (
+              <div
+                key={item.eventId}
+                className={`battle-fct-item ${
+                  item.isCritical ? 'is-critical' : ''
+                } ${item.isBlocked ? 'is-blocked' : ''} ${
+                  item.isTrueDamage ? 'is-true' : ''
+                } ${item.isSplash ? 'is-splash' : ''} ${
+                  isPaused ? 'battle-anim-paused' : ''
+                }`}
+                style={{
+                  left: `${targetUnit.screenX + staggerX}px`,
+                  top: `${baseY}px`,
+                  animationDuration: `${durationMs}ms`,
+                }}
+                data-fct-event-id={item.eventId}
+                data-fct-crit={item.isCritical ? 'true' : undefined}
+                data-fct-block={item.isBlocked ? 'true' : undefined}
+                data-fct-true={item.isTrueDamage ? 'true' : undefined}
+                data-fct-splash={item.isSplash ? 'true' : undefined}
+                data-fct-attr={item.attributeRelationship}
+              >
+                {(item.isTrueDamage ||
+                  item.isCritical ||
+                  item.isBlocked ||
+                  item.isSplash ||
+                  item.attributeRelationship === 'advantage' ||
+                  item.attributeRelationship === 'disadvantage') && (
+                  <div className="battle-fct-labels">
+                    {item.isTrueDamage && (
+                      <span className="battle-fct-tag is-true">TRUE</span>
+                    )}
+                    {item.isSplash && (
+                      <span className="battle-fct-tag is-splash">SPLASH</span>
+                    )}
+                    {item.isCritical && (
+                      <span className="battle-fct-tag is-critical">CRITICAL</span>
+                    )}
+                    {item.isBlocked && (
+                      <span className="battle-fct-tag is-block">BLOCK</span>
+                    )}
+                    {item.attributeRelationship === 'advantage' && (
+                      <span className="battle-fct-tag is-advantage">ADVANTAGE</span>
+                    )}
+                    {item.attributeRelationship === 'disadvantage' && (
+                      <span className="battle-fct-tag is-weak">WEAK</span>
+                    )}
+                  </div>
+                )}
+                <span className="battle-fct-number">{item.displayDamage}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Optional Developer-Only Visual Debug Overlay (strictly disabled by default) */}
       {debugMode && (

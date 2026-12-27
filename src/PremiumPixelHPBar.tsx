@@ -39,10 +39,10 @@ interface HealthFillColors {
 }
 
 /**
- * Approved Design B — Health Fill Color Rules:
+ * Approved Design B — Health Fill Color Rules (Phase 04.3.5 threshold update):
  *  - Player > 50%: Green (#35B966)
- *  - Player > 25% and <= 50%: Yellow (#EAB308)
- *  - Player > 0% and <= 25%: Red (#EF4444)
+ *  - Player > 20% and <= 50%: Yellow (#EAB308)
+ *  - Player > 0% and <= 20%: Red (#EF4444)
  *  - Enemy > 0%: Crimson Red (#D74444)
  *  - 0%: Empty recessed track (#10151B)
  */
@@ -64,7 +64,7 @@ function resolveHealthFillColors(percent: number, isEnemy: boolean): HealthFillC
       shadow: '#1E7F43',
     };
   }
-  if (percent > 25) {
+  if (percent > 20) {
     return {
       main: 'var(--color-hp-warning)',
       highlight: '#FDE047',

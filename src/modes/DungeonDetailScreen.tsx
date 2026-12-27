@@ -331,8 +331,9 @@ export default function DungeonDetailScreen({
                 </div>
                 <div className="border border-[#303642] bg-[#0C0E12] px-2.5 py-2">
                   <div className="text-[10px] text-[#9299A6]">{t.goldReward}</div>
-                  <div className="mt-0.5 text-sm font-bold text-[#D4B477] tabular-nums">
-                    {diffEntry.goldReward.toLocaleString()}
+                  <div className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-bold text-[#D4B477] tabular-nums">
+                    <ProgressionItemIcon itemId={GOLD_ITEM_ID} className="h-3.5 w-3.5 shrink-0" />
+                    <span>{diffEntry.goldReward.toLocaleString()}</span>
                   </div>
                 </div>
               </>

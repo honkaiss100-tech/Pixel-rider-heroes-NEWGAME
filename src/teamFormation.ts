@@ -52,6 +52,11 @@ import type {
 import type { SkillDefinition, TeamFormationSlot } from './skillDatabase';
 import { resolveProgressionRiderId } from './progression/progressionConfig';
 import { calculateCharacterStats } from './progression/statCalculator';
+import {
+  getRiderEquipmentLoadout,
+  resolveEquipmentLoadoutOwner,
+} from './progression/equipmentDatabase';
+import type { PlayerInventoryState } from './progression/itemDatabase';
 
 // =============================================================================
 // TYPES & CONSTANTS
@@ -1015,6 +1020,7 @@ export function buildBattleEntrySnapshot(
     stageId?: string;
     forms?: readonly RiderFormDefinition[];
     identityMap?: Readonly<Record<string, string>>;
+    inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
   }
 ): BuildSnapshotResult {
   const forms = options?.forms ?? RIDER_FORMS;
@@ -1059,6 +1065,12 @@ export function buildBattleEntrySnapshot(
     const originalRarity = sourceRider.rarity;
     const currentRarity = resolveRiderCurrentRarity(rider, roster, form);
     const starLevel = normalizeStarLevelValue(progressionRecord.starLevel);
+    const equipmentOwner = options?.inventory
+      ? resolveEquipmentLoadoutOwner(rider.id, form?.formId ?? null)
+      : null;
+    const equipmentLoadout = options?.inventory
+      ? getRiderEquipmentLoadout(roster, rider.id, form?.formId ?? null)
+      : null;
     const statCalc = calculateCharacterStats(rider, {
       form,
       level: progressionRecord.level,
@@ -1066,6 +1078,9 @@ export function buildBattleEntrySnapshot(
       originalRarity,
       currentRarity,
       starLevel,
+      equipmentLoadout,
+      inventory: options?.inventory ?? null,
+      collectibleId: equipmentOwner?.collectibleId ?? progressionRiderId,
     });
     const resolvedStats: RiderStats = { ...statCalc.finalStats };
     const resolvedSkills = resolveRiderSkills(rider, form);

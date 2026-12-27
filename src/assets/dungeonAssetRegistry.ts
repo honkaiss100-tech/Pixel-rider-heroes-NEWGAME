@@ -392,6 +392,19 @@ const IMPORTED_EQUIPMENT_ICON_SRCS: Readonly<Partial<Record<EquipmentIconAssetId
     equipment_resistance_armor: '/assets/equipment/icons/resistance/armor.png',
     equipment_resistance_accessory: '/assets/equipment/icons/resistance/accessory.png',
     equipment_resistance_boots: '/assets/equipment/icons/resistance/boots.png',
+    // Phase 03.5.5-H8-B4 — Abyssal Reactor (Batch 04: 12 icons)
+    equipment_penetration_weapon: '/assets/equipment/icons/penetration/weapon.png',
+    equipment_penetration_armor: '/assets/equipment/icons/penetration/armor.png',
+    equipment_penetration_accessory: '/assets/equipment/icons/penetration/accessory.png',
+    equipment_penetration_boots: '/assets/equipment/icons/penetration/boots.png',
+    equipment_immortal_weapon: '/assets/equipment/icons/immortal/weapon.png',
+    equipment_immortal_armor: '/assets/equipment/icons/immortal/armor.png',
+    equipment_immortal_accessory: '/assets/equipment/icons/immortal/accessory.png',
+    equipment_immortal_boots: '/assets/equipment/icons/immortal/boots.png',
+    equipment_recovery_weapon: '/assets/equipment/icons/recovery/weapon.png',
+    equipment_recovery_armor: '/assets/equipment/icons/recovery/armor.png',
+    equipment_recovery_accessory: '/assets/equipment/icons/recovery/accessory.png',
+    equipment_recovery_boots: '/assets/equipment/icons/recovery/boots.png',
   });
 
 const IMPORTED_EQUIPMENT_SET_EMBLEM_SRCS: Readonly<
