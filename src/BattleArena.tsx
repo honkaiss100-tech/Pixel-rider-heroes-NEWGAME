@@ -10,7 +10,7 @@ import type { ElementId } from './riderDatabase';
 import type { TeamFormationSlot } from './skillDatabase';
 import { BattleSprite } from './BattleSprite';
 import { PremiumPixelHPBar } from './PremiumPixelHPBar';
-import { getUnitCurrentHp, getUnitMaxHp } from './combatState';
+import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatState';
 import type { ActiveCombatAction, CombatLifeState, CombatUnit } from './combatState';
 import type { AttributeRelationship } from './combat/damage';
 import {
@@ -32,10 +32,20 @@ import type {
   OverheadStatusSlotData,
 } from './battleData';
 
+export type FloatingCombatTextKind =
+  | 'damage'
+  | 'heal'
+  | 'shield'
+  | 'shield_break'
+  | 'death_prevention'
+  | 'revive';
+
 export interface FloatingCombatTextItem {
   readonly eventId: string;
   readonly targetBattleUnitId: string;
+  readonly kind?: FloatingCombatTextKind;
   readonly displayDamage: number;
+  readonly labelText?: string;
   readonly isCritical: boolean;
   readonly isBlocked: boolean;
   readonly isTrueDamage?: boolean;
@@ -138,6 +148,7 @@ export interface CharacterOverheadHUDProps {
   side: BattleSide;
   currentHP?: number;
   maxHP?: number;
+  shieldAmount?: number;
   hpPercent?: number;
   element?: ElementId | null;
   buffs?: readonly OverheadStatusSlotData[];
@@ -151,6 +162,7 @@ export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
   side,
   currentHP,
   maxHP,
+  shieldAmount = 0,
   hpPercent,
   element = null,
   buffs = [],
@@ -171,6 +183,7 @@ export const CharacterOverheadHUD = memo(function CharacterOverheadHUD({
         label={label}
         currentHP={currentHP}
         maxHP={maxHP}
+        shieldAmount={shieldAmount}
         hpPercentage={hpPercent}
         attribute={side === 'PLAYER' ? element : null}
         isEnemy={side === 'ENEMY'}
@@ -371,6 +384,7 @@ interface RenderUnitEntry {
   readonly label: string;
   readonly currentHP?: number;
   readonly maxHP?: number;
+  readonly shieldAmount?: number;
   readonly hpPercent?: number;
   readonly lifeState: CombatLifeState;
   readonly remainingSeconds?: number;
@@ -501,6 +515,7 @@ export const BattleFormation = memo(function BattleFormation({
         label: combatUnit?.displayName ?? rider.name,
         currentHP: combatUnit ? getUnitCurrentHp(combatUnit) : undefined,
         maxHP: combatUnit ? getUnitMaxHp(combatUnit) : undefined,
+        shieldAmount: combatUnit ? getUnitCurrentShield(combatUnit) : 0,
         hpPercent: combatUnit ? undefined : placement.demoHpPercent,
         lifeState: combatUnit?.lifeState ?? 'alive',
         remainingSeconds: combatUnit?.actionTimer.remainingSeconds,
@@ -555,6 +570,7 @@ export const BattleFormation = memo(function BattleFormation({
         label: combatUnit?.displayName ?? resolvedEnemy.displayLabel,
         currentHP: combatUnit ? getUnitCurrentHp(combatUnit) : undefined,
         maxHP: combatUnit ? getUnitMaxHp(combatUnit) : undefined,
+        shieldAmount: combatUnit ? getUnitCurrentShield(combatUnit) : 0,
         hpPercent: combatUnit ? undefined : resolvedEnemy.demoHpPercent,
         lifeState: combatUnit?.lifeState ?? 'alive',
         remainingSeconds: combatUnit?.actionTimer.remainingSeconds,
@@ -743,6 +759,7 @@ export const BattleFormation = memo(function BattleFormation({
                 side={unit.side}
                 currentHP={unit.currentHP}
                 maxHP={unit.maxHP}
+                shieldAmount={unit.shieldAmount}
                 hpPercent={unit.hpPercent}
                 element={unit.element}
                 isTargeted={selectedSlotId === unit.slotId}
@@ -773,10 +790,36 @@ export const BattleFormation = memo(function BattleFormation({
             const staggerX = ((item.offsetIndex % 3) - 1) * 18;
             const durationMs = Math.round(900 / battleSpeed);
 
+            const kind = item.kind ?? 'damage';
+            const kindClass =
+              kind === 'heal'
+                ? 'is-heal'
+                : kind === 'shield'
+                  ? 'is-shield'
+                  : kind === 'shield_break'
+                    ? 'is-shield-break'
+                    : kind === 'death_prevention'
+                      ? 'is-death-prevention'
+                      : kind === 'revive'
+                        ? 'is-revive'
+                        : '';
+            const primaryText =
+              kind === 'heal'
+                ? `+${item.displayDamage}`
+                : kind === 'shield'
+                  ? `+${item.displayDamage}`
+                  : kind === 'shield_break'
+                    ? 'BREAK'
+                    : kind === 'death_prevention'
+                      ? item.labelText ?? 'SAVED'
+                      : kind === 'revive'
+                        ? item.labelText ?? 'REVIVE'
+                        : String(item.displayDamage);
+
             return (
               <div
                 key={item.eventId}
-                className={`battle-fct-item ${
+                className={`battle-fct-item ${kindClass} ${
                   item.isCritical ? 'is-critical' : ''
                 } ${item.isBlocked ? 'is-blocked' : ''} ${
                   item.isTrueDamage ? 'is-true' : ''
@@ -789,40 +832,47 @@ export const BattleFormation = memo(function BattleFormation({
                   animationDuration: `${durationMs}ms`,
                 }}
                 data-fct-event-id={item.eventId}
+                data-fct-kind={kind}
                 data-fct-crit={item.isCritical ? 'true' : undefined}
                 data-fct-block={item.isBlocked ? 'true' : undefined}
                 data-fct-true={item.isTrueDamage ? 'true' : undefined}
                 data-fct-splash={item.isSplash ? 'true' : undefined}
                 data-fct-attr={item.attributeRelationship}
               >
-                {(item.isTrueDamage ||
-                  item.isCritical ||
-                  item.isBlocked ||
-                  item.isSplash ||
-                  item.attributeRelationship === 'advantage' ||
-                  item.attributeRelationship === 'disadvantage') && (
+                {kind === 'damage' &&
+                  (item.isTrueDamage ||
+                    item.isCritical ||
+                    item.isBlocked ||
+                    item.isSplash ||
+                    item.attributeRelationship === 'advantage' ||
+                    item.attributeRelationship === 'disadvantage') && (
+                    <div className="battle-fct-labels">
+                      {item.isTrueDamage && (
+                        <span className="battle-fct-tag is-true">TRUE</span>
+                      )}
+                      {item.isSplash && (
+                        <span className="battle-fct-tag is-splash">SPLASH</span>
+                      )}
+                      {item.isCritical && (
+                        <span className="battle-fct-tag is-critical">CRITICAL</span>
+                      )}
+                      {item.isBlocked && (
+                        <span className="battle-fct-tag is-block">BLOCK</span>
+                      )}
+                      {item.attributeRelationship === 'advantage' && (
+                        <span className="battle-fct-tag is-advantage">ADVANTAGE</span>
+                      )}
+                      {item.attributeRelationship === 'disadvantage' && (
+                        <span className="battle-fct-tag is-weak">WEAK</span>
+                      )}
+                    </div>
+                  )}
+                {kind !== 'damage' && item.labelText && kind !== 'death_prevention' && kind !== 'revive' && (
                   <div className="battle-fct-labels">
-                    {item.isTrueDamage && (
-                      <span className="battle-fct-tag is-true">TRUE</span>
-                    )}
-                    {item.isSplash && (
-                      <span className="battle-fct-tag is-splash">SPLASH</span>
-                    )}
-                    {item.isCritical && (
-                      <span className="battle-fct-tag is-critical">CRITICAL</span>
-                    )}
-                    {item.isBlocked && (
-                      <span className="battle-fct-tag is-block">BLOCK</span>
-                    )}
-                    {item.attributeRelationship === 'advantage' && (
-                      <span className="battle-fct-tag is-advantage">ADVANTAGE</span>
-                    )}
-                    {item.attributeRelationship === 'disadvantage' && (
-                      <span className="battle-fct-tag is-weak">WEAK</span>
-                    )}
+                    <span className={`battle-fct-tag ${kindClass}`}>{item.labelText}</span>
                   </div>
                 )}
-                <span className="battle-fct-number">{item.displayDamage}</span>
+                <span className="battle-fct-number">{primaryText}</span>
               </div>
             );
           })}

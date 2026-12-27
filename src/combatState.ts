@@ -272,6 +272,149 @@ export interface CombatStatusEffect {
   readonly metadata?: Readonly<Record<string, number | string | boolean>>;
 }
 
+// =============================================================================
+// PHASE 04.4-C: BATTLE-ONLY SHIELD, HEALING & SURVIVAL TYPES
+// =============================================================================
+
+export type ShieldStackingRule =
+  | 'HIGHEST_VALUE'
+  | 'STACK'
+  | 'INDEPENDENT'
+  | 'UNIQUE'
+  | 'NONE';
+
+export type ShieldRefreshRule =
+  | 'REFRESH_DURATION'
+  | 'EXTEND_DURATION'
+  | 'KEEP_EXISTING'
+  | 'NONE';
+
+export interface CombatShieldInstance {
+  readonly instanceId: string;
+  readonly sourceBattleUnitId: string | null;
+  readonly sourceSkillId: string | null;
+  readonly sourceEffectKey: string;
+  readonly initialAmount: number;
+  readonly remainingAmount: number;
+  readonly createdAtMs: number;
+  readonly durationMs: number | null;
+  readonly expiresAtMs: number | null;
+  readonly stackingRule: ShieldStackingRule;
+  readonly refreshRule: ShieldRefreshRule;
+  readonly removable: boolean;
+}
+
+export interface CombatDeathPreventionCharge {
+  readonly chargeId: string;
+  readonly sourceBattleUnitId: string;
+  readonly sourceSkillId: string;
+  readonly sourceEffectKey: string;
+  readonly sharedTeamScope: boolean;
+  readonly protectedSide: CombatSide;
+  readonly protectedBattleUnitId: string | null;
+  readonly requiresSourceAlive: boolean;
+  readonly protectsCaster: boolean;
+  readonly minimumHpOnSave: number;
+  readonly postSaveHealFraction: number;
+  readonly healScalingSource: 'RECIPIENT_MAX_HP' | 'CASTER_MAX_HP' | 'NONE';
+  readonly remainingActivations: number;
+  readonly maxActivations: number;
+  readonly grantsInvincibility: false;
+  readonly grantsStatusImmunity: false;
+}
+
+export interface CombatReviveCharge {
+  readonly chargeId: string;
+  readonly sourceBattleUnitId: string;
+  readonly sourceSkillId: string;
+  readonly sourceEffectKey: string;
+  readonly scope: 'SELF_ONLY';
+  readonly restoresHpFraction: number;
+  readonly healScalingSource: 'CASTER_MAX_HP' | 'RECIPIENT_MAX_HP';
+  readonly clearsExistingShields: boolean;
+  readonly removesRemovableStatuses: boolean;
+  readonly resetsActionTimerToFullInterval: boolean;
+  readonly preservesCooldowns: boolean;
+  readonly remainingActivations: number;
+  readonly maxActivations: number;
+}
+
+export interface HealingResult {
+  readonly sourceEffectKey: string;
+  readonly casterBattleUnitId: string;
+  readonly targetBattleUnitId: string;
+  readonly skillId: string | null;
+  readonly scalingFormula:
+    | 'ATK'
+    | 'CASTER_MAX_HP'
+    | 'RECIPIENT_MAX_HP'
+    | 'LOST_HP'
+    | 'FLAT';
+  readonly baseHeal: number;
+  readonly conditionalBonusHeal: number;
+  readonly healingBonusPercent: number;
+  readonly calculatedHeal: number;
+  readonly actualHpRestored: number;
+  readonly overhealing: number;
+  readonly hpBefore: number;
+  readonly hpAfter: number;
+  readonly maxHp: number;
+  readonly skippedDefeated: boolean;
+  readonly duplicateSkipped: boolean;
+}
+
+export interface ShieldResult {
+  readonly action: 'applied' | 'refreshed' | 'replaced' | 'stacked' | 'kept' | 'absorbed' | 'broken' | 'expired' | 'skipped';
+  readonly sourceEffectKey: string;
+  readonly sourceBattleUnitId: string | null;
+  readonly targetBattleUnitId: string;
+  readonly skillId: string | null;
+  readonly instanceId?: string;
+  readonly amountApplied: number;
+  readonly amountAbsorbed: number;
+  readonly shieldBefore: number;
+  readonly shieldAfter: number;
+  readonly brokenInstancesCount: number;
+  readonly expiredInstancesCount: number;
+  readonly expiresAtMs: number | null;
+  readonly stackingRule: ShieldStackingRule;
+  readonly refreshRule: ShieldRefreshRule;
+  readonly duplicateSkipped?: boolean;
+  readonly reason?: string;
+}
+
+export interface DeathPreventionResult {
+  readonly chargeId: string;
+  readonly sourceBattleUnitId: string;
+  readonly protectedBattleUnitId: string;
+  readonly sourceSkillId: string;
+  readonly triggerReason: 'minimum_hp_floor' | 'death_prevention';
+  readonly hpBeforeSave: number;
+  readonly minimumHpOnSave: number;
+  readonly postSaveHealCalculated: number;
+  readonly postSaveHealRestored: number;
+  readonly hpAfterSave: number;
+  readonly remainingActivations: number;
+  readonly grantsInvincibility: false;
+}
+
+export interface ReviveResult {
+  readonly chargeId: string | null;
+  readonly reviverBattleUnitId: string;
+  readonly targetBattleUnitId: string;
+  readonly sourceSkillId: string | null;
+  readonly reviveMode: 'self_revive' | 'active_revive';
+  readonly hpBefore: number;
+  readonly hpRestored: number;
+  readonly hpAfter: number;
+  readonly maxHp: number;
+  readonly shieldsCleared: number;
+  readonly statusesCleared: number;
+  readonly timerReset: boolean;
+  readonly cooldownsPreserved: boolean;
+  readonly remainingActivations: number | null;
+}
+
 export interface CombatAssetReferences {
   readonly battleSprite: string | null;
   readonly portrait: string | null;
@@ -310,6 +453,9 @@ export interface CombatUnit {
   readonly maxHp: number;
   readonly currentHp: number;
   readonly currentShield?: number;
+  readonly shieldInstances?: readonly CombatShieldInstance[];
+  readonly minimumHpFloor?: number;
+  readonly reviveCharges?: readonly CombatReviveCharge[];
   readonly lifeState: CombatLifeState;
   readonly actionTimer: ActionTimerState;
   readonly actionTiming: UnitActionTiming;
@@ -345,7 +491,24 @@ export type SkillDamagePattern =
   | 'multi_hit'
   | 'multi_target'
   | 'aoe'
-  | 'splash';
+  | 'splash'
+  | 'support'
+  | 'mixed';
+
+export type SkillStepEffectType =
+  | 'DAMAGE'
+  | 'HEAL'
+  | 'SHIELD'
+  | 'DEATH_PREVENTION'
+  | 'SELF_REVIVE';
+
+export type SkillStepTargetMode =
+  | 'locked'
+  | 'all_allies'
+  | 'lowest_hp_ally'
+  | 'self'
+  | 'single_ally'
+  | 'highest_atk_ally';
 
 export interface ActiveSkillHitStep {
   readonly hitKey: string;
@@ -353,8 +516,12 @@ export interface ActiveSkillHitStep {
   readonly hitIndex: number;
   readonly totalHits: number;
   readonly targetBattleUnitId: string;
-  readonly role: 'primary' | 'secondary' | 'splash' | 'aoe';
+  readonly role: 'primary' | 'secondary' | 'splash' | 'aoe' | 'support';
   readonly scheduledAtMs: number;
+  readonly effectType?: SkillStepEffectType;
+  readonly targetMode?: SkillStepTargetMode;
+  readonly includeCaster?: boolean;
+  readonly lowestHpMode?: 'HP_RATIO' | 'ABSOLUTE_HP';
 }
 
 export interface ActiveCombatAction {
@@ -398,6 +565,13 @@ export type CombatEventType =
   | 'ACTION_STARTED'
   | 'ACTION_HIT'
   | 'DAMAGE_APPLIED'
+  | 'HEAL_APPLIED'
+  | 'SHIELD_APPLIED'
+  | 'SHIELD_ABSORBED'
+  | 'SHIELD_BROKEN'
+  | 'SHIELD_EXPIRED'
+  | 'DEATH_PREVENTION_TRIGGERED'
+  | 'UNIT_REVIVED'
   | 'ACTION_COMPLETED'
   | 'ACTION_CANCELLED'
   | 'SKILL_EXECUTION_REQUESTED'
@@ -423,6 +597,10 @@ export interface CombatEventRecord {
   readonly skillId?: string;
   readonly outcome?: BattleOutcome;
   readonly damageResult?: DamageResult;
+  readonly healResult?: HealingResult;
+  readonly shieldResult?: ShieldResult;
+  readonly deathPreventionResult?: DeathPreventionResult;
+  readonly reviveResult?: ReviveResult;
   readonly message?: string;
   readonly payload?: Readonly<Record<string, unknown>>;
 }
@@ -476,6 +654,10 @@ export interface CombatSession {
   readonly eventSequence: number;
   /** Bounded FIFO list of consumed Phase 04.4-A skill execution IDs for duplicate prevention. */
   readonly executedSkillExecutionIds?: readonly string[];
+  /** Bounded FIFO list of consumed Phase 04.4-C support effect keys for duplicate prevention. */
+  readonly consumedSupportEffectKeys?: readonly string[];
+  /** Battle-only Death Prevention charges (team-shared or unit-scoped). */
+  readonly deathPreventionCharges?: readonly CombatDeathPreventionCharge[];
   /** Base seed and immutable state cursor for dedicated TARGET_SELECTION_RNG stream. */
   readonly targetingSeed: number;
   readonly targetingRngState: number;
@@ -1053,13 +1235,49 @@ export function clampShield(value: number): number {
   return Math.max(0, Math.round(value));
 }
 
+export function getUnitShieldInstances(
+  unit: CombatUnit
+): readonly CombatShieldInstance[] {
+  return unit.shieldInstances ?? [];
+}
+
+/**
+ * Deterministic consumption priority for coexisting shield instances:
+ * earliest expiration first (null/permanent last), then oldest creation time,
+ * then stable instanceId.
+ */
+export function sortShieldInstancesForConsumption(
+  instances: readonly CombatShieldInstance[]
+): CombatShieldInstance[] {
+  return [...instances].sort((a, b) => {
+    const aExp = a.expiresAtMs ?? Number.POSITIVE_INFINITY;
+    const bExp = b.expiresAtMs ?? Number.POSITIVE_INFINITY;
+    if (aExp !== bExp) return aExp - bExp;
+    if (a.createdAtMs !== b.createdAtMs) return a.createdAtMs - b.createdAtMs;
+    return a.instanceId.localeCompare(b.instanceId);
+  });
+}
+
+export function getUnitActiveShieldTotal(unit: CombatUnit): number {
+  const instances = unit.shieldInstances;
+  if (!instances || instances.length === 0) {
+    return clampShield(unit.currentShield ?? 0);
+  }
+  let total = 0;
+  for (const inst of instances) {
+    total += clampShield(inst.remainingAmount);
+  }
+  return clampShield(total);
+}
+
 export function getUnitCurrentShield(unit: CombatUnit): number {
-  return clampShield(unit.currentShield ?? 0);
+  return getUnitActiveShieldTotal(unit);
 }
 
 /**
  * Safe immutable Shield setter on the authoritative CombatSession.
- * Always clamps Shield >= 0. Never modifies Max HP or permanent data.
+ * Always clamps Shield >= 0 and keeps `shieldInstances` synchronized.
+ * Never modifies Max HP or permanent data.
  */
 export function setUnitCurrentShield(
   session: CombatSession,
@@ -1071,13 +1289,99 @@ export function setUnitCurrentShield(
     let changed = false;
     const mapped = units.map((unit) => {
       if (unit.battleUnitId !== battleUnitId) return unit;
-      if (getUnitCurrentShield(unit) === clampedShield && unit.currentShield === clampedShield) {
+      const existingInstances = unit.shieldInstances;
+      const currentTotal = getUnitActiveShieldTotal(unit);
+
+      if (clampedShield === 0) {
+        const hadInstances = existingInstances && existingInstances.length > 0;
+        if (currentTotal === 0 && unit.currentShield === 0 && !hadInstances) {
+          return unit;
+        }
+        changed = true;
+        return {
+          ...unit,
+          currentShield: 0,
+          shieldInstances: [],
+        };
+      }
+
+      if (existingInstances && existingInstances.length > 0) {
+        if (clampedShield === currentTotal && unit.currentShield === clampedShield) {
+          return unit;
+        }
+        changed = true;
+        if (clampedShield < currentTotal) {
+          // Consume instances in deterministic priority order so Damage Engine absorption preserves metadata.
+          let toConsume = currentTotal - clampedShield;
+          const ordered = sortShieldInstancesForConsumption(existingInstances);
+          const remaining: CombatShieldInstance[] = [];
+          for (const inst of ordered) {
+            const avail = clampShield(inst.remainingAmount);
+            if (avail <= 0) continue;
+            if (toConsume <= 0) {
+              remaining.push(inst);
+            } else if (toConsume >= avail) {
+              toConsume -= avail;
+            } else {
+              remaining.push({
+                ...inst,
+                remainingAmount: avail - toConsume,
+              });
+              toConsume = 0;
+            }
+          }
+          const synced = remaining.reduce((sum, i) => sum + clampShield(i.remainingAmount), 0);
+          return {
+            ...unit,
+            currentShield: clampedShield === synced ? clampedShield : synced,
+            shieldInstances: remaining,
+          };
+        }
+        // Direct positive increase beyond existing instance sum (e.g. legacy test helper).
+        const delta = clampedShield - currentTotal;
+        const legacyInstance: CombatShieldInstance = {
+          instanceId: `${unit.battleUnitId}_shd_direct_${session.simulationTimeMs}`,
+          sourceBattleUnitId: unit.battleUnitId,
+          sourceSkillId: null,
+          sourceEffectKey: `legacy_direct_shield:${unit.battleUnitId}:${session.simulationTimeMs}`,
+          initialAmount: delta,
+          remainingAmount: delta,
+          createdAtMs: session.simulationTimeMs,
+          durationMs: null,
+          expiresAtMs: null,
+          stackingRule: 'STACK',
+          refreshRule: 'NONE',
+          removable: true,
+        };
+        return {
+          ...unit,
+          currentShield: clampedShield,
+          shieldInstances: [...existingInstances, legacyInstance],
+        };
+      }
+
+      if (currentTotal === clampedShield && unit.currentShield === clampedShield) {
         return unit;
       }
       changed = true;
+      const synthetic: CombatShieldInstance = {
+        instanceId: `${unit.battleUnitId}_shd_direct_${session.simulationTimeMs}`,
+        sourceBattleUnitId: unit.battleUnitId,
+        sourceSkillId: null,
+        sourceEffectKey: `legacy_direct_shield:${unit.battleUnitId}`,
+        initialAmount: clampedShield,
+        remainingAmount: clampedShield,
+        createdAtMs: session.simulationTimeMs,
+        durationMs: null,
+        expiresAtMs: null,
+        stackingRule: 'HIGHEST_VALUE',
+        refreshRule: 'REFRESH_DURATION',
+        removable: true,
+      };
       return {
         ...unit,
         currentShield: clampedShield,
+        shieldInstances: [synthetic],
       };
     });
     return changed ? mapped : units;

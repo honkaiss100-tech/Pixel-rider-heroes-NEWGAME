@@ -43,3 +43,21 @@ export type {
 
 export { executeSupportedSkillInTestSession } from './skillTestHarness';
 export type { IsolatedTestSkillRunResult } from './skillTestHarness';
+
+export {
+  applyActiveReviveToUnit,
+  applyHealingToUnit,
+  applyShieldToUnit,
+  calculateHealing,
+  evaluateLethalSurvivalBeforeDefeat,
+  expireUnitShields,
+  getNextShieldExpirationMs,
+  recordShieldAbsorptionEvents,
+  registerDeathPreventionCharge,
+  registerReviveCharge,
+  setUnitMinimumHpFloor,
+} from './supportEffects';
+export type {
+  AppliedSupportOutcome,
+  HealingCalculationInput,
+} from './supportEffects';

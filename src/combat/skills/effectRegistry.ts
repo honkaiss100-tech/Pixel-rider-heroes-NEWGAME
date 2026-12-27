@@ -27,6 +27,9 @@
 import type {
   CombatSession,
   CombatUnit,
+  DeathPreventionResult,
+  HealingResult,
+  ShieldResult,
   SkillDamagePattern,
 } from '../../combatState';
 import type { ResolvedSkillData } from '../../progression/skillResolver';
@@ -46,6 +49,12 @@ import type {
   DamageSource,
   DamageType,
 } from '../damage';
+import {
+  applyHealingToUnit,
+  applyShieldToUnit,
+  registerDeathPreventionCharge,
+  registerReviveCharge,
+} from './supportEffects';
 
 // =============================================================================
 // CANONICAL 13 EFFECT CATEGORIES
@@ -99,6 +108,27 @@ const SUPPORTED_OFFENSIVE_TARGETS = new Set<string>([
   'LOWEST_HP_ENEMY',
 ]);
 
+const SUPPORTED_ALLY_TARGETS = new Set<string>([
+  'SELF',
+  'SINGLE_ALLY',
+  'ALL_ALLIES',
+  'LOWEST_HP_ALLY',
+  'HIGHEST_ATK_ALLY',
+]);
+
+const SUPPORTED_SKILL_TARGETS = new Set<string>([
+  ...SUPPORTED_OFFENSIVE_TARGETS,
+  ...SUPPORTED_ALLY_TARGETS,
+]);
+
+const IMPLEMENTED_RUNTIME_EFFECT_TYPES = new Set<string>([
+  'DAMAGE',
+  'HEAL',
+  'SHIELD',
+  'DEATH_PREVENTION',
+  'SELF_REVIVE',
+]);
+
 const MULTI_TARGET_TYPES = new Set<string>([
   'ALL_ENEMIES',
   'ALL_OTHER_ENEMIES',
@@ -133,7 +163,10 @@ function classifySingleEffect(
 ): void {
   const prefix = `effects[${index}]`;
 
-  if (effect.pendingRuntimeImplementation) {
+  if (
+    effect.pendingRuntimeImplementation &&
+    !IMPLEMENTED_RUNTIME_EFFECT_TYPES.has(effect.effectType)
+  ) {
     addUnique(categories, 'PASSIVE_TRIGGERS');
     reasons.push(`${prefix}: marked pendingRuntimeImplementation (deferred).`);
   }
@@ -218,15 +251,64 @@ function classifySingleEffect(
       return;
     }
 
-    case 'HEAL':
+    case 'HEAL': {
       addUnique(categories, 'HEALING');
-      reasons.push(`${prefix}: HEAL effect handler is deferred to Phase 04.4-C.`);
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(
+          `${prefix}: unsupported HEAL target "${effect.target}".`
+        );
+      }
+      const hasScaling =
+        Boolean(effect.scalingStat) &&
+        typeof effect.scalingMultiplier === 'number' &&
+        Number.isFinite(effect.scalingMultiplier) &&
+        effect.scalingMultiplier >= 0;
+      const hasFlat =
+        typeof effect.flatValue === 'number' &&
+        Number.isFinite(effect.flatValue) &&
+        effect.flatValue > 0;
+      if (!hasScaling && !hasFlat) {
+        reasons.push(
+          `${prefix}: missing valid scalingStat/scalingMultiplier or flatValue for HEAL.`
+        );
+      }
       return;
+    }
 
-    case 'SHIELD':
+    case 'SHIELD': {
       addUnique(categories, 'SHIELD');
-      reasons.push(`${prefix}: SHIELD effect handler is deferred to Phase 04.4-C.`);
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(
+          `${prefix}: unsupported SHIELD target "${effect.target}".`
+        );
+      }
+      const hasScaling =
+        Boolean(effect.scalingStat) &&
+        typeof effect.scalingMultiplier === 'number' &&
+        Number.isFinite(effect.scalingMultiplier) &&
+        effect.scalingMultiplier >= 0;
+      const hasFlat =
+        typeof effect.flatValue === 'number' &&
+        Number.isFinite(effect.flatValue) &&
+        effect.flatValue > 0;
+      if (!hasScaling && !hasFlat) {
+        reasons.push(
+          `${prefix}: missing valid scalingStat/scalingMultiplier or flatValue for SHIELD.`
+        );
+      }
+      if (
+        effect.durationSeconds !== undefined &&
+        effect.durationSeconds !== null &&
+        (typeof effect.durationSeconds !== 'number' ||
+          !Number.isFinite(effect.durationSeconds) ||
+          effect.durationSeconds <= 0)
+      ) {
+        reasons.push(
+          `${prefix}: invalid durationSeconds (${String(effect.durationSeconds)}) for SHIELD.`
+        );
+      }
       return;
+    }
 
     case 'APPLY_BUFF':
     case 'MODIFY_STAT':
@@ -263,11 +345,25 @@ function classifySingleEffect(
       reasons.push(`${prefix}: ${effect.effectType} effect handler is deferred.`);
       return;
 
-    case 'DEATH_PREVENTION':
-    case 'SELF_REVIVE':
+    case 'DEATH_PREVENTION': {
       addUnique(categories, 'SURVIVAL_EFFECTS');
-      reasons.push(`${prefix}: ${effect.effectType} effect handler is deferred to Phase 04.4-C.`);
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(
+          `${prefix}: unsupported DEATH_PREVENTION target "${effect.target}".`
+        );
+      }
       return;
+    }
+
+    case 'SELF_REVIVE': {
+      addUnique(categories, 'SURVIVAL_EFFECTS');
+      if (effect.target !== 'SELF') {
+        reasons.push(
+          `${prefix}: SELF_REVIVE must target SELF (got "${effect.target}").`
+        );
+      }
+      return;
+    }
 
     case 'CONDITIONAL_EFFECT':
     case 'ADDITIONAL_ATTACK':
@@ -288,7 +384,21 @@ function classifySingleEffect(
 
 function inferDamagePattern(skill: SkillDefinition): SkillDamagePattern | null {
   const dmgEffects = skill.effects.filter((e) => e.effectType === 'DAMAGE');
-  if (dmgEffects.length === 0) return null;
+  const supportEffects = skill.effects.filter(
+    (e) =>
+      e.effectType === 'HEAL' ||
+      e.effectType === 'SHIELD' ||
+      e.effectType === 'DEATH_PREVENTION' ||
+      e.effectType === 'SELF_REVIVE'
+  );
+
+  if (dmgEffects.length === 0) {
+    return supportEffects.length > 0 ? 'support' : null;
+  }
+
+  if (supportEffects.length > 0) {
+    return 'mixed';
+  }
 
   const hasSplash =
     skill.secondaryTargetType === 'ALL_OTHER_ENEMIES' ||
@@ -332,9 +442,9 @@ export function classifySkillEffects(skill: SkillDefinition): SkillEffectClassif
   if (!Array.isArray(skill.effects) || skill.effects.length === 0) {
     reasons.push('Skill has no declared effects to execute.');
   } else {
-    if (!SUPPORTED_OFFENSIVE_TARGETS.has(skill.targetType) && skill.skillType !== 'PASSIVE_SKILL') {
+    if (!SUPPORTED_SKILL_TARGETS.has(skill.targetType) && skill.skillType !== 'PASSIVE_SKILL') {
       reasons.push(
-        `Skill targetType "${skill.targetType}" is unsupported in Phase 04.4-B (offensive enemy targets only).`
+        `Skill targetType "${skill.targetType}" is unsupported in Phase 04.4-C.`
       );
     }
 
@@ -390,6 +500,7 @@ const ALLOWED_EFFECT_NUMERIC_OVERLAY_KEYS = new Set<string>([
   'bonusCritRatePoints',
   'defIgnorePercent',
   'activationProbability',
+  'durationSeconds',
 ]);
 
 /**
@@ -435,11 +546,15 @@ export interface SkillEffectExecutionContext {
   readonly caster: CombatUnit;
   readonly target: CombatUnit;
   readonly executionId: string;
+  readonly actionId?: string;
+  readonly sourceEffectKey?: string;
   readonly skillSlot: SkillSlotKey;
   readonly resolvedSkill: ResolvedSkillData;
   readonly projectedSkill: SkillDefinition;
   /** Index among DAMAGE effects in `projectedSkill.effects` (0 = primary, 1 = splash). */
   readonly damageEffectIndex?: number;
+  /** Index inside `projectedSkill.effects` for HEAL / SHIELD / SURVIVAL handlers. */
+  readonly effectIndex?: number;
   /** 1-based hit number for multi-hit attacks. */
   readonly hitIndex?: number;
   readonly randomSource?: CombatRandomSource;
@@ -450,7 +565,11 @@ export interface SkillEffectExecutionContext {
 export interface SkillEffectExecutionOutcome {
   readonly ok: true;
   readonly session: CombatSession;
-  readonly damageResult: DamageResult;
+  readonly damageResult?: DamageResult;
+  readonly healResult?: HealingResult;
+  readonly shieldResult?: ShieldResult;
+  readonly deathPreventionResult?: DeathPreventionResult;
+  readonly registeredSurvival?: 'death_prevention' | 'self_revive';
 }
 
 export interface SkillEffectExecutionFailure {
@@ -578,9 +697,152 @@ function executeDamageStepHandler(
   };
 }
 
+function executeHealStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (!effect || effect.effectType !== 'HEAL') {
+    return {
+      ok: false,
+      errorCode: 'INVALID_HEAL_EFFECT_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks HEAL effect at index ${effectIdx}.`,
+    };
+  }
+  const sourceEffectKey =
+    ctx.sourceEffectKey ??
+    `${ctx.executionId}:heal:e${effectIdx}:${ctx.target.battleUnitId}`;
+  const applied = applyHealingToUnit(ctx.session, {
+    casterBattleUnitId: ctx.caster.battleUnitId,
+    targetBattleUnitId: ctx.target.battleUnitId,
+    effect,
+    skillId: ctx.projectedSkill.skillId,
+    actionId: ctx.actionId,
+    sourceEffectKey,
+    resolvedSkill: ctx.resolvedSkill,
+    applyHealingBonus: true,
+  });
+  return {
+    ok: true,
+    session: applied.session,
+    healResult: applied.result,
+  };
+}
+
+function executeShieldStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (!effect || effect.effectType !== 'SHIELD') {
+    return {
+      ok: false,
+      errorCode: 'INVALID_SHIELD_EFFECT_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks SHIELD effect at index ${effectIdx}.`,
+    };
+  }
+  const sourceEffectKey =
+    ctx.sourceEffectKey ??
+    `${ctx.executionId}:shield:e${effectIdx}:${ctx.target.battleUnitId}`;
+  const applied = applyShieldToUnit(ctx.session, {
+    casterBattleUnitId: ctx.caster.battleUnitId,
+    targetBattleUnitId: ctx.target.battleUnitId,
+    effect,
+    skillId: ctx.projectedSkill.skillId,
+    actionId: ctx.actionId,
+    sourceEffectKey,
+  });
+  return {
+    ok: true,
+    session: applied.session,
+    shieldResult: applied.result,
+  };
+}
+
+function executeSurvivalStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (!effect || (effect.effectType !== 'DEATH_PREVENTION' && effect.effectType !== 'SELF_REVIVE')) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_SURVIVAL_EFFECT_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks survival effect at index ${effectIdx}.`,
+    };
+  }
+  const sourceEffectKey =
+    ctx.sourceEffectKey ??
+    `${ctx.executionId}:survival:e${effectIdx}:${ctx.target.battleUnitId}`;
+
+  if (effect.effectType === 'DEATH_PREVENTION') {
+    const rules = effect.deathPreventionRules;
+    const next = registerDeathPreventionCharge(ctx.session, {
+      chargeId: `dp_${ctx.projectedSkill.skillId}_${ctx.caster.battleUnitId}_${effectIdx}`,
+      sourceBattleUnitId: ctx.caster.battleUnitId,
+      sourceSkillId: ctx.projectedSkill.skillId,
+      sourceEffectKey,
+      sharedTeamScope: rules?.sharedTeamScope ?? effect.target === 'ALL_ALLIES',
+      protectedSide: ctx.caster.side,
+      protectedBattleUnitId:
+        effect.target === 'ALL_ALLIES' ? null : ctx.target.battleUnitId,
+      requiresSourceAlive: rules?.requiresSourceAlive ?? Boolean(effect.auraSourceBound),
+      protectsCaster: rules?.protectsCaster ?? (effect.includeCaster !== false),
+      minimumHpOnSave: rules?.minimumHpOnSave ?? 1,
+      postSaveHealFraction:
+        rules?.postSaveHealMaxHpFraction ?? effect.scalingMultiplier ?? 0,
+      healScalingSource:
+        rules?.healScalingSource === 'RECIPIENT_MAX_HP' ||
+        effect.scalingSource === 'RECIPIENT_MAX_HP'
+          ? 'RECIPIENT_MAX_HP'
+          : effect.scalingSource === 'CASTER_MAX_HP'
+            ? 'CASTER_MAX_HP'
+            : 'NONE',
+      remainingActivations: rules?.maxActivationsPerBattle ?? 1,
+      maxActivations: rules?.maxActivationsPerBattle ?? 1,
+      grantsInvincibility: false,
+      grantsStatusImmunity: false,
+    });
+    return {
+      ok: true,
+      session: next,
+      registeredSurvival: 'death_prevention',
+    };
+  }
+
+  const rules = effect.selfReviveRules;
+  const next = registerReviveCharge(ctx.session, ctx.caster.battleUnitId, {
+    chargeId: `rev_${ctx.projectedSkill.skillId}_${ctx.caster.battleUnitId}_${effectIdx}`,
+    sourceBattleUnitId: ctx.caster.battleUnitId,
+    sourceSkillId: ctx.projectedSkill.skillId,
+    sourceEffectKey,
+    scope: 'SELF_ONLY',
+    restoresHpFraction:
+      rules?.restoresHpFractionOfMaxHp ?? effect.scalingMultiplier ?? 0.3,
+    healScalingSource:
+      (rules?.healScalingSource as string | undefined) === 'RECIPIENT_MAX_HP'
+        ? 'RECIPIENT_MAX_HP'
+        : 'CASTER_MAX_HP',
+    clearsExistingShields: rules?.clearsExistingShields ?? true,
+    removesRemovableStatuses: rules?.removesRemovableBuffsAndDebuffs ?? true,
+    resetsActionTimerToFullInterval: rules?.resetsActionTimerToFullInterval ?? true,
+    preservesCooldowns:
+      (rules?.preservesActiveSkillCooldown ?? true) &&
+      (rules?.preservesUltimateSkillCooldown ?? true),
+    remainingActivations: rules?.maxActivationsPerBattle ?? 1,
+    maxActivations: rules?.maxActivationsPerBattle ?? 1,
+  });
+  return {
+    ok: true,
+    session: next,
+    registeredSurvival: 'self_revive',
+  };
+}
+
 /**
  * Single centralized Effect Handler Registry covering all 13 categories.
- * Phase 04.4-B enables DIRECT_DAMAGE, MULTI_HIT_DAMAGE, and MULTI_TARGET_DAMAGE only.
+ * Phase 04.4-C enables DIRECT_DAMAGE, MULTI_HIT_DAMAGE, MULTI_TARGET_DAMAGE,
+ * HEALING, SHIELD, and SURVIVAL_EFFECTS.
  */
 export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   Record<SkillEffectCategory, SkillEffectHandlerEntry>
@@ -608,13 +870,17 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   }),
   HEALING: Object.freeze({
     category: 'HEALING',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-C.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-C): ATK/MAX_HP/LOST_HP/FLAT & conditional healing, Healing Bonus, overheal tracking, no-revive guard.',
+    execute: executeHealStepHandler,
   }),
   SHIELD: Object.freeze({
     category: 'SHIELD',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-C.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-C): battle-only Shield instances, stacking/refresh rules, simulation-clock expiration, break & absorption events.',
+    execute: executeShieldStepHandler,
   }),
   BUFF: Object.freeze({
     category: 'BUFF',
@@ -634,7 +900,7 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   DISPEL: Object.freeze({
     category: 'DISPEL',
     supported: false,
-    statusNote: 'Registered interface only — deferred beyond Phase 04.4-B.',
+    statusNote: 'Registered interface only — deferred beyond Phase 04.4-C.',
   }),
   CROWD_CONTROL: Object.freeze({
     category: 'CROWD_CONTROL',
@@ -644,7 +910,7 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   ACTION_MANIPULATION: Object.freeze({
     category: 'ACTION_MANIPULATION',
     supported: false,
-    statusNote: 'Registered interface only — deferred beyond Phase 04.4-B.',
+    statusNote: 'Registered interface only — deferred beyond Phase 04.4-C.',
   }),
   PASSIVE_TRIGGERS: Object.freeze({
     category: 'PASSIVE_TRIGGERS',
@@ -653,7 +919,9 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   }),
   SURVIVAL_EFFECTS: Object.freeze({
     category: 'SURVIVAL_EFFECTS',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-C.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-C): Minimum HP Protection, Death Prevention, Self-Revive, and Active Revival handlers. Passive triggers deferred to Phase 04.4-E.',
+    execute: executeSurvivalStepHandler,
   }),
 });

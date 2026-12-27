@@ -18,7 +18,16 @@
 
 import type { BattleSpeedMode } from '../../battleData';
 import type { CombatSession } from '../../combatState';
-import { COMBAT_TIMING_CONFIG, setUnitHpRatio } from '../../combatState';
+import { COMBAT_TIMING_CONFIG, getCombatUnitById, setUnitHpRatio } from '../../combatState';
+import type { SkillSlotKey } from '../../skillDatabase';
+import { requestAndValidateSkillExecution } from '../skills/skillExecutionService';
+import {
+  applyActiveReviveToUnit,
+  applyHealingToUnit,
+  applyShieldToUnit,
+  registerDeathPreventionCharge,
+  registerReviveCharge,
+} from '../skills/supportEffects';
 import {
   advanceOpeningPresentation,
   disposeCombatSession,
@@ -162,6 +171,156 @@ export class CombatSimulationDriver {
       }
       this.emit('meaningful');
     }
+  }
+
+  /**
+   * Developer-only helper to execute a supported Active/Ultimate skill on the live session.
+   */
+  public applyDebugExecuteSkill(
+    casterBattleUnitId: string,
+    skillSlot: SkillSlotKey
+  ): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) {
+      return { ok: false, message: 'Session is not active.' };
+    }
+    const res = requestAndValidateSkillExecution(
+      this.session,
+      {
+        casterBattleUnitId,
+        skillSlot,
+      },
+      this.options
+    );
+    if (!res.ok) {
+      return { ok: false, message: res.rejectionReason ?? res.rejectionCode ?? 'Rejected' };
+    }
+    this.session = res.session;
+    this.emit('meaningful');
+    return { ok: true, message: `Started ${res.resolvedSkill?.skillName ?? skillSlot}` };
+  }
+
+  /**
+   * Developer-only helper to test Healing / Shield / Survival handlers on the live session.
+   */
+  public applyDebugHealUnit(targetBattleUnitId: string, flatValue = 250): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const key = `dev_heal:${this.session.eventSequence + 1}:${targetBattleUnitId}`;
+    const res = applyHealingToUnit(this.session, {
+      casterBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      skillId: null,
+      sourceEffectKey: key,
+      effect: {
+        effectType: 'HEAL',
+        target: 'SELF',
+        flatValue,
+      },
+    });
+    this.session = res.session;
+    this.emit('meaningful');
+    return {
+      ok: !res.result.skippedDefeated,
+      message: res.result.skippedDefeated
+        ? 'Defeated unit cannot be healed.'
+        : `+${res.result.actualHpRestored} HP (overheal ${res.result.overhealing})`,
+    };
+  }
+
+  public applyDebugShieldUnit(
+    targetBattleUnitId: string,
+    flatValue = 300,
+    durationSeconds = 8
+  ): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const key = `dev_shield:${this.session.eventSequence + 1}:${targetBattleUnitId}`;
+    const res = applyShieldToUnit(this.session, {
+      casterBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      skillId: null,
+      sourceEffectKey: key,
+      effect: {
+        effectType: 'SHIELD',
+        target: 'SELF',
+        statusEffectId: 'SHIELD',
+        flatValue,
+        durationSeconds,
+      },
+    });
+    this.session = res.session;
+    this.emit('meaningful');
+    return {
+      ok: res.result.action !== 'skipped',
+      message: `Shield ${res.result.action} (total ${res.result.shieldAfter})`,
+    };
+  }
+
+  public applyDebugRegisterDeathPrevention(sourceBattleUnitId: string): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const source = getCombatUnitById(this.session, sourceBattleUnitId);
+    if (!source) return { ok: false, message: 'Unit not found.' };
+    const chargeId = `dev_dp_${source.side}_${this.session.sessionId}`;
+    const next = registerDeathPreventionCharge(this.session, {
+      chargeId,
+      sourceBattleUnitId: source.battleUnitId,
+      sourceSkillId: 'skill_heisei_14_wizard_base_passive',
+      sourceEffectKey: chargeId,
+      sharedTeamScope: true,
+      protectedSide: source.side,
+      protectedBattleUnitId: null,
+      requiresSourceAlive: true,
+      protectsCaster: true,
+      minimumHpOnSave: 1,
+      postSaveHealFraction: 0.15,
+      healScalingSource: 'RECIPIENT_MAX_HP',
+      remainingActivations: 1,
+      maxActivations: 1,
+      grantsInvincibility: false,
+      grantsStatusImmunity: false,
+    });
+    this.session = next;
+    this.emit('meaningful');
+    return { ok: true, message: 'Team Death Prevention (1×) armed.' };
+  }
+
+  public applyDebugRegisterSelfRevive(targetBattleUnitId: string): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const unit = getCombatUnitById(this.session, targetBattleUnitId);
+    if (!unit) return { ok: false, message: 'Unit not found.' };
+    const chargeId = `dev_rev_${unit.battleUnitId}`;
+    const next = registerReviveCharge(this.session, unit.battleUnitId, {
+      chargeId,
+      sourceBattleUnitId: unit.battleUnitId,
+      sourceSkillId: 'skill_heisei_17_ghost_base_passive',
+      sourceEffectKey: chargeId,
+      scope: 'SELF_ONLY',
+      restoresHpFraction: 0.3,
+      healScalingSource: 'CASTER_MAX_HP',
+      clearsExistingShields: true,
+      removesRemovableStatuses: true,
+      resetsActionTimerToFullInterval: true,
+      preservesCooldowns: true,
+      remainingActivations: 1,
+      maxActivations: 1,
+    });
+    this.session = next;
+    this.emit('meaningful');
+    return { ok: true, message: `Self-Revive (30% HP) armed on ${unit.displayName}.` };
+  }
+
+  public applyDebugReviveUnit(targetBattleUnitId: string, hpFraction = 0.3): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const key = `dev_active_revive:${this.session.eventSequence + 1}:${targetBattleUnitId}`;
+    const res = applyActiveReviveToUnit(this.session, {
+      reviverBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      skillId: null,
+      sourceEffectKey: key,
+      hpFraction,
+    });
+    if (!res.ok) return { ok: false, message: res.reason ?? 'Revive rejected.' };
+    this.session = res.session;
+    this.emit('meaningful');
+    return { ok: true, message: `Revived at ${res.result?.hpAfter}/${res.result?.maxHp} HP` };
   }
 
   private handleVisibilityChange = (): void => {

@@ -6508,6 +6508,42 @@
   font-size: clamp(12px, 1.7vw, 16px);
 }
 
+.battle-fct-item.is-heal .battle-fct-number {
+  color: #4ade80;
+}
+
+.battle-fct-tag.is-heal {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.5);
+}
+
+.battle-fct-item.is-shield .battle-fct-number {
+  color: #69b9ef;
+}
+
+.battle-fct-tag.is-shield {
+  color: #bae6fd;
+  border-color: rgba(105, 185, 239, 0.55);
+}
+
+.battle-fct-item.is-shield-break .battle-fct-number {
+  color: #93c5fd;
+  font-size: clamp(10px, 1.4vw, 13px);
+  letter-spacing: 0.06em;
+}
+
+.battle-fct-item.is-death-prevention .battle-fct-number {
+  color: #facc15;
+  font-size: clamp(9px, 1.25vw, 12px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-revive .battle-fct-number {
+  color: #6ee7b7;
+  font-size: clamp(10px, 1.4vw, 13px);
+  letter-spacing: 0.06em;
+}
+
 .battle-anim-paused {
   animation-play-state: paused !important;
   transition: none !important;

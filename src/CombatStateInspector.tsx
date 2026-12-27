@@ -7,6 +7,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import {
   getAllCombatUnits,
   getCombatUnitById,
+  getUnitCurrentShield,
   getUnitRemainingWaitMs,
 } from './combatState';
 import type { CombatEventRecord, CombatSession, CombatUnit } from './combatState';
@@ -389,6 +390,11 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                               <span className="tabular-nums font-semibold">
                                 HP {unit.currentHp}/{unit.maxHp}
                               </span>
+                              {getUnitCurrentShield(unit) > 0 && (
+                                <span className="tabular-nums font-semibold text-[#69B9EF]">
+                                  SHD {getUnitCurrentShield(unit)}
+                                </span>
+                              )}
                               <span className="tabular-nums text-[#D4B477]">
                                 {unit.actionTiming.actionState.toUpperCase()}
                               </span>
@@ -396,6 +402,11 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                                 Acts:{unit.actionTiming.completedActionCount}
                               </span>
                             </div>
+                            {(unit.reviveCharges?.length || 0) > 0 && (
+                              <div className="mt-0.5 text-[7.5px] text-[#6EE7B7]">
+                                Self-Revive: {unit.reviveCharges!.reduce((s, c) => s + c.remainingActivations, 0)}x
+                              </div>
+                            )}
                             <div className="mt-0.5 flex flex-wrap gap-x-2 tabular-nums text-[8px] text-[#9299A6]">
                               <span>SPD {unit.effectiveStats.speed}</span>
                               <span>Int {formatMsAsSec(unit.actionTiming.actionIntervalMs, 2)}</span>
@@ -420,6 +431,72 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                                 </button>
                               ))}
                             </div>
+                            {driver && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugHealUnit(unit.battleUnitId, 250)}
+                                  className="combat-inspector-hp-btn"
+                                  title="Test +250 Flat Heal"
+                                >
+                                  +Heal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugShieldUnit(unit.battleUnitId, 300, 8)}
+                                  className="combat-inspector-hp-btn"
+                                  title="Test +300 Shield (8s)"
+                                >
+                                  +Shd
+                                </button>
+                                {unit.side === 'player' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => driver.applyDebugRegisterDeathPrevention(unit.battleUnitId)}
+                                      className="combat-inspector-hp-btn"
+                                      title="Arm Team Death Prevention (1x)"
+                                    >
+                                      +DP
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => driver.applyDebugRegisterSelfRevive(unit.battleUnitId)}
+                                      className="combat-inspector-hp-btn"
+                                      title="Arm Self-Revive 30% HP (1x)"
+                                    >
+                                      +SRev
+                                    </button>
+                                    {unit.lifeState === 'defeated' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => driver.applyDebugReviveUnit(unit.battleUnitId, 0.3)}
+                                        className="combat-inspector-hp-btn"
+                                        title="Revive defeated unit at 30% HP"
+                                      >
+                                        Rev
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => driver.applyDebugExecuteSkill(unit.battleUnitId, 'activeSkill')}
+                                      className="combat-inspector-hp-btn"
+                                      title="Execute Active Skill (if supported)"
+                                    >
+                                      Act
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => driver.applyDebugExecuteSkill(unit.battleUnitId, 'ultimateSkill')}
+                                      className="combat-inspector-hp-btn"
+                                      title="Execute Ultimate Skill (if supported)"
+                                    >
+                                      Ult
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })}

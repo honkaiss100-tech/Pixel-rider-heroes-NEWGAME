@@ -29,6 +29,9 @@
 import {
   COMBAT_TIMING_CONFIG,
   getCombatUnitById,
+  getUnitCurrentHp,
+  getUnitHpRatio,
+  getUnitShieldInstances,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
 } from '../../combatState';
@@ -41,10 +44,15 @@ import type {
   CombatUnit,
   SkillDamagePattern,
   SkillExecutionState,
+  SkillStepTargetMode,
 } from '../../combatState';
 import { resolveSkill } from '../../progression/skillResolver';
 import type { ResolvedSkillData } from '../../progression/skillResolver';
-import type { SkillDefinition, SkillSlotKey } from '../../skillDatabase';
+import type {
+  SkillDefinition,
+  SkillEffectDefinition,
+  SkillSlotKey,
+} from '../../skillDatabase';
 import type { CombatRandomSource } from '../damage';
 import {
   buildBasicAttackTargetingConfig,
@@ -69,6 +77,10 @@ import type {
   SkillEffectCategory,
   SkillEffectClassification,
 } from './effectRegistry';
+import {
+  evaluateLethalSurvivalBeforeDefeat,
+  recordShieldAbsorptionEvents,
+} from './supportEffects';
 
 // =============================================================================
 // CONSTANTS & TYPES
@@ -183,6 +195,10 @@ function appendExecutionEvent(
     skillId?: string;
     message?: string;
     damageResult?: CombatEventRecord['damageResult'];
+    healResult?: CombatEventRecord['healResult'];
+    shieldResult?: CombatEventRecord['shieldResult'];
+    deathPreventionResult?: CombatEventRecord['deathPreventionResult'];
+    reviveResult?: CombatEventRecord['reviveResult'];
     outcome?: CombatEventRecord['outcome'];
     payload?: Readonly<Record<string, unknown>>;
   },
@@ -201,6 +217,10 @@ function appendExecutionEvent(
     actionId: params.actionId,
     skillId: params.skillId,
     damageResult: params.damageResult,
+    healResult: params.healResult,
+    shieldResult: params.shieldResult,
+    deathPreventionResult: params.deathPreventionResult,
+    reviveResult: params.reviveResult,
     outcome: params.outcome,
     message: params.message,
     payload: params.payload,
@@ -535,16 +555,191 @@ function deriveTargetingConfigForSkill(
   return base;
 }
 
+function mapEffectTargetToStepMode(target: string): SkillStepTargetMode {
+  switch (target) {
+    case 'ALL_ALLIES':
+      return 'all_allies';
+    case 'LOWEST_HP_ALLY':
+      return 'lowest_hp_ally';
+    case 'SELF':
+      return 'self';
+    case 'SINGLE_ALLY':
+      return 'single_ally';
+    case 'HIGHEST_ATK_ALLY':
+      return 'highest_atk_ally';
+    default:
+      return 'locked';
+  }
+}
+
+function resolveAllyTargetsForStep(
+  session: CombatSession,
+  caster: CombatUnit,
+  targetMode: SkillStepTargetMode,
+  options: {
+    readonly explicitTargetId?: string;
+    readonly includeCaster?: boolean;
+    readonly lowestHpMode?: 'HP_RATIO' | 'ABSOLUTE_HP';
+  }
+): CombatUnit[] {
+  const allyPool = caster.side === 'player' ? session.playerUnits : session.enemyUnits;
+  const includeCaster = options.includeCaster !== false;
+  const livingAllies = allyPool.filter(
+    (u) =>
+      isUnitEligibleForNormalTarget(u) &&
+      (includeCaster || u.battleUnitId !== caster.battleUnitId)
+  );
+  const sortedIds = sortUnitIdsDeterministically(
+    session,
+    livingAllies.map((u) => u.battleUnitId)
+  );
+  const sortedUnits = sortedIds
+    .map((id) => getCombatUnitById(session, id))
+    .filter((u): u is CombatUnit => u !== null);
+
+  if (sortedUnits.length === 0) return [];
+
+  if (targetMode === 'self') {
+    return isUnitEligibleForNormalTarget(caster) ? [caster] : [];
+  }
+
+  if (targetMode === 'all_allies') {
+    return sortedUnits;
+  }
+
+  if (targetMode === 'lowest_hp_ally') {
+    const mode = options.lowestHpMode ?? 'HP_RATIO';
+    const best = [...sortedUnits].sort((a, b) => {
+      const valA = mode === 'ABSOLUTE_HP' ? getUnitCurrentHp(a) : getUnitHpRatio(a);
+      const valB = mode === 'ABSOLUTE_HP' ? getUnitCurrentHp(b) : getUnitHpRatio(b);
+      if (Math.abs(valA - valB) > 1e-9) return valA - valB;
+      return a.battleUnitId.localeCompare(b.battleUnitId);
+    })[0];
+    return best ? [best] : [];
+  }
+
+  if (targetMode === 'highest_atk_ally') {
+    const best = [...sortedUnits].sort((a, b) => {
+      const diff = b.effectiveStats.attack - a.effectiveStats.attack;
+      if (diff !== 0) return diff;
+      return a.battleUnitId.localeCompare(b.battleUnitId);
+    })[0];
+    return best ? [best] : [];
+  }
+
+  // single_ally / locked ally
+  if (options.explicitTargetId) {
+    const explicit = sortedUnits.find(
+      (u) => u.battleUnitId === options.explicitTargetId
+    );
+    if (explicit) return [explicit];
+  }
+  return [sortedUnits[0]];
+}
+
+function buildSupportStep(
+  executionId: string,
+  effect: SkillEffectDefinition,
+  effectIndex: number,
+  casterBattleUnitId: string,
+  scheduledAtMs: number,
+  explicitTargetId?: string
+): ActiveSkillHitStep {
+  const targetMode = mapEffectTargetToStepMode(effect.target);
+  const stepEffectType =
+    effect.effectType === 'HEAL' ||
+    effect.effectType === 'SHIELD' ||
+    effect.effectType === 'DEATH_PREVENTION' ||
+    effect.effectType === 'SELF_REVIVE'
+      ? effect.effectType
+      : 'HEAL';
+  const anchorTarget =
+    targetMode === 'single_ally' && explicitTargetId
+      ? explicitTargetId
+      : casterBattleUnitId;
+  return {
+    hitKey: `${executionId}:e${effectIndex}:sup:${targetMode}`,
+    effectIndex,
+    hitIndex: 1,
+    totalHits: 1,
+    targetBattleUnitId: anchorTarget,
+    role: 'support',
+    scheduledAtMs,
+    effectType: stepEffectType,
+    targetMode,
+    includeCaster: effect.includeCaster !== false,
+    lowestHpMode: effect.lowestHpMode ?? 'HP_RATIO',
+  };
+}
+
 function buildHitPlan(
   executionId: string,
   skill: SkillDefinition,
   damagePattern: SkillDamagePattern,
   primaryTargetIds: readonly string[],
   secondarySplashIds: readonly string[],
-  firstHitAtMs: number
+  firstHitAtMs: number,
+  casterBattleUnitId: string
 ): ActiveSkillHitStep[] {
   const damageEffects = skill.effects.filter((e) => e.effectType === 'DAMAGE');
   const steps: ActiveSkillHitStep[] = [];
+
+  if (damagePattern === 'support') {
+    let cursorMs = firstHitAtMs;
+    skill.effects.forEach((effect, idx) => {
+      steps.push(
+        buildSupportStep(
+          executionId,
+          effect,
+          idx,
+          casterBattleUnitId,
+          cursorMs,
+          primaryTargetIds[0]
+        )
+      );
+      cursorMs += DEFAULT_MULTI_HIT_INTERVAL_MS;
+    });
+    return steps;
+  }
+
+  if (damagePattern === 'mixed') {
+    let cursorMs = firstHitAtMs;
+    let dmgOrdinal = 0;
+    skill.effects.forEach((effect, idx) => {
+      if (effect.effectType === 'DAMAGE') {
+        const totalHits = Math.max(1, Math.floor(effect.hitCount ?? 1));
+        for (let h = 1; h <= totalHits; h += 1) {
+          primaryTargetIds.forEach((targetId) => {
+            steps.push({
+              hitKey: `${executionId}:e${dmgOrdinal}:h${h}:${targetId}`,
+              effectIndex: dmgOrdinal,
+              hitIndex: h,
+              totalHits,
+              targetBattleUnitId: targetId,
+              role: 'primary',
+              scheduledAtMs: cursorMs,
+              effectType: 'DAMAGE',
+              targetMode: 'locked',
+            });
+          });
+          cursorMs += DEFAULT_MULTI_HIT_INTERVAL_MS;
+        }
+        dmgOrdinal += 1;
+      } else {
+        steps.push(
+          buildSupportStep(
+            executionId,
+            effect,
+            idx,
+            casterBattleUnitId,
+            cursorMs
+          )
+        );
+        cursorMs += DEFAULT_MULTI_HIT_INTERVAL_MS;
+      }
+    });
+    return steps;
+  }
 
   if (damagePattern === 'splash' && damageEffects.length >= 2) {
     const primaryHits = Math.max(1, Math.floor(damageEffects[0].hitCount ?? 1));
@@ -561,6 +756,7 @@ function buildHitPlan(
           targetBattleUnitId: primaryId,
           role: 'primary',
           scheduledAtMs: firstHitAtMs + (h - 1) * DEFAULT_MULTI_HIT_INTERVAL_MS,
+          effectType: 'DAMAGE',
         });
       }
     }
@@ -578,6 +774,7 @@ function buildHitPlan(
           targetBattleUnitId: splashId,
           role: 'splash',
           scheduledAtMs: waveMs,
+          effectType: 'DAMAGE',
         });
       }
     }
@@ -603,6 +800,7 @@ function buildHitPlan(
         targetBattleUnitId: targetId,
         role: damagePattern === 'multi_target' && idx === 0 ? 'primary' : role,
         scheduledAtMs: waveMs,
+        effectType: 'DAMAGE',
       });
     });
   }
@@ -835,7 +1033,66 @@ export function requestAndValidateSkillExecution(
     damagePattern
   );
 
-  if (damagePattern === 'splash') {
+  if (damagePattern === 'support') {
+    const firstEffect = resolvedSkill.originalSkill.effects[0];
+    const mode = mapEffectTargetToStepMode(resolvedSkill.originalSkill.targetType);
+    if (request.targetBattleUnitId !== undefined) {
+      const explicitAlly = getCombatUnitById(session, request.targetBattleUnitId);
+      if (!explicitAlly) {
+        return rejectWithoutMutation(
+          session,
+          executionId,
+          request,
+          'INVALID_TARGET',
+          `Target unit "${request.targetBattleUnitId}" does not exist in session.`,
+          resolvedSkill,
+          classification
+        );
+      }
+      if (explicitAlly.side !== caster.side) {
+        return rejectWithoutMutation(
+          session,
+          executionId,
+          request,
+          'INVALID_TARGET',
+          `Support skill "${resolvedSkill.skillName}" cannot target opposing unit "${explicitAlly.displayName}".`,
+          resolvedSkill,
+          classification
+        );
+      }
+      if (!isUnitEligibleForNormalTarget(explicitAlly)) {
+        return rejectWithoutMutation(
+          session,
+          executionId,
+          request,
+          'TARGET_INELIGIBLE',
+          `Target ally "${explicitAlly.displayName}" is defeated (normal healing/shielding cannot revive).`,
+          resolvedSkill,
+          classification
+        );
+      }
+      primaryTargetIds = [explicitAlly.battleUnitId];
+      appliedTargetRule = 'explicit_ally';
+    } else {
+      const resolvedAllies = resolveAllyTargetsForStep(session, caster, mode, {
+        includeCaster: firstEffect?.includeCaster !== false,
+        lowestHpMode: firstEffect?.lowestHpMode ?? 'HP_RATIO',
+      });
+      if (resolvedAllies.length === 0) {
+        return rejectWithoutMutation(
+          session,
+          executionId,
+          request,
+          'TARGET_INELIGIBLE',
+          `No living allied targets available for "${resolvedSkill.skillName}".`,
+          resolvedSkill,
+          classification
+        );
+      }
+      primaryTargetIds = resolvedAllies.map((u) => u.battleUnitId);
+      appliedTargetRule = mode;
+    }
+  } else if (damagePattern === 'splash') {
     const splashResult = resolvePrimaryAndSplashTargets(
       {
         combatSessionId: session.sessionId,
@@ -1078,7 +1335,8 @@ export function requestAndValidateSkillExecution(
     damagePattern,
     primaryTargetIds,
     secondarySplashIds,
-    firstHitAtMs
+    firstHitAtMs,
+    caster.battleUnitId
   );
   const lastHitAtMs =
     hitPlan.length > 0
@@ -1326,6 +1584,147 @@ export function resolveNextScheduledSkillHit(
     };
   }
 
+  const stepEffectType = nextStep.effectType ?? 'DAMAGE';
+
+  // Phase 04.4-C Support / Survival Step Dispatch (HEAL, SHIELD, DEATH_PREVENTION, SELF_REVIVE)
+  if (stepEffectType !== 'DAMAGE') {
+    const resolvedSkill = resolveUnitSkillForExecution(
+      caster,
+      skillSlot,
+      options?.resolvedSkillOverride
+    );
+    if (!resolvedSkill) {
+      return {
+        ok: false,
+        session,
+        executionState: 'CANCELLED',
+        allHitsProcessed: true,
+        errorCode: 'SKILL_RESOLUTION_FAILED',
+        errorReason: `Could not resolve "${skillSlot}" for ${caster.displayName}.`,
+      };
+    }
+
+    const projectedSkill = applyResolvedParametersToSkill(resolvedSkill);
+    const handlerKey: SkillEffectCategory =
+      stepEffectType === 'HEAL'
+        ? 'HEALING'
+        : stepEffectType === 'SHIELD'
+          ? 'SHIELD'
+          : 'SURVIVAL_EFFECTS';
+    const handler = SKILL_EFFECT_HANDLER_REGISTRY[handlerKey];
+    if (!handler.supported || !handler.execute) {
+      return {
+        ok: false,
+        session,
+        executionState: 'REJECTED',
+        allHitsProcessed: true,
+        errorCode: 'MISSING_HANDLER',
+        errorReason: `Handler "${handlerKey}" is not available.`,
+      };
+    }
+
+    const targetMode = nextStep.targetMode ?? 'all_allies';
+    const resolvedAllies = resolveAllyTargetsForStep(session, caster, targetMode, {
+      explicitTargetId:
+        targetMode === 'single_ally' ? nextStep.targetBattleUnitId : undefined,
+      includeCaster: nextStep.includeCaster !== false,
+      lowestHpMode: nextStep.lowestHpMode ?? 'HP_RATIO',
+    });
+
+    let next = session;
+    for (const ally of resolvedAllies) {
+      const prevEvtLen = next.events.length;
+      const sourceEffectKey = `${executionId}:e${nextStep.effectIndex}:${stepEffectType}:${ally.battleUnitId}`;
+      const handlerRes = handler.execute({
+        session: next,
+        caster,
+        target: ally,
+        executionId,
+        actionId: action.actionId,
+        sourceEffectKey,
+        skillSlot,
+        resolvedSkill,
+        projectedSkill,
+        effectIndex: nextStep.effectIndex,
+      });
+      if (!handlerRes.ok) {
+        return {
+          ok: false,
+          session: next,
+          executionState: 'CANCELLED',
+          allHitsProcessed: true,
+          errorCode: handlerRes.errorCode,
+          errorReason: handlerRes.message,
+        };
+      }
+      next = handlerRes.session;
+      // Forward newly appended support events to the simulation collector
+      if (next.events.length > prevEvtLen) {
+        const added = next.events.slice(prevEvtLen);
+        emitted.push(...added);
+      } else if (next.events.length === prevEvtLen && next.eventSequence > session.eventSequence) {
+        const latest = next.events[next.events.length - 1];
+        if (latest && !emitted.some((e) => e.eventId === latest.eventId)) {
+          emitted.push(latest);
+        }
+      }
+    }
+
+    appliedKeys.add(nextStep.hitKey);
+    const updatedKeys = Array.from(appliedKeys);
+    const remainingCount = hitPlan.filter((s) => !appliedKeys.has(s.hitKey)).length;
+    const allDone = remainingCount === 0;
+
+    const updatedAction: ActiveCombatAction = {
+      ...action,
+      appliedHitKeys: updatedKeys,
+      phase: 'hit',
+      damageApplied: allDone,
+      executionState: allDone ? 'RESOLVED' : 'EXECUTING',
+    };
+
+    next = {
+      ...next,
+      activeAction: updatedAction,
+      actionController: {
+        ...next.actionController,
+        currentAction: next.actionController.currentAction
+          ? { ...next.actionController.currentAction, lifecycle: 'RESOLVING' }
+          : null,
+      },
+    };
+
+    if (allDone) {
+      next = appendExecutionEvent(
+        next,
+        'SKILL_EXECUTION_RESOLVED',
+        {
+          timestampMs: next.simulationTimeMs,
+          actorBattleUnitId: caster.battleUnitId,
+          targetBattleUnitId: resolvedAllies[0]?.battleUnitId ?? caster.battleUnitId,
+          actionId: action.actionId,
+          skillId: projectedSkill.skillId,
+          message: `${projectedSkill.skillName} resolved (${updatedKeys.length} step(s))`,
+          payload: {
+            executionId,
+            skillSlot,
+            damagePattern: action.damagePattern ?? 'support',
+            totalScheduledSteps: hitPlan.length,
+            executionState: 'RESOLVED' as SkillExecutionState,
+          },
+        },
+        emitted
+      );
+    }
+
+    return {
+      ok: true,
+      session: next,
+      executionState: allDone ? 'RESOLVED' : 'EXECUTING',
+      allHitsProcessed: allDone,
+    };
+  }
+
   const hitValidation = validateLockedTargetAtHitTime({
     expectedSessionId: action.combatSessionId,
     expectedActionId: session.activeAction.actionId,
@@ -1359,6 +1758,7 @@ export function resolveNextScheduledSkillHit(
   }
 
   const target = getCombatUnitById(session, nextStep.targetBattleUnitId)!;
+  const prevShieldInstanceCount = getUnitShieldInstances(target).length;
   const resolvedSkill = resolveUnitSkillForExecution(
     caster,
     skillSlot,
@@ -1439,6 +1839,7 @@ export function resolveNextScheduledSkillHit(
     caster,
     target,
     executionId: hitScopedExecId,
+    actionId: action.actionId,
     skillSlot,
     resolvedSkill,
     projectedSkill,
@@ -1449,14 +1850,16 @@ export function resolveNextScheduledSkillHit(
     forceBlock: options?.forceBlock,
   });
 
-  if (!handlerResult.ok) {
+  if (!handlerResult.ok || !handlerResult.damageResult) {
     return {
       ok: false,
       session: next,
       executionState: 'CANCELLED',
       allHitsProcessed: true,
-      errorCode: handlerResult.errorCode,
-      errorReason: handlerResult.message,
+      errorCode: handlerResult.ok ? 'MISSING_DAMAGE_RESULT' : handlerResult.errorCode,
+      errorReason: handlerResult.ok
+        ? 'Damage handler returned no DamageResult.'
+        : handlerResult.message,
     };
   }
 
@@ -1523,6 +1926,48 @@ export function resolveNextScheduledSkillHit(
     emitted
   );
 
+  // Phase 04.4-C: Emit Shield absorption / break events
+  if (damageResult.shieldAbsorbed > 0) {
+    next = recordShieldAbsorptionEvents(next, {
+      attackerBattleUnitId: caster.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      actionId: action.actionId,
+      skillId: projectedSkill.skillId,
+      damageResult,
+      prevInstanceCount: prevShieldInstanceCount,
+      emittedCollector: emitted,
+    });
+  }
+
+  // Phase 04.4-C: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
+  if (damageResult.targetDefeated) {
+    const survival = evaluateLethalSurvivalBeforeDefeat(next, {
+      targetBattleUnitId: target.battleUnitId,
+      attackerBattleUnitId: caster.battleUnitId,
+      actionId: action.actionId,
+      skillId: projectedSkill.skillId,
+      damageResult,
+      emittedCollector: emitted,
+    });
+    next = survival.session;
+    if (survival.defeated) {
+      next = appendExecutionEvent(
+        next,
+        'UNIT_DEFEATED',
+        {
+          timestampMs: next.simulationTimeMs,
+          actorBattleUnitId: caster.battleUnitId,
+          targetBattleUnitId: target.battleUnitId,
+          actionId: action.actionId,
+          skillId: projectedSkill.skillId,
+          damageResult,
+          message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
+        },
+        emitted
+      );
+    }
+  }
+
   if (allDone) {
     next = appendExecutionEvent(
       next,
@@ -1542,23 +1987,6 @@ export function resolveNextScheduledSkillHit(
           totalScheduledSteps: hitPlan.length,
           executionState: 'RESOLVED' as SkillExecutionState,
         },
-      },
-      emitted
-    );
-  }
-
-  if (damageResult.targetDefeated) {
-    next = appendExecutionEvent(
-      next,
-      'UNIT_DEFEATED',
-      {
-        timestampMs: next.simulationTimeMs,
-        actorBattleUnitId: caster.battleUnitId,
-        targetBattleUnitId: target.battleUnitId,
-        actionId: action.actionId,
-        skillId: projectedSkill.skillId,
-        damageResult,
-        message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
       },
       emitted
     );

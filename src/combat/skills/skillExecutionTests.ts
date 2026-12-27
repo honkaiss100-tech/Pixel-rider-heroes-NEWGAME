@@ -329,24 +329,30 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
       (c) => SKILL_EFFECT_HANDLER_REGISTRY[c].supported
     );
     assert(
-      supportedCats.length === 3 &&
+      supportedCats.length === 6 &&
         supportedCats.includes('DIRECT_DAMAGE') &&
         supportedCats.includes('MULTI_HIT_DAMAGE') &&
-        supportedCats.includes('MULTI_TARGET_DAMAGE'),
-      `Only DIRECT/MULTI_HIT/MULTI_TARGET should be supported in Phase 04.4-B, got: ${supportedCats.join(', ')}`
+        supportedCats.includes('MULTI_TARGET_DAMAGE') &&
+        supportedCats.includes('HEALING') &&
+        supportedCats.includes('SHIELD') &&
+        supportedCats.includes('SURVIVAL_EFFECTS'),
+      `Expected 6 supported categories in Phase 04.4-C, got: ${supportedCats.join(', ')}`
     );
 
-    // Must explicitly reject mixed-effect / unfinished skills with zero partial execution:
+    // Must explicitly reject mixed-effect / unfinished / passive skills with zero partial execution:
     const mustRejectIds: Array<{ id: string; riderId: string; slot: SkillSlotKey; label: string }> = [
       { id: 'skill_heisei_12_ooo_base_basic', riderId: 'heisei_12_ooo', slot: 'basicAttack', label: 'OOO Basic (RESOURCE_GAIN)' },
       { id: 'skill_heisei_05_blade_base_active', riderId: 'heisei_05_blade', slot: 'activeSkill', label: 'Blade Active (2-hit + SHOCK debuff)' },
       { id: 'skill_heisei_05_blade_base_ultimate', riderId: 'heisei_05_blade', slot: 'ultimateSkill', label: 'Blade Ult (Rouse Stack)' },
       { id: 'skill_heisei_09_kiva_base_ultimate', riderId: 'heisei_09_kiva', slot: 'ultimateSkill', label: 'Kiva Ult (conditional BLEED)' },
-      { id: 'skill_heisei_06_hibiki_base_active', riderId: 'heisei_06_hibiki', slot: 'activeSkill', label: 'Hibiki Active (HEAL)' },
-      { id: 'skill_heisei_13_fourze_base_active', riderId: 'heisei_13_fourze', slot: 'activeSkill', label: 'Fourze Active (SHIELD)' },
+      { id: 'skill_heisei_02_agito_ground_active', riderId: 'heisei_02_agito', slot: 'activeSkill', label: 'Agito Active (SHIELD + TAUNT)' },
+      { id: 'skill_heisei_19_build_base_active', riderId: 'heisei_19_build', slot: 'activeSkill', label: 'Build Active (SHIELD + TAUNT)' },
       { id: 'skill_heisei_08_den_o_base_active', riderId: 'heisei_08_den_o', slot: 'activeSkill', label: 'Den-O Active (BUFF)' },
-      { id: 'skill_heisei_14_wizard_base_active', riderId: 'heisei_14_wizard', slot: 'activeSkill', label: 'Wizard Active (HEAL+CLEANSE)' },
+      { id: 'skill_heisei_14_wizard_base_active', riderId: 'heisei_14_wizard', slot: 'activeSkill', label: 'Wizard Active (HEAL + CLEANSE)' },
+      { id: 'skill_heisei_17_ghost_base_active', riderId: 'heisei_17_ghost', slot: 'activeSkill', label: 'Ghost Active (HEAL + MODIFY_STAT)' },
       { id: 'skill_heisei_20_zi_o_base_active', riderId: 'heisei_20_zi_o', slot: 'activeSkill', label: 'Zi-O Active (ACTION_DELAY)' },
+      { id: 'skill_heisei_14_wizard_base_passive', riderId: 'heisei_14_wizard', slot: 'passiveSkill', label: 'Wizard Passive (deferred to 04.4-E)' },
+      { id: 'skill_heisei_17_ghost_base_passive', riderId: 'heisei_17_ghost', slot: 'passiveSkill', label: 'Ghost Passive (deferred to 04.4-E)' },
       { id: 'skill_heisei_04_faiz_base_passive', riderId: 'heisei_04_faiz', slot: 'passiveSkill', label: 'Faiz Passive (deferred)' },
     ];
 
@@ -360,18 +366,18 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
         skillSlot: item.slot,
         targetBattleUnitId: target.battleUnitId,
       });
-      assert(!res.ok, `${item.label} (${item.id}) MUST be rejected in Phase 04.4-B!`);
+      assert(!res.ok, `${item.label} (${item.id}) MUST be rejected in Phase 04.4-C!`);
       assert(res.session === session, `${item.label} mutated session!`);
       assert(getUnitCurrentHp(res.session.enemyUnits[0]) === hpBefore, `${item.label} dealt partial damage!`);
     }
 
     assert(allSkills.length === 80, `Expected 80 total skills, found ${allSkills.length}`);
     assert(
-      eligibleSkillIds.length === 22,
-      `Expected 22 eligible skills (19 Basic + Faiz Active + Faiz Ult + Ryuki Ult), found ${eligibleSkillIds.length}`
+      eligibleSkillIds.length === 27,
+      `Expected 27 eligible skills (22 offensive + Hibiki/Ex-Aid/Fourze Active + Ghost/Build Ult), found ${eligibleSkillIds.length}`
     );
 
-    return `80/80 audited: 22 eligible (19 Basic + 3 Active/Ult), 58 rejected honestly; 10/10 sentinel mixed/unsupported skills blocked with 0 HP loss.`;
+    return `80/80 audited: 27 eligible (22 offensive + 5 Phase 04.4-C support/mixed), 53 rejected honestly; 13/13 sentinel mixed/unsupported/passive skills blocked with 0 HP loss.`;
   });
 
   // 5. Duplicate Execution Prevention

@@ -44,7 +44,7 @@ import type {
   BattleSlotId,
   BattleSpeedMode,
 } from './battleData';
-import { getUnitCurrentHp, getUnitMaxHp } from './combatState';
+import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatState';
 import type { CombatUnit } from './combatState';
 
 const LONG_PRESS_MS = 450;
@@ -565,6 +565,7 @@ export const BattleControl = memo(function BattleControl({
                       label={combatUnit?.displayName ?? rider.name}
                       currentHP={currentHP}
                       maxHP={maxHP}
+                      shieldAmount={combatUnit ? getUnitCurrentShield(combatUnit) : 0}
                       hpPercentage={fallbackDemoHp}
                       displayVariant="compact"
                     />

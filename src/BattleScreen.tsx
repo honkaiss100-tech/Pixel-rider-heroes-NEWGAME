@@ -200,37 +200,114 @@ export default function BattleScreen({
 
         if (reason === 'meaningful' || reason === 'lifecycle') {
           for (const evt of nextSession.events) {
-            if (
-              evt.type !== 'DAMAGE_APPLIED' ||
-              !evt.damageResult ||
-              !evt.targetBattleUnitId ||
-              seen.has(evt.eventId)
-            ) {
+            if (!evt.targetBattleUnitId || seen.has(evt.eventId)) {
               continue;
             }
-            seen.add(evt.eventId);
             const eventSimMs = evt.timestampMs ?? nextSession.simulationTimeMs;
-            incoming.push({
-              eventId: evt.eventId,
-              targetBattleUnitId: evt.targetBattleUnitId,
-              displayDamage: evt.damageResult.displayDamage,
-              isCritical: evt.damageResult.isCritical,
-              isBlocked: evt.damageResult.isBlocked,
-              isTrueDamage: evt.damageResult.damageType === 'true',
-              isSplash: evt.payload?.role === 'splash',
-              hitIndex:
-                typeof evt.payload?.hitIndex === 'number'
-                  ? evt.payload.hitIndex
-                  : undefined,
-              damagePattern:
-                typeof evt.payload?.damagePattern === 'string'
-                  ? evt.payload.damagePattern
-                  : undefined,
-              attributeRelationship: evt.damageResult.attributeRelationship,
-              createdAtSimMs: eventSimMs,
-              expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
-              offsetIndex: fctOffsetCounterRef.current++,
-            });
+
+            if (evt.type === 'DAMAGE_APPLIED' && evt.damageResult) {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'damage',
+                displayDamage: evt.damageResult.displayDamage,
+                isCritical: evt.damageResult.isCritical,
+                isBlocked: evt.damageResult.isBlocked,
+                isTrueDamage: evt.damageResult.damageType === 'true',
+                isSplash: evt.payload?.role === 'splash',
+                hitIndex:
+                  typeof evt.payload?.hitIndex === 'number'
+                    ? evt.payload.hitIndex
+                    : undefined,
+                damagePattern:
+                  typeof evt.payload?.damagePattern === 'string'
+                    ? evt.payload.damagePattern
+                    : undefined,
+                attributeRelationship: evt.damageResult.attributeRelationship,
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'HEAL_APPLIED' && evt.healResult) {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'heal',
+                displayDamage: evt.healResult.actualHpRestored,
+                labelText:
+                  evt.healResult.overhealing > 0
+                    ? `HEAL · +${evt.healResult.overhealing} OH`
+                    : 'HEAL',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'SHIELD_APPLIED' && evt.shieldResult) {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'shield',
+                displayDamage: evt.shieldResult.amountApplied,
+                labelText: 'SHIELD',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'SHIELD_BROKEN') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'shield_break',
+                displayDamage: 0,
+                labelText: 'SHIELD',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'DEATH_PREVENTION_TRIGGERED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'death_prevention',
+                displayDamage: evt.deathPreventionResult?.hpAfterSave ?? 1,
+                labelText: 'DEATH PREVENTED',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'UNIT_REVIVED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'revive',
+                displayDamage: evt.reviveResult?.hpAfter ?? 1,
+                labelText: 'REVIVED',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            }
           }
           // Keep deduplication set bounded alongside the rolling combat event log
           if (seen.size > 200) {

@@ -39,6 +39,7 @@ import {
   getAllCombatUnits,
   getCombatUnitById,
   getUnitRemainingWaitMs,
+  getUnitShieldInstances,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
 } from '../../combatState';
@@ -68,6 +69,12 @@ import type {
   LockedActionTargets,
   TargetResolutionResult,
 } from '../targeting';
+import {
+  evaluateLethalSurvivalBeforeDefeat,
+  expireUnitShields,
+  getNextShieldExpirationMs,
+  recordShieldAbsorptionEvents,
+} from '../skills/supportEffects';
 import { resolveNextScheduledSkillHit } from '../skills';
 import type { SkillExecutionOptions } from '../skills';
 import { createDevEnemyBasicAttackFixture } from './combatFixtures';
@@ -1007,6 +1014,7 @@ function executeBasicAttackHit(
     emitted
   );
 
+  const prevShieldInstanceCount = getUnitShieldInstances(target).length;
   const commit = calculateAndApplyDamage(
     next,
     {
@@ -1072,21 +1080,46 @@ function executeBasicAttackHit(
     emitted
   );
 
+  // Phase 04.4-C: Emit Shield absorption / break events
+  if (damageResult.shieldAbsorbed > 0) {
+    next = recordShieldAbsorptionEvents(next, {
+      attackerBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      actionId: action.actionId,
+      skillId: skillRes.skill.skillId,
+      damageResult,
+      prevInstanceCount: prevShieldInstanceCount,
+      emittedCollector: emitted,
+    });
+  }
+
+  // Phase 04.4-C: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
   if (damageResult.targetDefeated) {
-    next = appendEvent(
-      next,
-      'UNIT_DEFEATED',
-      {
-        timestampMs: next.simulationTimeMs,
-        actorBattleUnitId: actor.battleUnitId,
-        targetBattleUnitId: target.battleUnitId,
-        actionId: action.actionId,
-        skillId: skillRes.skill.skillId,
-        damageResult,
-        message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
-      },
-      emitted
-    );
+    const survival = evaluateLethalSurvivalBeforeDefeat(next, {
+      targetBattleUnitId: target.battleUnitId,
+      attackerBattleUnitId: actor.battleUnitId,
+      actionId: action.actionId,
+      skillId: skillRes.skill.skillId,
+      damageResult,
+      emittedCollector: emitted,
+    });
+    next = survival.session;
+    if (survival.defeated) {
+      next = appendEvent(
+        next,
+        'UNIT_DEFEATED',
+        {
+          timestampMs: next.simulationTimeMs,
+          actorBattleUnitId: actor.battleUnitId,
+          targetBattleUnitId: target.battleUnitId,
+          actionId: action.actionId,
+          skillId: skillRes.skill.skillId,
+          damageResult,
+          message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
+        },
+        emitted
+      );
+    }
   }
 
   // Check terminal battle outcome immediately after every committed damage event
@@ -1329,6 +1362,11 @@ function findNextEventTimestamp(
     }
   }
 
+  const nextShieldExpMs = getNextShieldExpirationMs(session);
+  if (Number.isFinite(nextShieldExpMs) && nextShieldExpMs < nextMs) {
+    nextMs = nextShieldExpMs;
+  }
+
   return Math.max(session.simulationTimeMs, nextMs);
 }
 
@@ -1404,6 +1442,11 @@ export function stepCombatSimulation(
     }
 
     let progressed = false;
+
+    // 1b. Expire battle-only Shield instances on the authoritative simulation clock
+    const shieldExpRes = expireUnitShields(next, next.simulationTimeMs, emitted);
+    next = shieldExpRes.session;
+    if (shieldExpRes.expiredAny) progressed = true;
 
     // 2. Promote any living WAITING units whose full interval has elapsed
     const readyRes = promoteReadyUnitsAt(next, next.simulationTimeMs, emitted);
@@ -1549,6 +1592,13 @@ export function stepCombatSimulation(
     emitted.some(
       (e) =>
         e.type === 'DAMAGE_APPLIED' ||
+        e.type === 'HEAL_APPLIED' ||
+        e.type === 'SHIELD_APPLIED' ||
+        e.type === 'SHIELD_ABSORBED' ||
+        e.type === 'SHIELD_BROKEN' ||
+        e.type === 'SHIELD_EXPIRED' ||
+        e.type === 'DEATH_PREVENTION_TRIGGERED' ||
+        e.type === 'UNIT_REVIVED' ||
         e.type === 'UNIT_DEFEATED' ||
         e.type === 'ACTION_STARTED' ||
         e.type === 'ACTION_COMPLETED' ||
