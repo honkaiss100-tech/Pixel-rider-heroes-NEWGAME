@@ -556,22 +556,39 @@ export default function SkillUpgradeModal({
                         };
                       }
 
+                      const advKey = `effects[${idx}].actionAdvanceFraction`;
+                      if (typeof eff.actionAdvanceFraction === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[advKey];
+                        const cNum = typeof cRaw === 'number' ? cRaw : eff.actionAdvanceFraction;
+                        return {
+                          current: `+${formatMultiplierAsPercent(cNum)}`,
+                          next: null,
+                          improved: false,
+                          protectedParam: Boolean(curEntry(advKey)?.isProtected ?? true),
+                        };
+                      }
+
+                      const critKey = `effects[${idx}].bonusCritRatePoints`;
                       const pctKey =
-                        typeof eff.flatValue === 'number'
-                          ? flatKey
-                          : typeof eff.healingBonusPoints === 'number'
-                            ? healKey
-                            : typeof eff.damageDealtBonusPoints === 'number'
-                              ? dmgKey
-                              : null;
+                        typeof eff.healingBonusPoints === 'number'
+                          ? healKey
+                          : typeof eff.damageDealtBonusPoints === 'number'
+                            ? dmgKey
+                            : typeof eff.bonusCritRatePoints === 'number'
+                              ? critKey
+                              : typeof eff.flatValue === 'number'
+                                ? flatKey
+                                : null;
 
                       if (pctKey) {
                         const fallback =
-                          pctKey === flatKey
-                            ? eff.flatValue!
-                            : pctKey === healKey
-                              ? eff.healingBonusPoints!
-                              : eff.damageDealtBonusPoints!;
+                          pctKey === healKey
+                            ? eff.healingBonusPoints!
+                            : pctKey === dmgKey
+                              ? eff.damageDealtBonusPoints!
+                              : pctKey === critKey
+                                ? eff.bonusCritRatePoints!
+                                : eff.flatValue!;
                         const cRaw = currentResolved?.scaledParameters[pctKey];
                         const pRaw = projectedResolved?.scaledParameters[pctKey];
                         const cNum = typeof cRaw === 'number' ? cRaw : fallback;
@@ -599,49 +616,427 @@ export default function SkillUpgradeModal({
                       return null;
                     };
 
+                    const targetTag =
+                      selectedSkill.secondaryTargetType && eff.effectType === 'DAMAGE'
+                        ? eff.target === selectedSkill.secondaryTargetType
+                          ? ` (${t.splashTargetShort})`
+                          : idx === 0
+                            ? ` (${t.primaryTargetShort})`
+                            : ''
+                        : '';
+                    const critKey = `effects[${idx}].bonusCritRatePoints`;
+                    const defKey = `effects[${idx}].defIgnorePercent`;
+                    const critRaw = currentResolved?.scaledParameters[critKey];
+                    const defRaw = currentResolved?.scaledParameters[defKey];
+                    const resolvedCrit =
+                      typeof eff.bonusCritRatePoints === 'number'
+                        ? typeof critRaw === 'number'
+                          ? critRaw
+                          : eff.bonusCritRatePoints
+                        : null;
+                    const resolvedDef =
+                      typeof eff.defIgnorePercent === 'number'
+                        ? typeof defRaw === 'number'
+                          ? defRaw
+                          : eff.defIgnorePercent
+                        : null;
+
                     const pair = resolveDisplayPair();
                     return (
-                      <div
-                        key={`${eff.effectType}_${idx}`}
-                        className="flex items-center justify-between gap-2 py-1"
-                      >
-                        <span className="truncate text-[#9299A6]">
-                          {label}
-                          {pair?.protectedParam && (
-                            <span className="ml-1 text-[9px] text-[#666E7C]">
-                              ({t.protectedUnchangedLabel})
-                            </span>
-                          )}
-                        </span>
-                        <span className="shrink-0 font-medium tabular-nums">
-                          {pair ? (
-                            pair.next && pair.improved ? (
-                              <>
-                                <span className="text-[#9299A6]">{pair.current}</span>
-                                <span className="mx-1 text-[#9299A6]">→</span>
-                                <span className="font-semibold text-[#22C55E]">{pair.next}</span>
-                              </>
+                      <div key={`${eff.effectType}_${idx}`} className="py-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[#9299A6]">
+                            {label}
+                            {targetTag}
+                            {pair?.protectedParam && (
+                              <span className="ml-1 text-[9px] text-[#666E7C]">
+                                ({t.protectedUnchangedLabel})
+                              </span>
+                            )}
+                          </span>
+                          <span className="shrink-0 font-medium tabular-nums">
+                            {pair ? (
+                              pair.next && pair.improved ? (
+                                <>
+                                  <span className="text-[#9299A6]">{pair.current}</span>
+                                  <span className="mx-1 text-[#9299A6]">→</span>
+                                  <span className="font-semibold text-[#22C55E]">{pair.next}</span>
+                                </>
+                              ) : (
+                                <span className="text-[#E8E9ED]">{pair.current}</span>
+                              )
                             ) : (
-                              <span className="text-[#E8E9ED]">{pair.current}</span>
-                            )
-                          ) : (
-                            <span className="text-[#9299A6]">{t.unchangedLabel}</span>
-                          )}
-                        </span>
+                              <span className="text-[#9299A6]">{t.unchangedLabel}</span>
+                            )}
+                          </span>
+                        </div>
+                        {resolvedCrit !== null &&
+                          Boolean(eff.scalingStat && typeof eff.scalingMultiplier === 'number') && (
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px]">
+                            <span className="text-[#9299A6]">
+                              CRIT Rate ({t.protectedUnchangedLabel})
+                            </span>
+                            <span
+                              className={`tabular-nums ${
+                                resolvedCrit > eff.bonusCritRatePoints!
+                                  ? 'text-[#22C55E]'
+                                  : 'text-[#E8E9ED]/90'
+                              }`}
+                            >
+                              +{resolvedCrit}%
+                            </span>
+                          </div>
+                        )}
+                        {resolvedDef !== null && (
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px]">
+                            <span className="text-[#9299A6]">
+                              DEF Penetration ({t.protectedUnchangedLabel})
+                            </span>
+                            <span
+                              className={`tabular-nums ${
+                                resolvedDef > eff.defIgnorePercent!
+                                  ? 'text-[#22C55E]'
+                                  : 'text-[#E8E9ED]/90'
+                              }`}
+                            >
+                              {resolvedDef}%
+                            </span>
+                          </div>
+                        )}
+                        {typeof eff.perStackScalingMultiplier === 'number' && (() => {
+                          const perStackKey = `effects[${idx}].perStackScalingMultiplier`;
+                          const cRaw = currentResolved?.scaledParameters[perStackKey];
+                          const pRaw = projectedResolved?.scaledParameters[perStackKey];
+                          const cNum = typeof cRaw === 'number' ? cRaw : eff.perStackScalingMultiplier;
+                          const pNum = typeof pRaw === 'number' ? pRaw : cNum;
+                          return (
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px]">
+                              <span className="text-[#9299A6]">
+                                +{eff.stackMechanicName ?? 'Stack'} ({eff.scalingStat ?? 'ATK'})
+                              </span>
+                              <span className="shrink-0 font-medium tabular-nums">
+                                {pNum > cNum ? (
+                                  <>
+                                    <span className="text-[#9299A6]">
+                                      +{formatMultiplierAsPercent(cNum)}
+                                    </span>
+                                    <span className="mx-1 text-[#9299A6]">→</span>
+                                    <span className="text-[#22C55E]">
+                                      +{formatMultiplierAsPercent(pNum)}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span
+                                    className={
+                                      cNum > eff.perStackScalingMultiplier
+                                        ? 'text-[#22C55E]'
+                                        : 'text-[#E8E9ED]/90'
+                                    }
+                                  >
+                                    +{formatMultiplierAsPercent(cNum)}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                        {typeof eff.bonusCritDamagePointsPerStack === 'number' && (() => {
+                          const cdKey = `effects[${idx}].bonusCritDamagePointsPerStack`;
+                          const raw = currentResolved?.scaledParameters[cdKey];
+                          const val =
+                            typeof raw === 'number' ? raw : eff.bonusCritDamagePointsPerStack;
+                          const effectiveMaxStacks =
+                            typeof eff.maxConditionalStacks === 'number'
+                              ? eff.resourceId === 'OOO_CORE_MEDAL' &&
+                                (currentResolved?.starLevel ?? 0) >= 3
+                                ? Math.max(eff.maxConditionalStacks, 4)
+                                : eff.maxConditionalStacks
+                              : null;
+                          return (
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px]">
+                              <span className="text-[#9299A6]">
+                                CRIT DMG/{eff.stackMechanicName ?? 'Stack'} ({t.protectedUnchangedLabel})
+                              </span>
+                              <span
+                                className={`tabular-nums ${
+                                  val > eff.bonusCritDamagePointsPerStack
+                                    ? 'text-[#22C55E]'
+                                    : 'text-[#E8E9ED]/90'
+                                }`}
+                              >
+                                +{val} {t.percentagePointsSuffix}
+                                {effectiveMaxStacks !== null
+                                  ? ` (max +${val * effectiveMaxStacks})`
+                                  : ''}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                        {eff.activationCondition && (
+                          <div className="mt-0.5 text-[9px] text-[#D4B477]/85">
+                            {t.condition}: {eff.activationCondition}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
 
+                {/* Separate conditional Special Passive Scaling preview (e.g. Photon Blood CRIT DMG) */}
+                {currentResolved && currentResolved.conditionalScalingParameters.length > 0 && (
+                  <div className="border border-[#A855F7]/45 bg-[#1E1629]/70 px-2 py-1.5 text-[9px]">
+                    <div className="font-semibold text-[#C06EFF]">
+                      {t.conditionalScalingLabel}
+                    </div>
+                    {currentResolved.conditionalScalingParameters.map((curCs) => {
+                      const projCs = projectedResolved?.conditionalScalingParameters.find(
+                        (entry) => entry.parameterKey === curCs.parameterKey
+                      );
+                      const nextCombined = projCs?.combinedValue ?? curCs.combinedValue;
+                      const improved = nextCombined > curCs.combinedValue;
+                      const displayLabel =
+                        (lang === 'th' ? curCs.displayLabelTh : curCs.displayLabelEn) ??
+                        t.photonBloodCritDmgLabel;
+                      const hasMaxStacks =
+                        typeof curCs.resolvedMaxStacks === 'number' &&
+                        typeof curCs.maxStackCombinedValue === 'number';
+                      const nextMaxStackTotal =
+                        projCs?.maxStackCombinedValue ?? curCs.maxStackCombinedValue;
+                      const isBleedPerTick =
+                        curCs.unit === 'ATK_PERCENT_PER_STACK_PER_TICK';
+                      const fmtVal = (v: number) =>
+                        isBleedPerTick
+                          ? `${v}% ATK / ${t.stackUnitLabel} / ${curCs.tickIntervalSeconds ?? 2}${t.secondsSuffix}`
+                          : `+${v} ${t.percentagePointsSuffix}`;
+                      return (
+                        <div key={curCs.parameterKey} className="mt-0.5 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[#E8E9ED]/90">{displayLabel}</span>
+                            <span className="shrink-0 font-semibold tabular-nums">
+                              {improved ? (
+                                <>
+                                  <span className="text-[#9299A6]">
+                                    {fmtVal(curCs.combinedValue)}
+                                  </span>
+                                  <span className="mx-1 text-[#9299A6]">→</span>
+                                  <span className="text-[#22C55E]">
+                                    {fmtVal(nextCombined)}
+                                  </span>
+                                </>
+                              ) : (
+                                <span
+                                  className={
+                                    curCs.levelScaledBonus > curCs.baseValue ||
+                                    curCs.awakeningBonus > 0
+                                      ? 'text-[#22C55E]'
+                                      : 'text-[#E8E9ED]'
+                                  }
+                                >
+                                  {fmtVal(curCs.combinedValue)}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="text-[#9299A6]">
+                            {t.condition}:{' '}
+                            {lang === 'th' ? curCs.conditionLabelTh : curCs.conditionLabelEn}
+                          </div>
+                          {hasMaxStacks && (
+                            <div className="text-[#D4B477]/90 tabular-nums">
+                              {t.maxStacks}: {curCs.resolvedMaxStacks} →{' '}
+                              {isBleedPerTick
+                                ? `${curCs.maxStackCombinedValue}%`
+                                : curCs.requiresActiveStatusId === 'OOO_CORE_MEDAL'
+                                  ? `+${curCs.maxStackCombinedValue} ${t.percentagePointsSuffix}`
+                                  : `+${curCs.maxStackCombinedValue}%`}
+                              {improved && typeof nextMaxStackTotal === 'number'
+                                ? isBleedPerTick
+                                  ? ` → ${nextMaxStackTotal}%`
+                                  : curCs.requiresActiveStatusId === 'OOO_CORE_MEDAL'
+                                    ? ` → +${nextMaxStackTotal} ${t.percentagePointsSuffix}`
+                                    : ` → +${nextMaxStackTotal}%`
+                                : ''}{' '}
+                              {isBleedPerTick
+                                ? `ATK/${t.tickUnitLabel}`
+                                : curCs.requiresActiveStatusId === 'OOO_CORE_MEDAL'
+                                  ? 'CRIT Rate'
+                                  : curCs.category === 'PASSIVE_DAMAGE_BONUS'
+                                    ? 'Direct DMG'
+                                    : 'ATK'}
+                            </div>
+                          )}
+                          {curCs.doesNotModifyGlobalStatus && (
+                            <div className="text-[#9299A6]">
+                              {t.sourceScopedStatusNote}
+                            </div>
+                          )}
+                          {curCs.awakeningBonus > 0 && (
+                            <div className="text-[#D4B477]/90 tabular-nums">
+                              {t.skillLevelBonusLabel}: +{curCs.levelScaledBonus}
+                              {improved && projCs ? ` → +${projCs.levelScaledBonus}` : ''}{' '}
+                              {t.percentagePointsSuffix} · {t.includesAwakeningLabel}: +
+                              {curCs.awakeningBonus} {t.percentagePointsSuffix}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Separate conditional Awakening metadata (never mixed into unconditional scaling) */}
                 {currentResolved && currentResolved.conditionalEffects.length > 0 && (
                   <div className="border border-[#D4B477]/40 bg-[#261E11]/50 px-2 py-1 text-[9px] text-[#D4B477]">
                     <div className="font-semibold">{t.conditionalEffectsLabel}</div>
-                    {currentResolved.conditionalEffects.map((cond) => (
-                      <div key={cond.awakeningId} className="text-[#E8E9ED]/85">
-                        ★{cond.requiredStar} {cond.displayName}
-                      </div>
-                    ))}
+                    {currentResolved.conditionalEffects.map((cond) => {
+                      const addHealMult =
+                        typeof cond.effectParameters.additionalLowHpScalingMultiplier === 'number'
+                          ? cond.effectParameters.additionalLowHpScalingMultiplier
+                          : null;
+                      const curBase =
+                        typeof currentResolved.scaledParameters['effects[0].scalingMultiplier'] === 'number'
+                          ? currentResolved.scaledParameters['effects[0].scalingMultiplier']
+                          : null;
+                      const projBase =
+                        typeof projectedResolved?.scaledParameters['effects[0].scalingMultiplier'] === 'number'
+                          ? projectedResolved.scaledParameters['effects[0].scalingMultiplier']
+                          : curBase;
+                      const hasConditionalHeal =
+                        addHealMult !== null && curBase !== null && projBase !== null;
+
+                      const perStackFactor =
+                        typeof cond.effectParameters.perStackBonusFactor === 'number'
+                          ? cond.effectParameters.perStackBonusFactor
+                          : null;
+                      const baseCondMaxStacks =
+                        typeof cond.effectParameters.maxConditionalStacks === 'number'
+                          ? cond.effectParameters.maxConditionalStacks
+                          : currentResolved.originalSkill.effects[0]?.maxConditionalStacks ?? null;
+                      const condMaxStacks =
+                        baseCondMaxStacks !== null &&
+                        (cond.effectParameters.resourceId === 'DECADE_RIDER_CARD' ||
+                          currentResolved.originalSkill.effects[0]?.resourceId ===
+                            'DECADE_RIDER_CARD') &&
+                        currentResolved.starLevel >= 3
+                          ? Math.max(baseCondMaxStacks, 4)
+                          : baseCondMaxStacks;
+                      const directDmgMult =
+                        typeof cond.effectParameters.directDamageMultiplier === 'number'
+                          ? cond.effectParameters.directDamageMultiplier
+                          : null;
+                      const activePerStackFactor = (() => {
+                        const override = currentResolved.conditionalEffects.find(
+                          (c) => typeof c.effectParameters.perStackBonusFactor === 'number'
+                        );
+                        if (typeof override?.effectParameters.perStackBonusFactor === 'number') {
+                          return override.effectParameters.perStackBonusFactor;
+                        }
+                        return currentResolved.originalSkill.effects[0]?.perStackBonusFactor ?? null;
+                      })();
+                      const hasConditionalPerStack =
+                        perStackFactor !== null &&
+                        curBase !== null &&
+                        projBase !== null &&
+                        condMaxStacks !== null;
+                      const hasConditionalMaxStackMult =
+                        directDmgMult !== null &&
+                        curBase !== null &&
+                        projBase !== null &&
+                        activePerStackFactor !== null &&
+                        condMaxStacks !== null;
+
+                      return (
+                        <div key={cond.awakeningId} className="text-[#E8E9ED]/85">
+                          <span>
+                            ★{cond.requiredStar} {cond.displayName}
+                          </span>
+                          {hasConditionalHeal && (
+                            <span className="ml-1 tabular-nums text-[#9299A6]">
+                              (
+                              {projBase > curBase ? (
+                                <>
+                                  {formatMultiplierAsPercent(curBase + addHealMult)} →{' '}
+                                  <span className="text-[#22C55E]">
+                                    {formatMultiplierAsPercent(projBase + addHealMult)}
+                                  </span>
+                                </>
+                              ) : (
+                                formatMultiplierAsPercent(curBase + addHealMult)
+                              )}{' '}
+                              · +{formatMultiplierAsPercent(addHealMult)})
+                            </span>
+                          )}
+                          {!hasConditionalHeal && hasConditionalPerStack && (
+                            <span className="ml-1 tabular-nums text-[#9299A6]">
+                              (+{Math.round(perStackFactor * 100)}%/Stack ·{' '}
+                              {projBase > curBase ? (
+                                <>
+                                  {formatMultiplierAsPercent(
+                                    curBase * (1 + perStackFactor * condMaxStacks),
+                                    3
+                                  )}{' '}
+                                  →{' '}
+                                  <span className="text-[#22C55E]">
+                                    {formatMultiplierAsPercent(
+                                      projBase * (1 + perStackFactor * condMaxStacks),
+                                      3
+                                    )}
+                                  </span>
+                                </>
+                              ) : (
+                                formatMultiplierAsPercent(
+                                  curBase * (1 + perStackFactor * condMaxStacks),
+                                  3
+                                )
+                              )}{' '}
+                              @{condMaxStacks})
+                            </span>
+                          )}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            hasConditionalMaxStackMult && (
+                              <span className="ml-1 tabular-nums text-[#9299A6]">
+                                (×{directDmgMult} ·{' '}
+                                {projBase > curBase ? (
+                                  <>
+                                    {formatMultiplierAsPercent(
+                                      curBase *
+                                        (1 + activePerStackFactor * condMaxStacks) *
+                                        directDmgMult,
+                                      3
+                                    )}{' '}
+                                    →{' '}
+                                    <span className="text-[#22C55E]">
+                                      {formatMultiplierAsPercent(
+                                        projBase *
+                                          (1 + activePerStackFactor * condMaxStacks) *
+                                          directDmgMult,
+                                        3
+                                      )}
+                                    </span>
+                                  </>
+                                ) : (
+                                  formatMultiplierAsPercent(
+                                    curBase *
+                                      (1 + activePerStackFactor * condMaxStacks) *
+                                      directDmgMult,
+                                    3
+                                  )
+                                )}{' '}
+                                @{condMaxStacks})
+                              </span>
+                            )}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            !hasConditionalMaxStackMult &&
+                            cond.displayComparison[0] && (
+                              <span className="ml-1 text-[#9299A6]">
+                                ({cond.displayComparison[0].awakened})
+                              </span>
+                            )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 

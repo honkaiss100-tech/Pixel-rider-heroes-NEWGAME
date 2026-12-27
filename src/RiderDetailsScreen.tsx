@@ -1273,26 +1273,59 @@ export default function RiderDetailsScreen({
                                   );
                                 })()}
                                 {!eff.scalingMultiplier &&
-                                  typeof eff.actionAdvanceFraction === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
-                                      +{Math.round(eff.actionAdvanceFraction * 100)}% Advance
-                                    </span>
-                                  )}
+                                  typeof eff.actionAdvanceFraction === 'number' && (() => {
+                                    const advKey = `effects[${idx}].actionAdvanceFraction`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[advKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.actionAdvanceFraction;
+                                    const improved = val > eff.actionAdvanceFraction;
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          improved ? 'text-[#22C55E]' : 'text-[#45D9FF]'
+                                        }`}
+                                      >
+                                        +{formatMultiplierAsPercent(val)} Advance
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
-                                  typeof eff.healingBonusPoints === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#22C55E] tabular-nums">
-                                      +{eff.healingBonusPoints}% Healing
-                                    </span>
-                                  )}
+                                  typeof eff.healingBonusPoints === 'number' && (() => {
+                                    const healKey = `effects[${idx}].healingBonusPoints`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[healKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.healingBonusPoints;
+                                    return (
+                                      <span className="text-[10px] font-semibold text-[#22C55E] tabular-nums">
+                                        +{formatScaledPercentage(val)} Healing
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
-                                  typeof eff.damageDealtBonusPoints === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
-                                      +{eff.damageDealtBonusPoints}% DMG Dealt
-                                    </span>
-                                  )}
+                                  typeof eff.damageDealtBonusPoints === 'number' && (() => {
+                                    const dmgKey = `effects[${idx}].damageDealtBonusPoints`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[dmgKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.damageDealtBonusPoints;
+                                    const entry = selectedResolvedSkill?.parameterEntries.find(
+                                      (p) => p.parameterKey === dmgKey
+                                    );
+                                    const improved = Boolean(
+                                      entry?.hasAwakeningOverride || entry?.hasLevelImprovement
+                                    );
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          improved ? 'text-[#22C55E]' : 'text-[#D4B477]'
+                                        }`}
+                                      >
+                                        +{formatScaledPercentage(val)} DMG Dealt
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
@@ -1343,6 +1376,7 @@ export default function RiderDetailsScreen({
                                   typeof eff.effectResistanceBonusPoints !== 'number' &&
                                   typeof eff.blockRateBonusPoints !== 'number' &&
                                   typeof eff.cleanseCount !== 'number' &&
+                                  typeof eff.bonusCritRatePoints !== 'number' &&
                                   typeof eff.flatValue === 'number' &&
                                   (() => {
                                     const flatKey = `effects[${idx}].flatValue`;
@@ -1415,46 +1449,131 @@ export default function RiderDetailsScreen({
                                         Applies {eff.stackCountApplied} Stacks
                                       </span>
                                     )}
-                                  {typeof eff.bonusCritRatePoints === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      +{eff.bonusCritRatePoints}% CRIT Rate
-                                    </span>
-                                  )}
-                                  {typeof eff.defIgnorePercent === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      Ignores {eff.defIgnorePercent}% DEF
-                                    </span>
-                                  )}
-                                  {typeof eff.perStackScalingMultiplier === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      +{Math.round(eff.perStackScalingMultiplier * 100)}% {eff.scalingStat ?? 'ATK'}/Stack
-                                      {typeof eff.maxAdditionalScalingMultiplier === 'number'
-                                        ? ` (max +${Math.round(eff.maxAdditionalScalingMultiplier * 100)}%)`
-                                        : ''}
-                                    </span>
-                                  )}
-                                  {typeof eff.perStackBonusFactor === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      +{Math.round(eff.perStackBonusFactor * 100)}%/
-                                      {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
+                                  {typeof eff.bonusCritRatePoints === 'number' && (() => {
+                                    const critKey = `effects[${idx}].bonusCritRatePoints`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[critKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.bonusCritRatePoints;
+                                    return (
+                                      <span
+                                        className={
+                                          val > eff.bonusCritRatePoints
+                                            ? 'text-[#22C55E]'
+                                            : 'text-[#E8E9ED]'
+                                        }
+                                      >
+                                        +{val}% CRIT Rate
+                                      </span>
+                                    );
+                                  })()}
+                                  {typeof eff.defIgnorePercent === 'number' && (() => {
+                                    const defKey = `effects[${idx}].defIgnorePercent`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[defKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.defIgnorePercent;
+                                    return (
+                                      <span
+                                        className={
+                                          val > eff.defIgnorePercent
+                                            ? 'text-[#22C55E]'
+                                            : 'text-[#E8E9ED]'
+                                        }
+                                      >
+                                        Ignores {val}% DEF
+                                      </span>
+                                    );
+                                  })()}
+                                  {typeof eff.perStackScalingMultiplier === 'number' && (() => {
+                                    const perStackKey = `effects[${idx}].perStackScalingMultiplier`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[perStackKey];
+                                    const perStackVal =
+                                      typeof raw === 'number' ? raw : eff.perStackScalingMultiplier;
+                                    const entry = selectedResolvedSkill?.parameterEntries.find(
+                                      (p) => p.parameterKey === perStackKey
+                                    );
+                                    const improved = Boolean(
+                                      entry?.hasAwakeningOverride || entry?.hasLevelImprovement
+                                    );
+                                    const resolvedMaxStacks =
+                                      typeof eff.maxAdditionalScalingMultiplier === 'number' &&
+                                      eff.perStackScalingMultiplier > 0
+                                        ? Math.round(
+                                            eff.maxAdditionalScalingMultiplier /
+                                              eff.perStackScalingMultiplier
+                                          ) +
+                                          ((selectedResolvedSkill?.starLevel ?? 0) >= 3 &&
+                                          eff.stackMechanicName === 'Rouse Stack'
+                                            ? 1
+                                            : 0)
+                                        : null;
+                                    return (
+                                      <span className={improved ? 'text-[#22C55E]' : 'text-[#E8E9ED]'}>
+                                        +{formatMultiplierAsPercent(perStackVal)}{' '}
+                                        {eff.scalingStat ?? 'ATK'}/Stack
+                                        {resolvedMaxStacks !== null
+                                          ? ` (max +${formatMultiplierAsPercent(perStackVal * resolvedMaxStacks)})`
+                                          : ''}
+                                      </span>
+                                    );
+                                  })()}
+                                  {typeof eff.perStackBonusFactor === 'number' && (() => {
+                                    const condFactorEntry =
+                                      selectedResolvedSkill?.conditionalEffects.find(
+                                        (c) => typeof c.effectParameters.perStackBonusFactor === 'number'
+                                      );
+                                    const resolvedFactor =
+                                      typeof condFactorEntry?.effectParameters.perStackBonusFactor ===
+                                      'number'
+                                        ? condFactorEntry.effectParameters.perStackBonusFactor
+                                        : eff.perStackBonusFactor;
+                                    const improved = resolvedFactor > eff.perStackBonusFactor;
+                                    const stackLabel =
+                                      eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
                                         ? COMBAT_RESOURCES[eff.resourceId].displayName
-                                        : 'Stack'}
-                                      {typeof eff.maxConditionalStacks === 'number'
-                                        ? ` (max ${eff.maxConditionalStacks})`
-                                        : ''}
-                                    </span>
-                                  )}
-                                  {typeof eff.bonusCritDamagePointsPerStack === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      +{eff.bonusCritDamagePointsPerStack}% CRIT DMG/
-                                      {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
-                                        ? COMBAT_RESOURCES[eff.resourceId].displayName
-                                        : 'Stack'}
-                                      {typeof eff.maxConditionalStacks === 'number'
-                                        ? ` (max +${eff.bonusCritDamagePointsPerStack * eff.maxConditionalStacks}%)`
-                                        : ''}
-                                    </span>
-                                  )}
+                                        : eff.statusEffectId ?? 'Stack';
+                                    const effectiveMaxCondStacks =
+                                      typeof eff.maxConditionalStacks === 'number'
+                                        ? eff.resourceId === 'DECADE_RIDER_CARD' &&
+                                          (selectedResolvedSkill?.starLevel ?? 0) >= 3
+                                          ? Math.max(eff.maxConditionalStacks, 4)
+                                          : eff.maxConditionalStacks
+                                        : null;
+                                    return (
+                                      <span className={improved ? 'text-[#22C55E]' : 'text-[#E8E9ED]'}>
+                                        +{Math.round(resolvedFactor * 100)}%/{stackLabel}
+                                        {effectiveMaxCondStacks !== null
+                                          ? ` (max ${effectiveMaxCondStacks})`
+                                          : ''}
+                                      </span>
+                                    );
+                                  })()}
+                                  {typeof eff.bonusCritDamagePointsPerStack === 'number' && (() => {
+                                    const cdKey = `effects[${idx}].bonusCritDamagePointsPerStack`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[cdKey];
+                                    const val =
+                                      typeof raw === 'number'
+                                        ? raw
+                                        : eff.bonusCritDamagePointsPerStack;
+                                    const improved = val > eff.bonusCritDamagePointsPerStack;
+                                    const effectiveMaxStacks =
+                                      typeof eff.maxConditionalStacks === 'number'
+                                        ? eff.resourceId === 'OOO_CORE_MEDAL' &&
+                                          (selectedResolvedSkill?.starLevel ?? 0) >= 3
+                                          ? Math.max(eff.maxConditionalStacks, 4)
+                                          : eff.maxConditionalStacks
+                                        : null;
+                                    return (
+                                      <span className={improved ? 'text-[#22C55E]' : 'text-[#E8E9ED]'}>
+                                        +{val}% CRIT DMG/
+                                        {eff.resourceId && COMBAT_RESOURCES[eff.resourceId]
+                                          ? COMBAT_RESOURCES[eff.resourceId].displayName
+                                          : 'Stack'}
+                                        {effectiveMaxStacks !== null
+                                          ? ` (max +${val * effectiveMaxStacks}%)`
+                                          : ''}
+                                      </span>
+                                    );
+                                  })()}
                                   {typeof eff.perStackDefBonusPoints === 'number' && (
                                     <span className="text-[#E8E9ED]">
                                       +{eff.perStackDefBonusPoints}% DEF/Stack
@@ -1618,23 +1737,157 @@ export default function RiderDetailsScreen({
                           </div>
                         )}
 
+                        {selectedResolvedSkill.conditionalScalingParameters.length > 0 && (
+                          <div className="border border-[#A855F7]/45 bg-[#1E1629]/70 px-2 py-1.5 text-[10px]">
+                            <div className="font-semibold text-[#C06EFF]">
+                              {t.conditionalScalingLabel}
+                            </div>
+                            <div className="mt-0.5 space-y-1">
+                              {selectedResolvedSkill.conditionalScalingParameters.map((cs) => {
+                                const displayLabel =
+                                  (lang === 'th' ? cs.displayLabelTh : cs.displayLabelEn) ??
+                                  t.photonBloodCritDmgLabel;
+                                const isPerStack =
+                                  typeof cs.resolvedMaxStacks === 'number' &&
+                                  typeof cs.maxStackCombinedValue === 'number';
+                                const isBleedPerTick =
+                                  cs.unit === 'ATK_PERCENT_PER_STACK_PER_TICK';
+                                const valueText = isBleedPerTick
+                                  ? `${cs.combinedValue}% ATK / ${t.stackUnitLabel} / ${cs.tickIntervalSeconds ?? 2}${t.secondsSuffix}`
+                                  : `+${cs.combinedValue} ${t.percentagePointsSuffix}`;
+                                return (
+                                  <div key={cs.parameterKey} className="leading-snug">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[#E8E9ED]/90">{displayLabel}</span>
+                                      <span
+                                        className={`font-semibold tabular-nums ${
+                                          cs.levelScaledBonus > cs.baseValue || cs.awakeningBonus > 0
+                                            ? 'text-[#22C55E]'
+                                            : 'text-[#D4B477]'
+                                        }`}
+                                      >
+                                        {valueText}
+                                      </span>
+                                    </div>
+                                    <div className="text-[9px] text-[#9299A6]">
+                                      {t.condition}:{' '}
+                                      {lang === 'th' ? cs.conditionLabelTh : cs.conditionLabelEn}
+                                    </div>
+                                    {isPerStack && (
+                                      <div className="text-[9px] text-[#D4B477]/90 tabular-nums">
+                                        {t.maxStacks}: {cs.resolvedMaxStacks} →{' '}
+                                        {isBleedPerTick
+                                          ? `${cs.maxStackCombinedValue}% ATK/${t.tickUnitLabel}`
+                                          : cs.requiresActiveStatusId === 'OOO_CORE_MEDAL'
+                                            ? `+${cs.maxStackCombinedValue} ${t.percentagePointsSuffix} CRIT Rate`
+                                            : cs.category === 'PASSIVE_DAMAGE_BONUS'
+                                              ? `+${cs.maxStackCombinedValue}% Direct DMG`
+                                              : `+${cs.maxStackCombinedValue}% ATK`}
+                                      </div>
+                                    )}
+                                    {cs.doesNotModifyGlobalStatus && (
+                                      <div className="text-[9px] text-[#9299A6]">
+                                        {t.sourceScopedStatusNote}
+                                      </div>
+                                    )}
+                                    {cs.awakeningBonus > 0 && (
+                                      <div className="text-[9px] text-[#D4B477]/90 tabular-nums">
+                                        {t.skillLevelBonusLabel}: +{cs.levelScaledBonus}{' '}
+                                        {t.percentagePointsSuffix} · {t.includesAwakeningLabel}: +
+                                        {cs.awakeningBonus} {t.percentagePointsSuffix}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         {selectedResolvedSkill.conditionalEffects.length > 0 && (
                           <div className="border border-[#D4B477]/40 bg-[#261E11]/50 px-2 py-1 text-[10px]">
                             <div className="font-semibold text-[#D4B477]">
                               {t.conditionalEffectsLabel}
                             </div>
                             <div className="mt-0.5 space-y-0.5 text-[#E8E9ED]/90">
-                              {selectedResolvedSkill.conditionalEffects.map((cond) => (
-                                <div key={cond.awakeningId} className="leading-snug">
-                                  <span className="text-[#D4B477]">★{cond.requiredStar}</span>{' '}
-                                  {cond.displayName}
-                                  {cond.displayComparison[0] && (
-                                    <span className="ml-1 text-[#9299A6]">
-                                      ({cond.displayComparison[0].awakened})
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
+                              {selectedResolvedSkill.conditionalEffects.map((cond) => {
+                                const addHealMult =
+                                  typeof cond.effectParameters.additionalLowHpScalingMultiplier === 'number'
+                                    ? cond.effectParameters.additionalLowHpScalingMultiplier
+                                    : null;
+                                const baseMult =
+                                  typeof selectedResolvedSkill.scaledParameters['effects[0].scalingMultiplier'] === 'number'
+                                    ? selectedResolvedSkill.scaledParameters['effects[0].scalingMultiplier']
+                                    : null;
+                                const perStackFactor =
+                                  typeof cond.effectParameters.perStackBonusFactor === 'number'
+                                    ? cond.effectParameters.perStackBonusFactor
+                                    : null;
+                                const baseCondMaxStacks =
+                                  typeof cond.effectParameters.maxConditionalStacks === 'number'
+                                    ? cond.effectParameters.maxConditionalStacks
+                                    : selectedResolvedSkill.originalSkill.effects[0]?.maxConditionalStacks ??
+                                      null;
+                                const condMaxStacks =
+                                  baseCondMaxStacks !== null &&
+                                  (cond.effectParameters.resourceId === 'DECADE_RIDER_CARD' ||
+                                    selectedResolvedSkill.originalSkill.effects[0]?.resourceId ===
+                                      'DECADE_RIDER_CARD') &&
+                                  selectedResolvedSkill.starLevel >= 3
+                                    ? Math.max(baseCondMaxStacks, 4)
+                                    : baseCondMaxStacks;
+                                const directDmgMult =
+                                  typeof cond.effectParameters.directDamageMultiplier === 'number'
+                                    ? cond.effectParameters.directDamageMultiplier
+                                    : null;
+                                const activePerStackFactor = (() => {
+                                  const override = selectedResolvedSkill.conditionalEffects.find(
+                                    (c) => typeof c.effectParameters.perStackBonusFactor === 'number'
+                                  );
+                                  if (typeof override?.effectParameters.perStackBonusFactor === 'number') {
+                                    return override.effectParameters.perStackBonusFactor;
+                                  }
+                                  return (
+                                    selectedResolvedSkill.originalSkill.effects[0]?.perStackBonusFactor ??
+                                    null
+                                  );
+                                })();
+
+                                let summary: string | null = cond.displayComparison[0]?.awakened ?? null;
+                                if (addHealMult !== null && baseMult !== null) {
+                                  summary = `${formatMultiplierAsPercent(baseMult + addHealMult)} Max HP (+${formatMultiplierAsPercent(addHealMult)})`;
+                                } else if (
+                                  perStackFactor !== null &&
+                                  baseMult !== null &&
+                                  condMaxStacks !== null
+                                ) {
+                                  const eq = baseMult * (1 + perStackFactor * condMaxStacks);
+                                  summary = `+${Math.round(perStackFactor * 100)}%/Stack · ${formatMultiplierAsPercent(eq, 3)} ATK @${condMaxStacks}`;
+                                } else if (
+                                  directDmgMult !== null &&
+                                  baseMult !== null &&
+                                  activePerStackFactor !== null &&
+                                  condMaxStacks !== null
+                                ) {
+                                  const eq =
+                                    baseMult *
+                                    (1 + activePerStackFactor * condMaxStacks) *
+                                    directDmgMult;
+                                  summary = `×${directDmgMult} (${formatMultiplierAsPercent(eq, 3)} ATK @${condMaxStacks})`;
+                                }
+
+                                return (
+                                  <div key={cond.awakeningId} className="leading-snug">
+                                    <span className="text-[#D4B477]">★{cond.requiredStar}</span>{' '}
+                                    {cond.displayName}
+                                    {summary && (
+                                      <span className="ml-1 tabular-nums text-[#9299A6]">
+                                        ({summary})
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
