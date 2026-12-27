@@ -30,6 +30,7 @@ interface HomeScreenProps {
   playerGold?: number;
   onReturnToTitle: () => void;
   onOpenHeroes: () => void;
+  onOpenGameModes?: () => void;
   onOpenTeam?: () => void;
   onOpenPreBattle?: () => void;
 }
@@ -205,6 +206,7 @@ export default function HomeScreen({
   playerGold,
   onReturnToTitle,
   onOpenHeroes,
+  onOpenGameModes,
   onOpenTeam,
   onOpenPreBattle,
 }: HomeScreenProps) {
@@ -277,6 +279,10 @@ export default function HomeScreen({
         onOpenHeroes();
         return;
       }
+      if (id === 'GAME_MODES' && onOpenGameModes) {
+        onOpenGameModes();
+        return;
+      }
       if (id === 'TEAM' && onOpenTeam) {
         onOpenTeam();
         return;
@@ -292,7 +298,7 @@ export default function HomeScreen({
         bodyTh: `เมนู ${label} เตรียมไว้สำหรับเฟสถัดไป ยังไม่เปิดใช้งานใน Phase 03.2`,
       });
     },
-    [onOpenHeroes, onOpenPreBattle, onOpenTeam]
+    [onOpenGameModes, onOpenHeroes, onOpenPreBattle, onOpenTeam]
   );
 
   const handleNotice = useCallback((title: string, bodyEn: string, bodyTh: string) => {

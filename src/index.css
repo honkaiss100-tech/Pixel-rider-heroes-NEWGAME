@@ -6671,3 +6671,29 @@
   }
 }
 
+/* =====================================================================
+   GAME MODE & DUNGEON HORIZONTAL DESTINATION DECK SCROLLBAR
+   ===================================================================== */
+.dprpg-hscroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #303642 #0c0e12;
+}
+
+.dprpg-hscroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.dprpg-hscroll::-webkit-scrollbar-track {
+  background: #0c0e12;
+}
+
+.dprpg-hscroll::-webkit-scrollbar-thumb {
+  background: #303642;
+  border: 1px solid #0c0e12;
+}
+
+.dprpg-hscroll::-webkit-scrollbar-thumb:hover {
+  background: #d4b477;
+}

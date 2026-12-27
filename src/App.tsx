@@ -12,6 +12,11 @@ import RiderDetailsScreen from './RiderDetailsScreen';
 import BattleSpriteLabScreen from './BattleSpriteLabScreen';
 import BattleScreen from './BattleScreen';
 import TeamFormationScreen from './TeamFormationScreen';
+import GameModeScreen from './modes/GameModeScreen';
+import type { GameModeCardId } from './modes/GameModeScreen';
+import DungeonSelectScreen from './modes/DungeonSelectScreen';
+import DungeonDetailScreen from './modes/DungeonDetailScreen';
+import type { ResourceDungeonId } from './progression/equipmentDatabase';
 import {
   STARTER_RIDER_ID,
   createDevAllRidersRoster,
@@ -35,7 +40,17 @@ import type {
   TeamFormationState,
 } from './teamFormation';
 
-type Screen = 'title' | 'home' | 'heroes' | 'details' | 'spritelab' | 'team' | 'battle';
+type Screen =
+  | 'title'
+  | 'home'
+  | 'heroes'
+  | 'details'
+  | 'spritelab'
+  | 'team'
+  | 'battle'
+  | 'modes'
+  | 'dungeons'
+  | 'dungeonDetail';
 
 interface CoverFrame {
   width: number;
@@ -280,6 +295,13 @@ export default function App() {
   const [activeBattleSnapshot, setActiveBattleSnapshot] =
     useState<BattleEntrySnapshot | null>(null);
   const [archiveState, setArchiveState] = useState<ArchiveState>(DEFAULT_ARCHIVE_STATE);
+  // Lightweight UI-only navigation state (never persisted into player save data)
+  const [selectedModeId, setSelectedModeId] = useState<GameModeCardId>('resource_dungeons');
+  const [selectedDungeonId, setSelectedDungeonId] =
+    useState<ResourceDungeonId>('assault_training_grounds');
+  const modeScrollLeftRef = useRef(0);
+  const dungeonScrollLeftRef = useRef(0);
+  const teamReturnScreenRef = useRef<Screen>('home');
   const [isStartActivating, setIsStartActivating] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [isPortrait, setIsPortrait] = useState<boolean>(checkIsPortrait);
@@ -480,10 +502,118 @@ export default function App() {
     [inventory]
   );
 
+  /** Single-key inventory commit handler used by Phase 03.5.5-E/C3 Equipment UI. */
+  const handleCommitInventory = useCallback(
+    (nextInventory: PlayerInventoryState): { ok: boolean; error?: string } => {
+      const saveRes = savePlayerInventory(nextInventory);
+      if (!saveRes.ok) {
+        return { ok: false, error: saveRes.error ?? 'Failed to save inventory.' };
+      }
+      setInventory(nextInventory);
+      return { ok: true };
+    },
+    []
+  );
+
+  /** Single-key roster commit handler used by Phase 03.5.5-E Equipment assignment/transfer. */
+  const handleCommitRoster = useCallback(
+    (nextRoster: PlayerRosterSaveData): { ok: boolean; error?: string } => {
+      const prevPersistedRoster = persistedRosterRef.current ?? loadPlayerRoster();
+      const nextOwned: PlayerRosterSaveData['ownedRiders'] = {
+        ...prevPersistedRoster.ownedRiders,
+      };
+      let changedRealRider = false;
+      for (const [id, rec] of Object.entries(nextRoster.ownedRiders)) {
+        if (prevPersistedRoster.ownedRiders[id]?.ownershipStatus === 'OWNED') {
+          nextOwned[id] = rec;
+          changedRealRider = true;
+        }
+      }
+      const nextPersistedRoster: PlayerRosterSaveData = changedRealRider
+        ? { ...prevPersistedRoster, ownedRiders: nextOwned }
+        : prevPersistedRoster;
+
+      if (changedRealRider) {
+        const saveRes = savePlayerRoster(nextPersistedRoster);
+        if (!saveRes.ok) {
+          return { ok: false, error: saveRes.error ?? 'Failed to save roster.' };
+        }
+      }
+      persistedRosterRef.current = nextPersistedRoster;
+      setRoster(nextRoster);
+      return { ok: true };
+    },
+    []
+  );
+
+  const handleOpenGameModes = useCallback(() => {
+    if (transitionLockRef.current || screen === 'modes') {
+      return;
+    }
+    setPreviousScreen(screen);
+    hasNavigatedRef.current = true;
+    setScreen('modes');
+  }, [screen]);
+
+  const handleCloseModes = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen('home');
+  }, []);
+
+  const handleOpenDungeons = useCallback(() => {
+    if (transitionLockRef.current || screen === 'dungeons') {
+      return;
+    }
+    setPreviousScreen(screen);
+    hasNavigatedRef.current = true;
+    setScreen('dungeons');
+  }, [screen]);
+
+  const handleCloseDungeons = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen('modes');
+  }, []);
+
+  const handleOpenDungeonDetail = useCallback(
+    (dungeonId: ResourceDungeonId) => {
+      if (transitionLockRef.current) {
+        return;
+      }
+      setSelectedDungeonId(dungeonId);
+      setPreviousScreen(screen);
+      hasNavigatedRef.current = true;
+      setScreen('dungeonDetail');
+    },
+    [screen]
+  );
+
+  const handleCloseDungeonDetail = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen('dungeons');
+  }, []);
+
   const handleOpenTeamHome = useCallback(() => {
     if (transitionLockRef.current || screen === 'team') {
       return;
     }
+    teamReturnScreenRef.current = screen === 'modes' ? 'modes' : 'home';
+    setTeamMode('home');
+    setPreviousScreen(screen);
+    hasNavigatedRef.current = true;
+    setScreen('team');
+  }, [screen]);
+
+  const handleOpenTeamPrepFromDungeon = useCallback(() => {
+    if (transitionLockRef.current || screen === 'team') {
+      return;
+    }
+    teamReturnScreenRef.current = 'dungeonDetail';
     setTeamMode('home');
     setPreviousScreen(screen);
     hasNavigatedRef.current = true;
@@ -494,6 +624,7 @@ export default function App() {
     if (transitionLockRef.current) {
       return;
     }
+    teamReturnScreenRef.current = screen === 'modes' ? 'modes' : 'home';
     setTeamMode('prebattle');
     setPreviousScreen(screen);
     hasNavigatedRef.current = true;
@@ -504,7 +635,7 @@ export default function App() {
     if (transitionLockRef.current) {
       return;
     }
-    setScreen('home');
+    setScreen(teamReturnScreenRef.current);
   }, []);
 
   const handleStartBattleWithSnapshot = useCallback(
@@ -890,6 +1021,8 @@ export default function App() {
           roster={roster}
           inventory={inventory}
           onCommitProgression={handleCommitProgression}
+          onCommitInventory={handleCommitInventory}
+          onCommitRoster={handleCommitRoster}
           previewRarities={archiveState.previewRarities}
           onSelectRider={handleSelectDetailsRider}
           onBack={handleDetailsBack}
@@ -917,12 +1050,48 @@ export default function App() {
           roster={roster}
           onExit={handleCloseBattlePreview}
         />
+      ) : screen === 'modes' ? (
+        <GameModeScreen
+          inventory={inventory}
+          initialScrollLeft={modeScrollLeftRef.current}
+          selectedModeId={selectedModeId}
+          onScrollChange={(left) => {
+            modeScrollLeftRef.current = left;
+          }}
+          onSelectModeId={setSelectedModeId}
+          onBack={handleCloseModes}
+          onHome={handleNavigateHome}
+          onOpenAdventure={handleOpenPreBattle}
+          onOpenDungeons={handleOpenDungeons}
+          onOpenTeam={handleOpenTeamHome}
+        />
+      ) : screen === 'dungeons' ? (
+        <DungeonSelectScreen
+          inventory={inventory}
+          selectedDungeonId={selectedDungeonId}
+          initialScrollLeft={dungeonScrollLeftRef.current}
+          onScrollChange={(left) => {
+            dungeonScrollLeftRef.current = left;
+          }}
+          onSelectDungeon={handleOpenDungeonDetail}
+          onBack={handleCloseDungeons}
+          onHome={handleNavigateHome}
+        />
+      ) : screen === 'dungeonDetail' ? (
+        <DungeonDetailScreen
+          dungeonId={selectedDungeonId}
+          inventory={inventory}
+          onBack={handleCloseDungeonDetail}
+          onHome={handleNavigateHome}
+          onOpenTeamPrep={handleOpenTeamPrepFromDungeon}
+        />
       ) : (
         <HomeScreen
           isPortrait={isPortrait}
           playerGold={inventory.gold}
           onReturnToTitle={handleReturnToTitle}
           onOpenHeroes={handleOpenHeroes}
+          onOpenGameModes={handleOpenGameModes}
           onOpenTeam={handleOpenTeamHome}
           onOpenPreBattle={handleOpenPreBattle}
         />

@@ -2176,6 +2176,21 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
       );
       const safeStarLevel = normalizeStarLevelValue(record?.starLevel);
 
+      const rawEquipmentRefs = record?.equipmentReferences;
+      const migratedEquipmentReferences: Record<string, string | null> = {
+        weapon: null,
+        armor: null,
+        accessory: null,
+        boots: null,
+        exclusive: null,
+      };
+      if (rawEquipmentRefs && typeof rawEquipmentRefs === 'object' && !Array.isArray(rawEquipmentRefs)) {
+        for (const [slotKey, refVal] of Object.entries(rawEquipmentRefs)) {
+          migratedEquipmentReferences[slotKey] =
+            typeof refVal === 'string' && refVal.length > 0 ? refVal : null;
+        }
+      }
+
       migrated[canonicalId] = {
         riderId: canonicalId,
         ownershipStatus: record?.ownershipStatus === 'OWNED' ? 'OWNED' : 'UNOWNED',
@@ -2186,7 +2201,7 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         currentRarity: safeCurrentRarity,
         starLevel: safeStarLevel,
         skillLevels: migratedSkillLevels,
-        equipmentReferences: record?.equipmentReferences,
+        equipmentReferences: migratedEquipmentReferences,
         crestReferences: record?.crestReferences,
         potentialProgress: record?.potentialProgress,
         unlockedForms: Array.isArray(record?.unlockedForms) ? record.unlockedForms : undefined,

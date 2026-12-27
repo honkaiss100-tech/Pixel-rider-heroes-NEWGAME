@@ -586,6 +586,11 @@ export const UI_STRINGS = {
     stackUnitLabel: 'Stack',
     tickUnitLabel: 'tick',
     sourceScopedStatusNote: 'Source-scoped only · Does not modify global status',
+    casterMaxHpLabel: 'Caster Max HP',
+    recipientMaxHpLabel: 'Recipient Max HP',
+    sharedTeamLimitLabel: '1× Team/Battle',
+    cleanseLabel: 'Cleanse',
+    awakeningBaseLabel: 'Awakening Base',
   },
   th: {
     riderArchive: 'คลังไรเดอร์',
@@ -749,5 +754,10 @@ export const UI_STRINGS = {
     stackUnitLabel: 'สแต็ก',
     tickUnitLabel: 'ติ๊ก',
     sourceScopedStatusNote: 'เฉพาะแหล่งที่ระบุ · ไม่กระทบสถานะกลาง',
+    casterMaxHpLabel: 'Max HP ผู้ร่าย',
+    recipientMaxHpLabel: 'Max HP ผู้รับผล',
+    sharedTeamLimitLabel: 'ทีม 1 ครั้ง/การต่อสู้',
+    cleanseLabel: 'ล้างดีบัฟ',
+    awakeningBaseLabel: 'ฐาน Awakening',
   },
 } as const;

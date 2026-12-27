@@ -61,6 +61,23 @@ import {
   resolveSkillForRoster,
 } from './progression/skillResolver';
 import {
+  EQUIPMENT_SET_ORDER,
+  getRiderEquipmentLoadout,
+  resolveEquipmentLoadoutOwner,
+} from './progression/equipmentDatabase';
+import type { StandardEquipmentSlot } from './progression/equipmentDatabase';
+import { EquipmentInventoryOverlay } from './equipment/EquipmentInventoryOverlay';
+import {
+  EquipmentStageSlotsOverlay,
+  RiderEquipmentSummaryPanel,
+} from './equipment/RiderEquipmentView';
+import { EquipmentModal } from './equipment/EquipmentModal';
+import {
+  EQUIPMENT_UI_TEXT,
+  getLocalizedSetDesc,
+  getLocalizedSetName,
+} from './equipment/equipmentI18n';
+import {
   ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
   LanguageToggle,
@@ -396,6 +413,8 @@ export interface RiderDetailsScreenProps {
     nextInventory: PlayerInventoryState,
     targetRiderId: string
   ) => { ok: boolean; error?: string };
+  onCommitInventory?: (nextInventory: PlayerInventoryState) => { ok: boolean; error?: string };
+  onCommitRoster?: (nextRoster: PlayerRosterSaveData) => { ok: boolean; error?: string };
   previewRarities: boolean;
   onSelectRider: (riderId: string) => void;
   onBack: () => void;
@@ -416,6 +435,8 @@ export default function RiderDetailsScreen({
   roster,
   inventory,
   onCommitProgression,
+  onCommitInventory,
+  onCommitRoster,
   previewRarities,
   onSelectRider,
   onBack,
@@ -432,6 +453,12 @@ export default function RiderDetailsScreen({
   const effectiveCommitProgression =
     onCommitProgression ??
     (() => ({ ok: false, error: 'Progression persistence unavailable.' }));
+  const effectiveCommitInventory =
+    onCommitInventory ??
+    (() => ({ ok: false, error: 'Inventory persistence unavailable.' }));
+  const effectiveCommitRoster =
+    onCommitRoster ??
+    (() => ({ ok: false, error: 'Roster persistence unavailable.' }));
   const [activeTab, setActiveTab] = useState<DetailsTabId>('STATUS');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -441,6 +468,9 @@ export default function RiderDetailsScreen({
   const [skillUpgradeOpen, setSkillUpgradeOpen] = useState(false);
   const [rarityUpgradeOpen, setRarityUpgradeOpen] = useState(false);
   const [starEnhancementOpen, setStarEnhancementOpen] = useState(false);
+  const [equipInventoryOpen, setEquipInventoryOpen] = useState(false);
+  const [equipInitialSlot, setEquipInitialSlot] = useState<StandardEquipmentSlot | 'ALL'>('ALL');
+  const [equipSetInfoOpen, setEquipSetInfoOpen] = useState(false);
 
   const selectorRef = useRef<HTMLDivElement | null>(null);
 
@@ -792,6 +822,23 @@ export default function RiderDetailsScreen({
               <FullBodySilhouette rider={rider} attribute={effectiveTraits.attribute} />
             )}
           </div>
+
+          {/* Phase 03.5.5-F: Equipment slot overlay around static transparent Full Art */}
+          {activeTab === 'EQUIPMENT' && (
+            <EquipmentStageSlotsOverlay
+              loadout={getRiderEquipmentLoadout(
+                roster,
+                rider.id,
+                activePreviewForm?.formId ?? null
+              )}
+              inventory={effectiveInventory}
+              lang={lang}
+              onOpenSlot={(slot) => {
+                setEquipInitialSlot(slot);
+                setEquipInventoryOpen(true);
+              }}
+            />
+          )}
 
           {/* Quiet static caption when previewing an alternate form */}
           {isPreviewingAlternate && (
@@ -1247,6 +1294,13 @@ export default function RiderDetailsScreen({
                                   if (!eff.scalingStat || typeof eff.scalingMultiplier !== 'number') {
                                     return null;
                                   }
+                                  if (eff.effectType === 'DEATH_PREVENTION') {
+                                    return (
+                                      <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
+                                        {t.sharedTeamLimitLabel}
+                                      </span>
+                                    );
+                                  }
                                   const multKey = `effects[${idx}].scalingMultiplier`;
                                   const resolvedMultRaw =
                                     selectedResolvedSkill?.scaledParameters[multKey];
@@ -1260,6 +1314,12 @@ export default function RiderDetailsScreen({
                                   const improved = Boolean(
                                     entry?.hasAwakeningOverride || entry?.hasLevelImprovement
                                   );
+                                  const sourceLabel =
+                                    eff.scalingSource === 'CASTER_MAX_HP'
+                                      ? t.casterMaxHpLabel
+                                      : eff.scalingSource === 'RECIPIENT_MAX_HP'
+                                        ? t.recipientMaxHpLabel
+                                        : eff.scalingStat;
                                   return (
                                     <span
                                       className={`text-[10px] font-semibold tabular-nums ${
@@ -1267,8 +1327,8 @@ export default function RiderDetailsScreen({
                                       }`}
                                     >
                                       {eff.hitCount && eff.hitCount > 1
-                                        ? `${eff.hitCount}×${formatMultiplierAsPercent(resolvedMult)} ${eff.scalingStat} (${formatMultiplierAsPercent(eff.hitCount * resolvedMult)})`
-                                        : `${formatMultiplierAsPercent(resolvedMult)} ${eff.scalingStat}`}
+                                        ? `${eff.hitCount}×${formatMultiplierAsPercent(resolvedMult)} ${sourceLabel} (${formatMultiplierAsPercent(eff.hitCount * resolvedMult)})`
+                                        : `${formatMultiplierAsPercent(resolvedMult)} ${sourceLabel}`}
                                     </span>
                                   );
                                 })()}
@@ -1340,22 +1400,44 @@ export default function RiderDetailsScreen({
                                   typeof eff.healingBonusPoints !== 'number' &&
                                   typeof eff.damageDealtBonusPoints !== 'number' &&
                                   typeof eff.effectHitRateBonusPoints !== 'number' &&
-                                  typeof eff.effectResistanceBonusPoints === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
-                                      +{eff.effectResistanceBonusPoints}% ERES
-                                    </span>
-                                  )}
+                                  typeof eff.effectResistanceBonusPoints === 'number' && (() => {
+                                    const eresKey = `effects[${idx}].effectResistanceBonusPoints`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[eresKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.effectResistanceBonusPoints;
+                                    const awakened = val > eff.effectResistanceBonusPoints;
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          awakened ? 'text-[#22C55E]' : 'text-[#45D9FF]'
+                                        }`}
+                                      >
+                                        +{val} {t.percentagePointsSuffix} ERES
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
                                   typeof eff.damageDealtBonusPoints !== 'number' &&
                                   typeof eff.effectHitRateBonusPoints !== 'number' &&
                                   typeof eff.effectResistanceBonusPoints !== 'number' &&
-                                  typeof eff.blockRateBonusPoints === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
-                                      +{eff.blockRateBonusPoints}% Block Rate
-                                    </span>
-                                  )}
+                                  typeof eff.blockRateBonusPoints === 'number' && (() => {
+                                    const blockKey = `effects[${idx}].blockRateBonusPoints`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[blockKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.blockRateBonusPoints;
+                                    const awakened = val > eff.blockRateBonusPoints;
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          awakened ? 'text-[#22C55E]' : 'text-[#D4B477]'
+                                        }`}
+                                      >
+                                        +{val}% Block Rate
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
@@ -1363,11 +1445,21 @@ export default function RiderDetailsScreen({
                                   typeof eff.effectHitRateBonusPoints !== 'number' &&
                                   typeof eff.effectResistanceBonusPoints !== 'number' &&
                                   typeof eff.blockRateBonusPoints !== 'number' &&
-                                  typeof eff.cleanseCount === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
-                                      Cleanse {eff.cleanseCount}
-                                    </span>
-                                  )}
+                                  typeof eff.cleanseCount === 'number' && (() => {
+                                    const cleanseKey = `effects[${idx}].cleanseCount`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[cleanseKey];
+                                    const val = typeof raw === 'number' ? raw : eff.cleanseCount;
+                                    const awakened = val > eff.cleanseCount;
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          awakened ? 'text-[#22C55E]' : 'text-[#45D9FF]'
+                                        }`}
+                                      >
+                                        {t.cleanseLabel} {val}
+                                      </span>
+                                    );
+                                  })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction !== 'number' &&
                                   typeof eff.healingBonusPoints !== 'number' &&
@@ -1504,6 +1596,10 @@ export default function RiderDetailsScreen({
                                           ((selectedResolvedSkill?.starLevel ?? 0) >= 3 &&
                                           eff.stackMechanicName === 'Rouse Stack'
                                             ? 1
+                                            : 0) +
+                                          ((selectedResolvedSkill?.starLevel ?? 0) >= 4 &&
+                                          eff.resourceId === 'GAIM_ARMOR_STACK'
+                                            ? 1
                                             : 0)
                                         : null;
                                     return (
@@ -1574,14 +1670,39 @@ export default function RiderDetailsScreen({
                                       </span>
                                     );
                                   })()}
-                                  {typeof eff.perStackDefBonusPoints === 'number' && (
-                                    <span className="text-[#E8E9ED]">
-                                      +{eff.perStackDefBonusPoints}% DEF/Stack
-                                      {typeof eff.stackLimit === 'number'
-                                        ? ` (max +${eff.perStackDefBonusPoints * eff.stackLimit}%)`
-                                        : ''}
-                                    </span>
-                                  )}
+                                  {typeof eff.perStackDefBonusPoints === 'number' && (() => {
+                                    const defKey = `effects[${idx}].perStackDefBonusPoints`;
+                                    const stackKey = `effects[${idx}].stackLimit`;
+                                    const rawDef = selectedResolvedSkill?.scaledParameters[defKey];
+                                    const rawStacks = selectedResolvedSkill?.scaledParameters[stackKey];
+                                    const defVal =
+                                      typeof rawDef === 'number'
+                                        ? rawDef
+                                        : eff.perStackDefBonusPoints;
+                                    const maxStacks =
+                                      typeof rawStacks === 'number'
+                                        ? rawStacks
+                                        : typeof eff.stackLimit === 'number'
+                                          ? eff.stackLimit
+                                          : null;
+                                    const maxDef =
+                                      maxStacks !== null
+                                        ? Math.round(defVal * maxStacks * 1e6) / 1e6
+                                        : null;
+                                    const improved =
+                                      defVal > eff.perStackDefBonusPoints ||
+                                      (maxStacks !== null &&
+                                        typeof eff.stackLimit === 'number' &&
+                                        maxStacks > eff.stackLimit);
+                                    return (
+                                      <span className={improved ? 'text-[#22C55E]' : 'text-[#E8E9ED]'}>
+                                        +{formatScaledPercentage(defVal)} DEF/Stack
+                                        {maxDef !== null
+                                          ? ` (max +${formatScaledPercentage(maxDef)})`
+                                          : ''}
+                                      </span>
+                                    );
+                                  })()}
                                   {typeof eff.perStackSpdBonusPoints === 'number' && (
                                     <span className="text-[#45D9FF]">
                                       +{eff.perStackSpdBonusPoints}% SPD/Stack
@@ -1590,39 +1711,88 @@ export default function RiderDetailsScreen({
                                         : ''}
                                     </span>
                                   )}
-                                  {typeof eff.perStackDamageReductionPoints === 'number' && (
-                                    <span className="text-[#22C55E]">
-                                      -{eff.perStackDamageReductionPoints}% DMG Taken/Stack
-                                      {typeof eff.stackLimit === 'number'
-                                        ? ` (max -${eff.perStackDamageReductionPoints * eff.stackLimit}%)`
-                                        : ''}
-                                    </span>
-                                  )}
+                                  {typeof eff.perStackDamageReductionPoints === 'number' && (() => {
+                                    const drKey = `effects[${idx}].perStackDamageReductionPoints`;
+                                    const stackKey = `effects[${idx}].stackLimit`;
+                                    const rawDr = selectedResolvedSkill?.scaledParameters[drKey];
+                                    const rawStacks = selectedResolvedSkill?.scaledParameters[stackKey];
+                                    const drVal =
+                                      typeof rawDr === 'number'
+                                        ? rawDr
+                                        : eff.perStackDamageReductionPoints;
+                                    const maxStacks =
+                                      typeof rawStacks === 'number'
+                                        ? rawStacks
+                                        : typeof eff.stackLimit === 'number'
+                                          ? eff.stackLimit
+                                          : null;
+                                    const maxDr =
+                                      maxStacks !== null
+                                        ? Math.round(drVal * maxStacks * 1e6) / 1e6
+                                        : null;
+                                    return (
+                                      <span className="text-[#22C55E]">
+                                        -{formatScaledPercentage(drVal)} DMG Taken/Stack
+                                        {maxDr !== null
+                                          ? ` (max -${formatScaledPercentage(maxDr)})`
+                                          : ''}
+                                      </span>
+                                    );
+                                  })()}
                                   {typeof eff.actionDelayFraction === 'number' && (
                                     <span className="text-[#A855F7]">
-                                      Delay {Math.round(eff.actionDelayFraction * 100)}% Action Interval
+                                      Delay {Math.round(eff.actionDelayFraction * 100)}% Action Interval ({t.protectedUnchangedLabel})
                                     </span>
                                   )}
-                                  {typeof eff.cooldownReductionSeconds === 'number' && (
-                                    <span className="text-[#45D9FF]">
-                                      -{eff.cooldownReductionSeconds}s Active CD (other living allies)
-                                    </span>
-                                  )}
-                                  {typeof eff.conditionalDamageBonusFraction === 'number' && (
-                                    <span className="text-[#D4B477]">
-                                      +{Math.round(eff.conditionalDamageBonusFraction * 100)}% DMG vs {eff.conditionalRequiredStatusId === 'SLOW' ? 'SPD Down' : (eff.conditionalRequiredStatusId ?? 'Condition')}
-                                    </span>
-                                  )}
+                                  {typeof eff.cooldownReductionSeconds === 'number' && (() => {
+                                    const cdKey = `effects[${idx}].cooldownReductionSeconds`;
+                                    const rawCd = selectedResolvedSkill?.scaledParameters[cdKey];
+                                    const cdVal =
+                                      typeof rawCd === 'number'
+                                        ? rawCd
+                                        : eff.cooldownReductionSeconds;
+                                    const awakened = cdVal > eff.cooldownReductionSeconds;
+                                    return (
+                                      <span className={awakened ? 'text-[#22C55E]' : 'text-[#45D9FF]'}>
+                                        -{cdVal}s Active CD (other living allies · {t.protectedUnchangedLabel})
+                                      </span>
+                                    );
+                                  })()}
+                                  {typeof eff.conditionalDamageBonusFraction === 'number' && (() => {
+                                    const condOverride = selectedResolvedSkill?.conditionalEffects.find(
+                                      (c) => typeof c.effectParameters.conditionalDamageBonusFraction === 'number'
+                                    );
+                                    const frac =
+                                      typeof condOverride?.effectParameters.conditionalDamageBonusFraction === 'number'
+                                        ? condOverride.effectParameters.conditionalDamageBonusFraction
+                                        : eff.conditionalDamageBonusFraction;
+                                    const awakened = frac > eff.conditionalDamageBonusFraction;
+                                    return (
+                                      <span className={awakened ? 'text-[#22C55E]' : 'text-[#D4B477]'}>
+                                        +{Math.round(frac * 100)}% DMG vs {eff.conditionalRequiredStatusId === 'SLOW' ? 'SPD Down' : (eff.conditionalRequiredStatusId ?? 'Condition')}
+                                      </span>
+                                    );
+                                  })()}
                                   {eff.deathPreventionRules && (
                                     <span className="text-[#D4B477]">
-                                      {eff.deathPreventionRules.maxActivationsPerBattle}× Team/Battle · HP→{eff.deathPreventionRules.minimumHpOnSave} + {Math.round(eff.deathPreventionRules.postSaveHealMaxHpFraction * 100)}% Recipient Max HP
+                                      {eff.deathPreventionRules.maxActivationsPerBattle}× Team/Battle · HP→{eff.deathPreventionRules.minimumHpOnSave} ({t.protectedUnchangedLabel})
                                     </span>
                                   )}
-                                  {eff.selfReviveRules && (
-                                    <span className="text-[#D4B477]">
-                                      Self-Revive Only · {eff.selfReviveRules.maxActivationsPerBattle}×/Battle · {Math.round(eff.selfReviveRules.restoresHpFractionOfMaxHp * 100)}% Max HP
-                                    </span>
-                                  )}
+                                  {eff.selfReviveRules && (() => {
+                                    const multKey = `effects[${idx}].scalingMultiplier`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[multKey];
+                                    const reviveFrac =
+                                      typeof raw === 'number'
+                                        ? raw
+                                        : eff.selfReviveRules.restoresHpFractionOfMaxHp;
+                                    const improved =
+                                      reviveFrac > eff.selfReviveRules.restoresHpFractionOfMaxHp;
+                                    return (
+                                      <span className={improved ? 'text-[#22C55E]' : 'text-[#D4B477]'}>
+                                        Self-Revive Only · {eff.selfReviveRules.maxActivationsPerBattle}×/Battle ({t.protectedUnchangedLabel}) · {formatMultiplierAsPercent(reviveFrac)} Max HP
+                                      </span>
+                                    );
+                                  })()}
                                   {eff.attributeResolution?.mode === 'ADVANTAGE_AGAINST_LOCKED_TARGET' && (
                                     <span className="text-[#45D9FF]">
                                       Advantage vs Target (1.20×)
@@ -1752,16 +1922,25 @@ export default function RiderDetailsScreen({
                                   typeof cs.maxStackCombinedValue === 'number';
                                 const isBleedPerTick =
                                   cs.unit === 'ATK_PERCENT_PER_STACK_PER_TICK';
+                                const isRecipientMaxHp =
+                                  cs.unit === 'RECIPIENT_MAX_HP_PERCENT';
                                 const valueText = isBleedPerTick
                                   ? `${cs.combinedValue}% ATK / ${t.stackUnitLabel} / ${cs.tickIntervalSeconds ?? 2}${t.secondsSuffix}`
-                                  : `+${cs.combinedValue} ${t.percentagePointsSuffix}`;
+                                  : isRecipientMaxHp
+                                    ? `${formatScaledPercentage(cs.combinedValue)} ${t.recipientMaxHpLabel}`
+                                    : `+${cs.combinedValue} ${t.percentagePointsSuffix}`;
+                                const hasReplacedBase =
+                                  typeof cs.awakenedBaseValue === 'number' &&
+                                  cs.awakenedBaseValue !== cs.baseValue;
                                 return (
                                   <div key={cs.parameterKey} className="leading-snug">
                                     <div className="flex items-center justify-between gap-2">
                                       <span className="text-[#E8E9ED]/90">{displayLabel}</span>
                                       <span
                                         className={`font-semibold tabular-nums ${
-                                          cs.levelScaledBonus > cs.baseValue || cs.awakeningBonus > 0
+                                          cs.levelScaledBonus > (cs.awakenedBaseValue ?? cs.baseValue) ||
+                                          cs.awakeningBonus > 0 ||
+                                          hasReplacedBase
                                             ? 'text-[#22C55E]'
                                             : 'text-[#D4B477]'
                                         }`}
@@ -1773,6 +1952,15 @@ export default function RiderDetailsScreen({
                                       {t.condition}:{' '}
                                       {lang === 'th' ? cs.conditionLabelTh : cs.conditionLabelEn}
                                     </div>
+                                    {hasReplacedBase && (
+                                      <div className="text-[9px] text-[#D4B477]/90 tabular-nums">
+                                        {t.awakeningBaseLabel}:{' '}
+                                        {formatScaledPercentage(cs.awakenedBaseValue!)} (
+                                        {t.includesAwakeningLabel}:{' '}
+                                        {formatScaledPercentage(cs.baseValue)} →{' '}
+                                        {formatScaledPercentage(cs.awakenedBaseValue!)})
+                                      </div>
+                                    )}
                                     {isPerStack && (
                                       <div className="text-[9px] text-[#D4B477]/90 tabular-nums">
                                         {t.maxStacks}: {cs.resolvedMaxStacks} →{' '}
@@ -1853,9 +2041,63 @@ export default function RiderDetailsScreen({
                                   );
                                 })();
 
+                                const condDmgBonusFrac =
+                                  typeof cond.effectParameters.conditionalDamageBonusFraction === 'number'
+                                    ? cond.effectParameters.conditionalDamageBonusFraction
+                                    : null;
+                                const activeCondDmgBonusFrac = (() => {
+                                  const override = selectedResolvedSkill.conditionalEffects.find(
+                                    (c) => typeof c.effectParameters.conditionalDamageBonusFraction === 'number'
+                                  );
+                                  if (typeof override?.effectParameters.conditionalDamageBonusFraction === 'number') {
+                                    return override.effectParameters.conditionalDamageBonusFraction;
+                                  }
+                                  return (
+                                    selectedResolvedSkill.originalSkill.effects.find(
+                                      (e) => typeof e.conditionalDamageBonusFraction === 'number'
+                                    )?.conditionalDamageBonusFraction ?? null
+                                  );
+                                })();
+
+                                const condShieldMult =
+                                  typeof cond.effectParameters.shieldMultiplier === 'number'
+                                    ? cond.effectParameters.shieldMultiplier
+                                    : null;
+                                const shieldEffectIdx =
+                                  condShieldMult !== null
+                                    ? selectedResolvedSkill.originalSkill.effects.findIndex(
+                                        (e) => e.effectType === 'SHIELD'
+                                      )
+                                    : -1;
+                                const resolvedShieldBase =
+                                  shieldEffectIdx >= 0
+                                    ? (() => {
+                                        const raw =
+                                          selectedResolvedSkill.scaledParameters[
+                                            `effects[${shieldEffectIdx}].scalingMultiplier`
+                                          ];
+                                        if (typeof raw === 'number') return raw;
+                                        return (
+                                          selectedResolvedSkill.originalSkill.effects[shieldEffectIdx]
+                                            ?.scalingMultiplier ?? null
+                                        );
+                                      })()
+                                    : null;
+                                const requiredShieldStacks =
+                                  typeof cond.conditionParameters.requiredStackCount === 'number'
+                                    ? cond.conditionParameters.requiredStackCount
+                                    : 6;
+
                                 let summary: string | null = cond.displayComparison[0]?.awakened ?? null;
                                 if (addHealMult !== null && baseMult !== null) {
                                   summary = `${formatMultiplierAsPercent(baseMult + addHealMult)} Max HP (+${formatMultiplierAsPercent(addHealMult)})`;
+                                } else if (condShieldMult !== null) {
+                                  if (resolvedShieldBase !== null) {
+                                    const boosted = resolvedShieldBase * condShieldMult;
+                                    summary = `×${condShieldMult} (${formatMultiplierAsPercent(boosted, 2)} ${t.casterMaxHpLabel} @${requiredShieldStacks} Stacks)`;
+                                  } else {
+                                    summary = `×${condShieldMult} Shields @${requiredShieldStacks} Stacks`;
+                                  }
                                 } else if (
                                   perStackFactor !== null &&
                                   baseMult !== null &&
@@ -1863,6 +2105,12 @@ export default function RiderDetailsScreen({
                                 ) {
                                   const eq = baseMult * (1 + perStackFactor * condMaxStacks);
                                   summary = `+${Math.round(perStackFactor * 100)}%/Stack · ${formatMultiplierAsPercent(eq, 3)} ATK @${condMaxStacks}`;
+                                } else if (
+                                  condDmgBonusFrac !== null &&
+                                  baseMult !== null
+                                ) {
+                                  const eq = baseMult * (1 + condDmgBonusFrac);
+                                  summary = `+${Math.round(condDmgBonusFrac * 100)}% vs SPD Down · ${formatMultiplierAsPercent(eq, 2)} ATK`;
                                 } else if (
                                   directDmgMult !== null &&
                                   baseMult !== null &&
@@ -1874,6 +2122,37 @@ export default function RiderDetailsScreen({
                                     (1 + activePerStackFactor * condMaxStacks) *
                                     directDmgMult;
                                   summary = `×${directDmgMult} (${formatMultiplierAsPercent(eq, 3)} ATK @${condMaxStacks})`;
+                                } else if (
+                                  directDmgMult !== null &&
+                                  baseMult !== null &&
+                                  activeCondDmgBonusFrac !== null
+                                ) {
+                                  const eq =
+                                    baseMult * (1 + activeCondDmgBonusFrac) * directDmgMult;
+                                  summary = `×${directDmgMult} (${formatMultiplierAsPercent(eq, 2)} ATK @6 Stacks)`;
+                                } else if (
+                                  directDmgMult !== null &&
+                                  activePerStackFactor === null &&
+                                  activeCondDmgBonusFrac === null
+                                ) {
+                                  const reqStacks =
+                                    typeof cond.conditionParameters.requiredStackCount === 'number'
+                                      ? cond.conditionParameters.requiredStackCount
+                                      : 6;
+                                  const eff0 = selectedResolvedSkill.originalSkill.effects[0];
+                                  const dmgStat = eff0?.scalingStat ?? 'DEF';
+                                  const additivePerStack =
+                                    eff0?.conditionalMultiplierMode === 'ADDITIVE_TO_BASE_COEFFICIENT' &&
+                                    typeof eff0.perStackScalingMultiplier === 'number'
+                                      ? eff0.perStackScalingMultiplier
+                                      : 0;
+                                  if (baseMult !== null) {
+                                    const eq =
+                                      (baseMult + additivePerStack * reqStacks) * directDmgMult;
+                                    summary = `×${directDmgMult} (${formatMultiplierAsPercent(eq, additivePerStack > 0 ? 3 : 2)} ${dmgStat} @${reqStacks} Stacks)`;
+                                  } else {
+                                    summary = `×${directDmgMult} Direct DMG @${reqStacks} Stacks`;
+                                  }
                                 }
 
                                 return (
@@ -1950,7 +2229,85 @@ export default function RiderDetailsScreen({
             </div>
           )}
 
-          {(activeTab === 'EQUIPMENT' || activeTab === 'CREST' || activeTab === 'POTENTIAL') && (
+          {activeTab === 'EQUIPMENT' && (() => {
+            const ownerInfo = resolveEquipmentLoadoutOwner(
+              rider.id,
+              activePreviewForm?.formId ?? null
+            );
+            const targetCollectibleId = ownerInfo?.collectibleId ?? rider.id;
+            const targetLoadout = getRiderEquipmentLoadout(
+              roster,
+              rider.id,
+              activePreviewForm?.formId ?? null
+            );
+            const targetOwned =
+              roster.ownedRiders[targetCollectibleId]?.ownershipStatus === 'OWNED';
+            return (
+              <>
+                <RiderEquipmentSummaryPanel
+                  progressionStats={statCalc.finalStats}
+                  loadout={targetLoadout}
+                  inventory={effectiveInventory}
+                  collectibleId={targetCollectibleId}
+                  isOwned={targetOwned}
+                  inheritsFromParent={Boolean(ownerInfo?.inheritsFromParent)}
+                  isIndependentVariant={Boolean(ownerInfo?.isIndependentVariant)}
+                  lang={lang}
+                  onOpenInventory={() => {
+                    setEquipInitialSlot('ALL');
+                    setEquipInventoryOpen(true);
+                  }}
+                  onOpenSetInfo={() => setEquipSetInfoOpen(true)}
+                />
+                <EquipmentInventoryOverlay
+                  open={equipInventoryOpen}
+                  initialSlotFilter={equipInitialSlot}
+                  activeRiderId={rider.id}
+                  activeRiderName={rider.fullName}
+                  activeRiderFormId={activePreviewForm?.formId ?? null}
+                  activeRiderOwned={targetOwned}
+                  progressionStats={statCalc.finalStats}
+                  currentLoadout={targetLoadout}
+                  roster={roster}
+                  inventory={effectiveInventory}
+                  lang={lang}
+                  onClose={() => setEquipInventoryOpen(false)}
+                  onCommitInventory={effectiveCommitInventory}
+                  onCommitRoster={effectiveCommitRoster}
+                />
+                <EquipmentModal
+                  open={equipSetInfoOpen}
+                  title={EQUIPMENT_UI_TEXT[lang].setInfo}
+                  onClose={() => setEquipSetInfoOpen(false)}
+                  maxWidthClass="max-w-lg"
+                  footer={
+                    <button
+                      type="button"
+                      onClick={() => setEquipSetInfoOpen(false)}
+                      className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+                    >
+                      {EQUIPMENT_UI_TEXT[lang].close}
+                    </button>
+                  }
+                >
+                  <div className="divide-y divide-[#303642]/70 text-[11px]">
+                    {EQUIPMENT_SET_ORDER.map((setId) => (
+                      <div key={setId} className="py-2">
+                        <div className="font-semibold text-[#D4B477]">
+                          {getLocalizedSetName(setId, lang)}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-[#9299A6]">
+                          {getLocalizedSetDesc(setId, lang)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </EquipmentModal>
+              </>
+            );
+          })()}
+
+          {(activeTab === 'CREST' || activeTab === 'POTENTIAL') && (
             <div className="details-panel-block">
               <div className="font-pixel text-[10px] tracking-[0.06em] text-[#D4B477]">
                 {t.tabs[activeTab]}
@@ -1960,7 +2317,6 @@ export default function RiderDetailsScreen({
                   {t.systemUnderDev}
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#9299A6]">
-                  {activeTab === 'EQUIPMENT' && t.equipmentDesc}
                   {activeTab === 'CREST' && t.crestDesc}
                   {activeTab === 'POTENTIAL' && t.potentialDesc}
                 </p>

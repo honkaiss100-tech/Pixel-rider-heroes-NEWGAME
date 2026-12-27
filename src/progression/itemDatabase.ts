@@ -24,6 +24,19 @@ import {
   resolveCanonicalRiderId,
 } from '../riderDatabase';
 import type { RarityId, RiderDefinition } from '../riderDatabase';
+import {
+  EQUIPMENT_INVENTORY_CAPACITY_CONFIG,
+  normalizeEquipmentInstancesForMigration,
+} from './equipmentDatabase';
+import type {
+  CommittedEquipmentEnhancementTxRecord,
+  CommittedEquipmentManagementTxRecord,
+  DungeonProgressRecord,
+  DungeonRewardReceipt,
+  EquipmentFarmingPersistenceState,
+  EquipmentInstance,
+  ResourceDungeonId,
+} from './equipmentDatabase';
 
 export type ItemCategory =
   | 'CURRENCY'
@@ -31,6 +44,7 @@ export type ItemCategory =
   | 'LIMIT_BREAK_MATERIAL'
   | 'EVOLUTION_MATERIAL'
   | 'SKILL_MATERIAL'
+  | 'EQUIPMENT_MATERIAL'
   | 'RIDER_CARD'
   | 'UNIVERSAL_RIDER_CARD';
 
@@ -57,12 +71,22 @@ export type SkillMaterialId =
   | 'skill_manual_master'
   | 'skill_mastery_core';
 
+export type EquipmentEnhancementStoneId =
+  | 'enhancement_stone_basic'
+  | 'enhancement_stone_advanced'
+  | 'enhancement_stone_master';
+
+export type EquipmentEnhancementMaterialId =
+  | EquipmentEnhancementStoneId
+  | 'equipment_exp_credit';
+
 export type ProgressionItemId =
   | ExpMaterialId
   | 'rider_core'
   | AttributeCrystalId
   | EvolutionCoreId
-  | SkillMaterialId;
+  | SkillMaterialId
+  | EquipmentEnhancementMaterialId;
 
 export interface ItemDefinition {
   readonly id: string;
@@ -152,6 +176,43 @@ export const SKILL_MATERIAL_ORDER: readonly SkillMaterialId[] = [
   'skill_manual_master',
   'skill_mastery_core',
 ];
+
+export const EQUIPMENT_ENHANCEMENT_STONE_ITEM_ID = Object.freeze({
+  BASIC: 'enhancement_stone_basic' as const,
+  ADVANCED: 'enhancement_stone_advanced' as const,
+  MASTER: 'enhancement_stone_master' as const,
+});
+
+export const EQUIPMENT_EXP_CREDIT_RESOURCE_ID = 'equipment_exp_credit' as const;
+
+export const EQUIPMENT_ENHANCEMENT_STONE_ORDER: readonly EquipmentEnhancementStoneId[] =
+  Object.freeze([
+    'enhancement_stone_basic',
+    'enhancement_stone_advanced',
+    'enhancement_stone_master',
+  ]);
+
+export const EQUIPMENT_ENHANCEMENT_MATERIAL_ORDER: readonly EquipmentEnhancementMaterialId[] =
+  Object.freeze([
+    'enhancement_stone_basic',
+    'enhancement_stone_advanced',
+    'enhancement_stone_master',
+    'equipment_exp_credit',
+  ]);
+
+export const ENHANCEMENT_FORGE_DUNGEON_ID = 'enhancement_forge' as const;
+
+/**
+ * Dedicated Equipment Enhancement material dungeon metadata (active in Phase 03.5.5-G).
+ */
+export const ENHANCEMENT_FORGE_DUNGEON_CONFIG = Object.freeze({
+  active: true,
+  dungeonId: ENHANCEMENT_FORGE_DUNGEON_ID,
+  dungeonName: 'Enhancement Forge',
+  dungeonType: 'MATERIAL_DUNGEON' as const,
+  dungeonTypeLabel: 'Material Dungeon',
+  sharedSourceLabel: 'Enhancement Forge (enhancement_forge)',
+});
 
 export const SKILL_TRAINING_DUNGEON_ID = 'skill_training' as const;
 
@@ -504,7 +565,7 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
       'Shared training manual used to upgrade any Rider skill from Level 1 to Level 4.',
     color: '#7EA2C7',
     accentColor: '#D6E6F5',
-    iconAsset: '/assets/ui/items/rider_memory_basic.png',
+    iconAsset: '/assets/ui/items/skill_manual_basic.png',
     plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
     iconKey: 'memory_basic',
     sortOrder: 50,
@@ -518,7 +579,7 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
       'Shared training manual used to upgrade any Rider skill from Level 4 to Level 7.',
     color: '#3B82F6',
     accentColor: '#BFDBFE',
-    iconAsset: '/assets/ui/items/rider_memory_advanced.png',
+    iconAsset: '/assets/ui/items/skill_manual_advanced.png',
     plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
     iconKey: 'memory_advanced',
     sortOrder: 51,
@@ -532,7 +593,7 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
       'Shared training manual used to upgrade any Rider skill from Level 7 to Level 10.',
     color: '#D4B477',
     accentColor: '#FFF0B2',
-    iconAsset: '/assets/ui/items/rider_memory_premium.png',
+    iconAsset: '/assets/ui/items/skill_manual_master.png',
     plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
     iconKey: 'memory_premium',
     sortOrder: 52,
@@ -546,10 +607,70 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
       'Rare mastery core required to upgrade any Rider skill from Level 9 to Level 10.',
     color: '#D4A43F',
     accentColor: '#FFF0B2',
-    iconAsset: '/assets/ui/items/rider_core.png',
+    iconAsset: '/assets/ui/items/skill_mastery_core.png',
     plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
     iconKey: 'rider_core',
     sortOrder: 53,
+  },
+  {
+    id: 'enhancement_stone_basic',
+    name: 'Basic Enhancement Stone',
+    shortName: 'Basic Stone',
+    category: 'EQUIPMENT_MATERIAL',
+    description:
+      'Universal Enhancement Stone granting 100 Equipment EXP for standard Equipment.',
+    color: '#64748B',
+    accentColor: '#CBD5E1',
+    iconAsset: '/assets/ui/items/enhancement_stone_basic.png',
+    expValue: 100,
+    plannedGameplaySources: [ENHANCEMENT_FORGE_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_basic',
+    sortOrder: 60,
+  },
+  {
+    id: 'enhancement_stone_advanced',
+    name: 'Advanced Enhancement Stone',
+    shortName: 'Adv. Stone',
+    category: 'EQUIPMENT_MATERIAL',
+    description:
+      'Universal Enhancement Stone granting 500 Equipment EXP for standard Equipment.',
+    color: '#3B82F6',
+    accentColor: '#BFDBFE',
+    iconAsset: '/assets/ui/items/enhancement_stone_advanced.png',
+    expValue: 500,
+    plannedGameplaySources: [ENHANCEMENT_FORGE_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_advanced',
+    sortOrder: 61,
+  },
+  {
+    id: 'enhancement_stone_master',
+    name: 'Master Enhancement Stone',
+    shortName: 'Master Stone',
+    category: 'EQUIPMENT_MATERIAL',
+    description:
+      'Universal Enhancement Stone granting 2,000 Equipment EXP for standard Equipment.',
+    color: '#D4A43F',
+    accentColor: '#FFF0B2',
+    iconAsset: '/assets/ui/items/enhancement_stone_master.png',
+    expValue: 2000,
+    plannedGameplaySources: [ENHANCEMENT_FORGE_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_premium',
+    sortOrder: 62,
+  },
+  {
+    id: 'equipment_exp_credit',
+    name: 'Equipment EXP Credit',
+    shortName: 'EXP Credit',
+    category: 'EQUIPMENT_MATERIAL',
+    description:
+      'Non-expiring, non-sellable refunded Equipment EXP credit worth 1 Equipment EXP. Cannot be used for Rider EXP.',
+    color: '#10B981',
+    accentColor: '#A7F3D0',
+    iconAsset: '/assets/ui/items/equipment_exp_credit.png',
+    expValue: 1,
+    plannedGameplaySources: ['Excess Consumed Enhancement Stone Refunds'],
+    iconKey: 'rider_core',
+    sortOrder: 63,
   },
 ];
 
@@ -568,6 +689,7 @@ export const ALL_PROGRESSION_ITEM_IDS: readonly ProgressionItemId[] = [
   ...ATTRIBUTE_CRYSTAL_ORDER,
   ...EVOLUTION_CORE_ORDER,
   ...SKILL_MATERIAL_ORDER,
+  ...EQUIPMENT_ENHANCEMENT_MATERIAL_ORDER,
 ];
 
 export const ALL_CARD_ITEM_IDS: readonly string[] = [
@@ -597,6 +719,15 @@ export function getExpMaterialValue(id: ExpMaterialId): number {
     : 0;
 }
 
+export function getEquipmentEnhancementMaterialExpValue(
+  id: EquipmentEnhancementMaterialId
+): number {
+  const def = ITEM_BY_ID[id];
+  return typeof def?.expValue === 'number' && Number.isFinite(def.expValue)
+    ? def.expValue
+    : 0;
+}
+
 export function getAttributeCrystalItemId(
   attribute: RiderAttribute
 ): AttributeCrystalId {
@@ -609,6 +740,9 @@ export function getAttributeCrystalItemId(
 
 export const PLAYER_INVENTORY_STORAGE_KEY = 'prh_inventory_v1';
 export const MAX_CLAIMED_BATTLE_SESSIONS = 200;
+export const MAX_EQUIPMENT_ENHANCEMENT_TX_RECORDS = 100;
+export const MAX_EQUIPMENT_MANAGEMENT_TX_RECORDS = 100;
+export const MAX_DUNGEON_REWARD_RECEIPTS = 100;
 
 export interface PlayerInventoryState {
   version: number;
@@ -617,8 +751,18 @@ export interface PlayerInventoryState {
   expCredit: number;
   /** Item quantities keyed by stable item ID (includes Rider Cards & Universal Rider Card). */
   items: Record<ProgressionItemId, number> & Record<string, number>;
+  /** Unique non-stackable owned Equipment Instances indexed by instanceId (Phase 03.5.5-A). */
+  equipmentInstances: Record<string, EquipmentInstance>;
   /** Completed battle session IDs that have already granted Battle EXP. */
   claimedBattleSessionIds: string[];
+  /** Bounded committed Equipment Enhancement tx records for idempotent replay (Phase 03.5.5-C3). */
+  equipmentEnhancementTxRecords?: Record<string, CommittedEquipmentEnhancementTxRecord>;
+  /** Persistent standard Equipment Inventory capacity (Phase 03.5.5-E; default 300, max 2000). */
+  equipmentInventoryCapacity?: number;
+  /** Bounded committed Equipment Management tx records for idempotent replay (Phase 03.5.5-E). */
+  equipmentManagementTxRecords?: Record<string, CommittedEquipmentManagementTxRecord>;
+  /** Persistent Equipment Farming progress, Master Pity (0..19), pending rewards, and receipts (Phase 03.5.5-G). */
+  equipmentFarmingState?: EquipmentFarmingPersistenceState;
 }
 
 export interface InventorySaveResult {
@@ -666,6 +810,10 @@ export function createEmptyInventory(): PlayerInventoryState {
     skill_manual_advanced: 0,
     skill_manual_master: 0,
     skill_mastery_core: 0,
+    enhancement_stone_basic: 0,
+    enhancement_stone_advanced: 0,
+    enhancement_stone_master: 0,
+    equipment_exp_credit: 0,
     [UNIVERSAL_RIDER_CARD_ID]: 0,
   };
   for (const cardId of RIDER_CARD_ITEM_IDS) {
@@ -676,7 +824,18 @@ export function createEmptyInventory(): PlayerInventoryState {
     gold: 0,
     expCredit: 0,
     items,
+    equipmentInstances: {},
     claimedBattleSessionIds: [],
+    equipmentEnhancementTxRecords: {},
+    equipmentInventoryCapacity: EQUIPMENT_INVENTORY_CAPACITY_CONFIG.startingCapacity,
+    equipmentManagementTxRecords: {},
+    equipmentFarmingState: {
+      masterPityCounter: 0,
+      progressByDungeon: {},
+      activeSessions: {},
+      pendingRewards: {},
+      committedReceipts: {},
+    },
   };
 }
 
@@ -719,12 +878,112 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
       ? claimedBattleSessionIds.slice(-MAX_CLAIMED_BATTLE_SESSIONS)
       : claimedBattleSessionIds;
 
+  const rawTxRecords = src.equipmentEnhancementTxRecords;
+  const equipmentEnhancementTxRecords: Record<string, CommittedEquipmentEnhancementTxRecord> = {};
+  if (rawTxRecords && typeof rawTxRecords === 'object' && !Array.isArray(rawTxRecords)) {
+    const entries = Object.entries(rawTxRecords).filter(
+      ([k, v]) => k.length > 0 && v && typeof v === 'object' && typeof v.transactionId === 'string'
+    );
+    const trimmed =
+      entries.length > MAX_EQUIPMENT_ENHANCEMENT_TX_RECORDS
+        ? entries.slice(-MAX_EQUIPMENT_ENHANCEMENT_TX_RECORDS)
+        : entries;
+    for (const [k, v] of trimmed) {
+      equipmentEnhancementTxRecords[k] = v;
+    }
+  }
+
+  const rawMgmtTxRecords = src.equipmentManagementTxRecords;
+  const equipmentManagementTxRecords: Record<string, CommittedEquipmentManagementTxRecord> = {};
+  if (rawMgmtTxRecords && typeof rawMgmtTxRecords === 'object' && !Array.isArray(rawMgmtTxRecords)) {
+    const entries = Object.entries(rawMgmtTxRecords).filter(
+      ([k, v]) =>
+        k.length > 0 &&
+        v &&
+        typeof v === 'object' &&
+        typeof v.transactionId === 'string' &&
+        (v.action === 'EXPAND_CAPACITY' || v.action === 'SET_LOCK' || v.action === 'SELL')
+    );
+    const trimmed =
+      entries.length > MAX_EQUIPMENT_MANAGEMENT_TX_RECORDS
+        ? entries.slice(-MAX_EQUIPMENT_MANAGEMENT_TX_RECORDS)
+        : entries;
+    for (const [k, v] of trimmed) {
+      equipmentManagementTxRecords[k] = v;
+    }
+  }
+
+  let equipmentInventoryCapacity: number = EQUIPMENT_INVENTORY_CAPACITY_CONFIG.startingCapacity;
+  if (
+    typeof src.equipmentInventoryCapacity === 'number' &&
+    Number.isFinite(src.equipmentInventoryCapacity)
+  ) {
+    const floored = Math.floor(src.equipmentInventoryCapacity);
+    equipmentInventoryCapacity = Math.min(
+      EQUIPMENT_INVENTORY_CAPACITY_CONFIG.maxCapacity,
+      Math.max(EQUIPMENT_INVENTORY_CAPACITY_CONFIG.startingCapacity, floored)
+    );
+  }
+
+  const rawFarming = src.equipmentFarmingState;
+  const normalizedReceipts: Record<string, DungeonRewardReceipt> = {};
+  if (rawFarming?.committedReceipts && typeof rawFarming.committedReceipts === 'object' && !Array.isArray(rawFarming.committedReceipts)) {
+    const entries = Object.entries(rawFarming.committedReceipts).filter(
+      ([k, v]) => k.length > 0 && v && typeof v === 'object' && typeof v.battleSessionId === 'string'
+    );
+    const trimmed =
+      entries.length > MAX_DUNGEON_REWARD_RECEIPTS
+        ? entries.slice(-MAX_DUNGEON_REWARD_RECEIPTS)
+        : entries;
+    for (const [k, v] of trimmed) {
+      normalizedReceipts[k] = v;
+    }
+  }
+  const normalizedProgress: Partial<Record<ResourceDungeonId, DungeonProgressRecord>> = {};
+  if (rawFarming?.progressByDungeon && typeof rawFarming.progressByDungeon === 'object') {
+    for (const [dungeonId, rec] of Object.entries(rawFarming.progressByDungeon)) {
+      if (rec && typeof rec === 'object') {
+        normalizedProgress[dungeonId as ResourceDungeonId] = {
+          unlockedDifficulties: Array.isArray(rec.unlockedDifficulties)
+            ? [...new Set(rec.unlockedDifficulties)]
+            : [],
+          clearedDifficulties: Array.isArray(rec.clearedDifficulties)
+            ? [...new Set(rec.clearedDifficulties)]
+            : [],
+        };
+      }
+    }
+  }
+  const rawPity = rawFarming?.masterPityCounter;
+  const masterPityCounter =
+    typeof rawPity === 'number' && Number.isSafeInteger(rawPity)
+      ? Math.max(0, Math.min(19, rawPity))
+      : 0;
+  const equipmentFarmingState: EquipmentFarmingPersistenceState = {
+    masterPityCounter,
+    progressByDungeon: normalizedProgress,
+    activeSessions:
+      rawFarming?.activeSessions && typeof rawFarming.activeSessions === 'object' && !Array.isArray(rawFarming.activeSessions)
+        ? { ...rawFarming.activeSessions }
+        : {},
+    pendingRewards:
+      rawFarming?.pendingRewards && typeof rawFarming.pendingRewards === 'object' && !Array.isArray(rawFarming.pendingRewards)
+        ? { ...rawFarming.pendingRewards }
+        : {},
+    committedReceipts: normalizedReceipts,
+  };
+
   return {
     version: 2,
     gold: toSafeNonNegativeInt(src.gold),
     expCredit: toSafeNonNegativeInt(src.expCredit),
     items,
+    equipmentInstances: normalizeEquipmentInstancesForMigration(src.equipmentInstances),
     claimedBattleSessionIds: trimmedSessions,
+    equipmentEnhancementTxRecords,
+    equipmentInventoryCapacity,
+    equipmentManagementTxRecords,
+    equipmentFarmingState,
   };
 }
 

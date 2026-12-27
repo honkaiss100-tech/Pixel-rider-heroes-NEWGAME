@@ -14,11 +14,12 @@
  *  4. Skill Level Scaling (linear formula, explicitly mapped & non-protected parameters only)
  *  5. Resolved Skill Parameters (never persisted, zero side effects)
  *
- * Strict scope guarantees (Phase 03.5.4-D3.1):
- *  - Registered production mappings: 48 / 80 skills
+ * Strict scope guarantees (Phase 03.5.4-D3.3 — COMPLETE):
+ *  - Registered production mappings: 80 / 80 skills
  *    (Batch 01 complete: Kuuga 4, Agito 4, Ryuki 4, Faiz 4, Blade 4 = 20;
  *     Batch 02 complete: Hibiki 4, Kabuto 4, Den-O 4, Kiva 4, Decade 4 = 20;
- *     Batch 03 partial: W 4, OOO 4 = 8).
+ *     Batch 03 complete: W 4, OOO 4, Fourze 4, Wizard 4, Gaim 4 = 20;
+ *     Batch 04 complete: Drive 4, Ghost 4, Ex-Aid 4, Build 4, Zi-O 4 = 20).
  *  - Reuses `HYBRID_SKILL_SCALING_CONFIG` and `isParameterProtectedFromSkillScaling` from `./skillLevel`
  *    (zero duplicated growth tables).
  *  - Reuses `AWAKENING_REGISTRY`, `getAwakeningAbilitiesForRider`, `getAwakeningTargetSkillIds`,
@@ -27,8 +28,9 @@
  *  - Conditional Awakening effects remain strictly separate in `conditionalEffects[]`.
  *  - Explicitly authorized Special Active/Passive Scaling metadata (Faiz Photon Blood,
  *    Blade Rouse Combination, Kiva Bleeding, Decade Master of Rider Cards,
- *    W Cyclone Acceleration ERES, OOO Core Medal Resonance CRIT Rate) remains strictly
- *    separate in `conditionalScalingParameters[]` (metadata only; no combat execution).
+ *    W Cyclone Acceleration ERES, OOO Core Medal Resonance CRIT Rate,
+ *    Wizard The Last Hope post-Death-Prevention recovery, Drive Top Gear ATK/Stack)
+ *    remains strictly separate in `conditionalScalingParameters[]` (metadata only; no combat execution).
  *  - ZERO combat execution, ZERO trigger evaluation, ZERO save mutation, ZERO resource consumption.
  */
 
@@ -44,7 +46,13 @@ import type {
   PlayerRosterSaveData,
   RiderFormDefinition,
 } from '../riderDatabase';
-import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS, BATCH_03_SKILL_IDS, SKILL_BY_ID } from '../skillDatabase';
+import {
+  BATCH_01_SKILL_IDS,
+  BATCH_02_SKILL_IDS,
+  BATCH_03_SKILL_IDS,
+  BATCH_04_SKILL_IDS,
+  SKILL_BY_ID,
+} from '../skillDatabase';
 import type {
   SkillDefinition,
   SkillEffectDefinition,
@@ -97,11 +105,14 @@ export type SpecialScalingFormulaType =
   | 'ADDITIVE_PER_LEVEL_ABOVE_BASE'
   | 'LINEAR_MULTIPLICATIVE_PER_LEVEL';
 
-export type SpecialScalingUnit = 'PERCENT_POINTS' | 'ATK_PERCENT_PER_STACK_PER_TICK';
+export type SpecialScalingUnit =
+  | 'PERCENT_POINTS'
+  | 'ATK_PERCENT_PER_STACK_PER_TICK'
+  | 'RECIPIENT_MAX_HP_PERCENT';
 
 export interface SpecialSkillParameterSpec {
   readonly formulaType: SpecialScalingFormulaType;
-  /** Baseline value at Skill Level 1 (e.g. 0 pp, or 15% ATK/stack/tick). */
+  /** Baseline value at Skill Level 1 (e.g. 0 pp, or 15% ATK/stack/tick, or 15% Recipient Max HP). */
   readonly baseValue: number;
   /** Additive percentage-point increment per level above Level 1 (for ADDITIVE_PER_LEVEL_ABOVE_BASE). */
   readonly incrementPerLevelAboveBase: number;
@@ -117,6 +128,11 @@ export interface SpecialSkillParameterSpec {
     readonly awakeningId: string;
     readonly effectParameterKey: string;
     readonly statusEffectId?: string;
+  };
+  /** Optional Awakening replacement applied BEFORE linear Skill Level Scaling (no double-counting). */
+  readonly replacesBaseWithAwakeningParam?: {
+    readonly awakeningId: string;
+    readonly effectParameterKey: string;
   };
   readonly tickIntervalSeconds?: number;
   readonly sourceScopedOnly?: boolean;
@@ -174,11 +190,19 @@ function createMapping(
 /**
  * Centralized registry of explicit per-skill scalable parameter mappings.
  *
- * Cumulative registered skills: 28 / 80
+ * Cumulative registered skills: 80 / 80 (COMPLETE — 20 Riders × 4 skills)
  *  - Phase 03.5.4-D1.1 (Batch 01 / Part 01): Kuuga (4) + Agito (4) = 8 unique skills
  *  - Phase 03.5.4-D1.2 (Batch 01 / Part 02): Ryuki (4) + Faiz (4) = 8 unique skills
  *  - Phase 03.5.4-D1.3 (Batch 01 / Part 03): Blade (4) = 4 unique skills (Batch 01 complete: 20/20)
  *  - Phase 03.5.4-D2.1 (Batch 02 / Part 01): Hibiki (4) + Kabuto (4) = 8 unique skills
+ *  - Phase 03.5.4-D2.2 (Batch 02 / Part 02): Den-O (4) + Kiva (4) = 8 unique skills
+ *  - Phase 03.5.4-D2.3 (Batch 02 / Part 03): Decade (4) = 4 unique skills (Batch 02 complete: 20/20)
+ *  - Phase 03.5.4-D3.1 (Batch 03 / Part 01): W (4) + OOO (4) = 8 unique skills
+ *  - Phase 03.5.4-D3.2 (Batch 03 / Part 02): Fourze (4) + Wizard (4) = 8 unique skills
+ *  - Phase 03.5.4-D3.3 (Batch 03 / Part 03): Gaim (4) = 4 unique skills (Batch 03 complete: 20/20)
+ *  - Phase 03.5.4-D4.1 (Batch 04 / Part 01): Drive (4) + Ghost (4) = 8 unique skills
+ *  - Phase 03.5.4-D4.2 (Batch 04 / Part 02): Ex-Aid (4) + Build (4) = 8 unique skills
+ *  - Phase 03.5.4-D4.3 (Batch 04 / Part 03): Zi-O (4) = 4 unique skills (Batch 04 complete: 20/20)
  */
 export const SKILL_SCALING_PARAMETER_REGISTRY: SkillScalingParameterRegistry =
   Object.freeze({
@@ -759,6 +783,349 @@ export const SKILL_SCALING_PARAMETER_REGISTRY: SkillScalingParameterRegistry =
         mappingStatus: 'MAPPED' as const,
       }),
     ]),
+
+    // -------------------------------------------------------------------------
+    // BATCH 03 / PART 02 — FOURZE & WIZARD (Phase 03.5.4-D3.2) — 8 skills
+    // -------------------------------------------------------------------------
+
+    // 13. Kamen Rider Fourze (SR · TECH · TANK)
+    [BATCH_03_SKILL_IDS.fourze.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.fourze.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.fourze.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.fourze.activeSkill,
+        'effects[0].scalingMultiplier',
+        'SHIELD_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.fourze.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.fourze.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'DEF_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.fourze.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.fourze.passiveSkill,
+        'effects[0].flatValue',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+
+    // 14. Kamen Rider Wizard (SSR · FORCE · SUPPORT)
+    [BATCH_03_SKILL_IDS.wizard.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.wizard.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.wizard.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.wizard.activeSkill,
+        'effects[0].scalingMultiplier',
+        'HEALING_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.wizard.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.wizard.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.wizard.passiveSkill]: Object.freeze([
+      Object.freeze({
+        skillId: BATCH_03_SKILL_IDS.wizard.passiveSkill,
+        parameterKey: 'conditional.deathPreventionRecoveryMaxHpPercent',
+        scalable: true,
+        category: 'HEALING_AMOUNT' as const,
+        defaultGrowthRate: GROWTH_RATES.passiveSkill,
+        specialScaling: Object.freeze({
+          formulaType: 'LINEAR_MULTIPLICATIVE_PER_LEVEL' as const,
+          baseValue: 15,
+          incrementPerLevelAboveBase: 0,
+          unit: 'RECIPIENT_MAX_HP_PERCENT' as const,
+          isConditional: true as const,
+          requiresActiveStatusId: 'DEATH_PREVENTION',
+          linkedStatusLifecycle: 'WIZARD_LAST_HOPE_DEATH_PREVENTION',
+          noIndependentTimer: true as const,
+          nonStacking: true as const,
+          nonRetroactive: true as const,
+          removeOnStatusExpiry: true as const,
+          sourceScopedOnly: true,
+          replacesBaseWithAwakeningParam: Object.freeze({
+            awakeningId: 'awk_heisei_14_wizard_05_final_hope',
+            effectParameterKey: 'recoveryMaxHpPercent',
+          }),
+          conditionLabelEn:
+            '1× shared team/battle · Wizard alive · HP→1 first · recipient Max HP · no revive/invulnerability · before Ghost Undying Soul',
+          conditionLabelTh:
+            'ใช้ร่วมกันทั้งทีม 1 ครั้ง/การต่อสู้ · Wizard ยังมีชีวิต · HP→1 ก่อน · Max HP ผู้รับผล · ไม่ชุบชีวิต/ไม่อมตะ · ก่อน Undying Soul ของ Ghost',
+          displayLabelEn: 'Death Prevention Recovery',
+          displayLabelTh: 'ฟื้นฟูหลังป้องกันความตาย',
+          implementationStatus: 'DEFINED' as const,
+        }),
+        mappingStatus: 'MAPPED' as const,
+      }),
+    ]),
+
+    // -------------------------------------------------------------------------
+    // BATCH 03 / PART 03 — GAIM (Phase 03.5.4-D3.3) — 4 skills (Batch 03: 20/20)
+    // -------------------------------------------------------------------------
+
+    // 15. Kamen Rider Gaim (SSR · NATURE · TANK)
+    [BATCH_03_SKILL_IDS.gaim.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.gaim.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.gaim.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.gaim.activeSkill,
+        'effects[0].flatValue',
+        'BUFF_DEBUFF_STRENGTH',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.gaim.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.gaim.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'DEF_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_03_SKILL_IDS.gaim.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_03_SKILL_IDS.gaim.passiveSkill,
+        'effects[0].perStackDefBonusPoints',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+
+    // -------------------------------------------------------------------------
+    // BATCH 04 / PART 01 — DRIVE & GHOST (Phase 03.5.4-D4.1) — 8 skills
+    // -------------------------------------------------------------------------
+
+    // 16. Kamen Rider Drive (SSR · TECH · DPS)
+    [BATCH_04_SKILL_IDS.drive.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.drive.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.drive.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.drive.activeSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.drive.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.drive.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.drive.passiveSkill]: Object.freeze([
+      Object.freeze({
+        skillId: BATCH_04_SKILL_IDS.drive.passiveSkill,
+        parameterKey: 'conditional.gearStackAtkBonusPointsPerStack',
+        scalable: true,
+        category: 'PASSIVE_STAT_BONUS' as const,
+        defaultGrowthRate: GROWTH_RATES.passiveSkill,
+        specialScaling: Object.freeze({
+          formulaType: 'ADDITIVE_PER_LEVEL_ABOVE_BASE' as const,
+          baseValue: 0,
+          incrementPerLevelAboveBase: 0.3,
+          unit: 'PERCENT_POINTS' as const,
+          isConditional: true as const,
+          requiresActiveStatusId: 'DRIVE_GEAR_STACK',
+          linkedStatusLifecycle: 'DRIVE_GEAR_STACK',
+          noIndependentTimer: true as const,
+          nonStacking: false,
+          nonRetroactive: true as const,
+          removeOnStatusExpiry: true as const,
+          sourceScopedOnly: true,
+          stackLimitParameterKey: 'effects[0].stackLimit',
+          conditionLabelEn:
+            'Per current Gear Stack (0–5, max 6 at ★3+; 0 stacks = 0%; non-retroactive; SPD stays +5%/stack)',
+          conditionLabelTh:
+            'ต่อจำนวน Gear Stack ปัจจุบัน (0–5, สูงสุด 6 ที่ ★3+; 0 สแต็ก = 0%; ไม่มีผลย้อนหลัง; SPD คงที่ +5%/สแต็ก)',
+          displayLabelEn: 'ATK Bonus / Gear Stack',
+          displayLabelTh: 'โบนัส ATK / Gear Stack',
+          implementationStatus: 'DEFINED' as const,
+        }),
+        mappingStatus: 'MAPPED' as const,
+      }),
+    ]),
+
+    // 17. Kamen Rider Ghost (SR · FORCE · SUPPORT)
+    [BATCH_04_SKILL_IDS.ghost.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ghost.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ghost.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ghost.activeSkill,
+        'effects[0].scalingMultiplier',
+        'HEALING_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ghost.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ghost.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ghost.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ghost.passiveSkill,
+        'effects[0].scalingMultiplier',
+        'HEALING_AMOUNT',
+        'passiveSkill'
+      ),
+    ]),
+
+    // -------------------------------------------------------------------------
+    // BATCH 04 / PART 02 — EX-AID & BUILD (Phase 03.5.4-D4.2) — 8 skills
+    // -------------------------------------------------------------------------
+
+    // 18. Kamen Rider Ex-Aid (SSR · TECH · SUPPORT)
+    [BATCH_04_SKILL_IDS.exAid.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.exAid.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.exAid.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.exAid.activeSkill,
+        'effects[0].scalingMultiplier',
+        'HEALING_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.exAid.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.exAid.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.exAid.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.exAid.passiveSkill,
+        'effects[0].healingBonusPoints',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+
+    // 19. Kamen Rider Build (SSR · TECH · TANK)
+    [BATCH_04_SKILL_IDS.build.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.build.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.build.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.build.activeSkill,
+        'effects[0].scalingMultiplier',
+        'SHIELD_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.build.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.build.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'DEF_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.build.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.build.passiveSkill,
+        'effects[0].perStackDamageReductionPoints',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+
+    // -------------------------------------------------------------------------
+    // BATCH 04 / PART 03 — ZI-O (Phase 03.5.4-D4.3) — 4 skills (Batch 04: 20/20)
+    // -------------------------------------------------------------------------
+
+    // 20. Kamen Rider Zi-O (UR · MYSTIC · TANK)
+    [BATCH_04_SKILL_IDS.ziO.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ziO.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ziO.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ziO.activeSkill,
+        'effects[1].flatValue',
+        'BUFF_DEBUFF_STRENGTH',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ziO.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ziO.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'DEF_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_04_SKILL_IDS.ziO.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_04_SKILL_IDS.ziO.passiveSkill,
+        'effects[0].perStackDefBonusPoints',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
   });
 
 export function getRegisteredScaledSkillIds(
@@ -793,6 +1160,23 @@ const ADDITIONAL_PROTECTED_LEAF_KEYS: ReadonlySet<string> = new Set([
   'bonusCritRatePoints',
   'bonusCritDamagePointsPerStack',
   'defIgnorePercent',
+  'cleanseCount',
+  'effectResistanceBonusPoints',
+  'scalingSource',
+  'perStackSpdBonusPoints',
+  'conditionalDamageBonusFraction',
+  'resolutionOrderAfterDeathPrevention',
+  'nonRetroactive',
+  'excludesDamageOverTime',
+  'minRemainingCooldown',
+  'affectsUltimateSkill',
+  'excludeCaster',
+  'autoExecutesOnReady',
+  'shieldMultiplier',
+  'shieldBonusPercent',
+  'directDamageMultiplier',
+  'directDamageBonusPercent',
+  'blockRateBonusPoints',
 ]);
 
 const REPLACEMENT_RESOLUTION_MODES: ReadonlySet<AwakeningResolutionMode> = new Set([
@@ -842,6 +1226,8 @@ const AWAKENING_PARAM_ALIASES: Readonly<Record<string, string>> = Object.freeze(
   conditionalDamageBonusPercent: 'flatValue',
   damageDealtBonusPercent: 'damageDealtBonusPoints',
   critDmgPointsPerStack: 'bonusCritDamagePointsPerStack',
+  cleanseLimitPerAlly: 'cleanseCount',
+  spdReductionPercent: 'flatValue',
 });
 
 function extractLeafParameterKey(parameterKey: string): string {
@@ -1002,6 +1388,7 @@ export interface ResolvedConditionalScalingParameter {
   readonly formulaType: SpecialScalingFormulaType;
   readonly unit: SpecialScalingUnit;
   readonly baseValue: number;
+  readonly awakenedBaseValue?: number;
   readonly incrementPerLevelAboveBase: number;
   readonly levelScaledBonus: number;
   readonly awakeningBonus: number;
@@ -1114,6 +1501,43 @@ function extractOriginalSkillParameters(skill: SkillDefinition): Record<string, 
     if (typeof eff.scalingStat === 'string') {
       params[`${prefix}scalingStat`] = eff.scalingStat;
     }
+    if (typeof eff.scalingSource === 'string') {
+      params[`${prefix}scalingSource`] = eff.scalingSource;
+    }
+    if (typeof eff.deathPreventionRules?.maxActivationsPerBattle === 'number') {
+      params[`${prefix}deathPreventionRules.maxActivationsPerBattle`] =
+        eff.deathPreventionRules.maxActivationsPerBattle;
+    }
+    if (typeof eff.selfReviveRules?.maxActivationsPerBattle === 'number') {
+      params[`${prefix}selfReviveRules.maxActivationsPerBattle`] =
+        eff.selfReviveRules.maxActivationsPerBattle;
+    }
+    if (typeof eff.selfReviveRules?.resolutionOrderAfterDeathPrevention === 'boolean') {
+      params[`${prefix}selfReviveRules.resolutionOrderAfterDeathPrevention`] =
+        eff.selfReviveRules.resolutionOrderAfterDeathPrevention;
+    }
+    if (typeof eff.cooldownReductionRules?.minRemainingCooldown === 'number') {
+      params[`${prefix}cooldownReductionRules.minRemainingCooldown`] =
+        eff.cooldownReductionRules.minRemainingCooldown;
+    }
+    if (typeof eff.cooldownReductionRules?.affectsUltimateSkill === 'boolean') {
+      params[`${prefix}cooldownReductionRules.affectsUltimateSkill`] =
+        eff.cooldownReductionRules.affectsUltimateSkill;
+    }
+    if (typeof eff.cooldownReductionRules?.excludeCaster === 'boolean') {
+      params[`${prefix}cooldownReductionRules.excludeCaster`] =
+        eff.cooldownReductionRules.excludeCaster;
+    }
+    if (typeof eff.cooldownReductionRules?.autoExecutesOnReady === 'boolean') {
+      params[`${prefix}cooldownReductionRules.autoExecutesOnReady`] =
+        eff.cooldownReductionRules.autoExecutesOnReady;
+    }
+    if (eff.nonRetroactive === true) {
+      params[`${prefix}nonRetroactive`] = true;
+    }
+    if (eff.excludesDamageOverTime === true) {
+      params[`${prefix}excludesDamageOverTime`] = true;
+    }
     if (eff.consumesStacks === true) {
       params[`${prefix}consumesStacks`] = true;
     }
@@ -1178,17 +1602,20 @@ function findMatchingEffectIndex(
     if (byStatus >= 0) return byStatus;
   }
 
-  // 4. Match effectType alone
+  // 4. Match first effect that already defines paramKey (prevents cross-effect overwrite
+  //    when an Awakening uses a generic effectType like APPLY_BUFF for a MODIFY_STAT field)
+  const byKey = skill.effects.findIndex(
+    (eff) => paramKey in (eff as unknown as Record<string, unknown>)
+  );
+  if (byKey >= 0) return byKey;
+
+  // 5. Fallback to matching effectType alone
   if (def.effectType) {
     const byType = skill.effects.findIndex((eff) => eff.effectType === def.effectType);
     if (byType >= 0) return byType;
   }
 
-  // 5. Fallback to first effect that already defines paramKey
-  const byKey = skill.effects.findIndex(
-    (eff) => paramKey in (eff as unknown as Record<string, unknown>)
-  );
-  return byKey >= 0 ? byKey : -1;
+  return -1;
 }
 
 function resolveStrictOwner(
@@ -1551,12 +1978,34 @@ export function resolveSkill(
     mappedEligibleCount += 1;
     scaledCandidateCount += 1;
 
+    let effectiveBaseValue = spec.baseValue;
+    let awakeningBonus = 0;
+    let awakeningId: string | null = null;
+
+    if (spec.replacesBaseWithAwakeningParam) {
+      const link = spec.replacesBaseWithAwakeningParam;
+      const matchingDef = candidateDefs.find(
+        (def) => def.awakeningId === link.awakeningId
+      );
+      if (matchingDef) {
+        const resolvedAwkParams = resolveAwakeningParameters(matchingDef, gameMode);
+        const rawReplacement = resolvedAwkParams.effectParameters[link.effectParameterKey];
+        if (typeof rawReplacement === 'number' && Number.isFinite(rawReplacement)) {
+          effectiveBaseValue = rawReplacement;
+          awakeningId = matchingDef.awakeningId;
+          if (effectiveBaseValue !== spec.baseValue) {
+            hasAnyAwakeningOverride = true;
+          }
+        }
+      }
+    }
+
     const rawLevelScaledBonus =
       spec.formulaType === 'ADDITIVE_PER_LEVEL_ABOVE_BASE'
-        ? spec.baseValue + spec.incrementPerLevelAboveBase * Math.max(0, safeLevel - DEFAULT_SKILL_LEVEL)
+        ? effectiveBaseValue + spec.incrementPerLevelAboveBase * Math.max(0, safeLevel - DEFAULT_SKILL_LEVEL)
         : spec.formulaType === 'LINEAR_MULTIPLICATIVE_PER_LEVEL'
           ? calculateLinearScaledValue(
-              spec.baseValue,
+              effectiveBaseValue,
               typeof mapping.growthRateOverride === 'number' &&
                 Number.isFinite(mapping.growthRateOverride)
                 ? mapping.growthRateOverride
@@ -1566,11 +2015,9 @@ export function resolveSkill(
               safeLevel,
               { minValue: mapping.minValue, maxValue: mapping.maxValue }
             )
-          : spec.baseValue;
+          : effectiveBaseValue;
     const levelScaledBonus = Math.round(rawLevelScaledBonus * 1e6) / 1e6;
 
-    let awakeningBonus = 0;
-    let awakeningId: string | null = null;
     if (spec.combinesAdditivelyWithAwakeningParam) {
       const link = spec.combinesAdditivelyWithAwakeningParam;
       const matchingCond = conditionalEffects.find(
@@ -1584,7 +2031,7 @@ export function resolveSkill(
     }
 
     const combinedValue = Math.round((awakeningBonus + levelScaledBonus) * 1e6) / 1e6;
-    if (levelScaledBonus > spec.baseValue) {
+    if (levelScaledBonus > effectiveBaseValue) {
       hasAnyScalingImprovement = true;
     }
 
@@ -1607,6 +2054,7 @@ export function resolveSkill(
         formulaType: spec.formulaType,
         unit: spec.unit,
         baseValue: spec.baseValue,
+        awakenedBaseValue: effectiveBaseValue,
         incrementPerLevelAboveBase: spec.incrementPerLevelAboveBase,
         levelScaledBonus,
         awakeningBonus,
@@ -1644,7 +2092,9 @@ export function resolveSkill(
     (entry) => entry.implementationStatus !== 'IMPLEMENTED'
   );
   const hasActivePendingSpecialScaling = conditionalScalingParameters.some(
-    (entry) => entry.levelScaledBonus > entry.baseValue && entry.implementationStatus !== 'IMPLEMENTED'
+    (entry) =>
+      entry.levelScaledBonus > (entry.awakenedBaseValue ?? entry.baseValue) &&
+      entry.implementationStatus !== 'IMPLEMENTED'
   );
   const combatImplementationStatus: ResolvedSkillData['combatImplementationStatus'] =
     hasPendingAwakening || hasActivePendingSpecialScaling

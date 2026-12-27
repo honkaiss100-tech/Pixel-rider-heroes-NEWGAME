@@ -206,6 +206,13 @@ export default function SkillUpgradeModal({
     [roster, inventory, rider.id, slotKey, activeFormId]
   );
 
+  // Fall back to SINGLE mode cleanly if MAX becomes ineligible (e.g. cap hit or resources depleted)
+  useEffect(() => {
+    if (mode === 'MAX' && !maxPreview.eligible) {
+      setMode('SINGLE');
+    }
+  }, [mode, maxPreview.eligible]);
+
   const activePreview = mode === 'MAX' ? maxPreview : singlePreview;
 
   // Read-only next-step requirement fallback so players can still inspect costs when locked/insufficient/unowned
@@ -539,15 +546,30 @@ export default function SkillUpgradeModal({
                       const projEntry = (key: string) =>
                         projectedResolved?.parameterEntries.find((p) => p.parameterKey === key);
 
+                      if (eff.effectType === 'DEATH_PREVENTION' && eff.deathPreventionRules) {
+                        return {
+                          current: `${eff.deathPreventionRules.maxActivationsPerBattle}× Team/Battle · HP→${eff.deathPreventionRules.minimumHpOnSave}`,
+                          next: null,
+                          improved: false,
+                          protectedParam: true,
+                        };
+                      }
+
                       if (eff.scalingStat && typeof eff.scalingMultiplier === 'number') {
                         const cRaw = currentResolved?.scaledParameters[multKey];
                         const pRaw = projectedResolved?.scaledParameters[multKey];
                         const cNum = typeof cRaw === 'number' ? cRaw : eff.scalingMultiplier;
                         const pNum = typeof pRaw === 'number' ? pRaw : cNum;
+                        const sourceLabel =
+                          eff.scalingSource === 'CASTER_MAX_HP'
+                            ? t.casterMaxHpLabel
+                            : eff.scalingSource === 'RECIPIENT_MAX_HP'
+                              ? t.recipientMaxHpLabel
+                              : eff.scalingStat;
                         const fmt = (v: number) =>
                           eff.hitCount && eff.hitCount > 1
-                            ? `${eff.hitCount}×${formatMultiplierAsPercent(v)} ${eff.scalingStat}`
-                            : `${formatMultiplierAsPercent(v)} ${eff.scalingStat}`;
+                            ? `${eff.hitCount}×${formatMultiplierAsPercent(v)} ${sourceLabel}`
+                            : `${formatMultiplierAsPercent(v)} ${sourceLabel}`;
                         return {
                           current: fmt(cNum),
                           next: pNum !== cNum ? fmt(pNum) : null,
@@ -565,6 +587,128 @@ export default function SkillUpgradeModal({
                           next: null,
                           improved: false,
                           protectedParam: Boolean(curEntry(advKey)?.isProtected ?? true),
+                        };
+                      }
+
+                      const eresKey = `effects[${idx}].effectResistanceBonusPoints`;
+                      if (typeof eff.effectResistanceBonusPoints === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[eresKey];
+                        const cNum =
+                          typeof cRaw === 'number' ? cRaw : eff.effectResistanceBonusPoints;
+                        return {
+                          current: `+${cNum} ${t.percentagePointsSuffix} ERES`,
+                          next: null,
+                          improved: false,
+                          protectedParam: true,
+                        };
+                      }
+
+                      const cleanseKey = `effects[${idx}].cleanseCount`;
+                      if (typeof eff.cleanseCount === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[cleanseKey];
+                        const cNum = typeof cRaw === 'number' ? cRaw : eff.cleanseCount;
+                        return {
+                          current: `${t.cleanseLabel} ${cNum}`,
+                          next: null,
+                          improved: false,
+                          protectedParam: true,
+                        };
+                      }
+
+                      const cdRedKey = `effects[${idx}].cooldownReductionSeconds`;
+                      if (typeof eff.cooldownReductionSeconds === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[cdRedKey];
+                        const cNum =
+                          typeof cRaw === 'number' ? cRaw : eff.cooldownReductionSeconds;
+                        return {
+                          current: `-${cNum}${t.secondsSuffix} Active CD`,
+                          next: null,
+                          improved: false,
+                          protectedParam: true,
+                        };
+                      }
+
+                      const drPerStackKey = `effects[${idx}].perStackDamageReductionPoints`;
+                      if (typeof eff.perStackDamageReductionPoints === 'number') {
+                        const stackKey = `effects[${idx}].stackLimit`;
+                        const cRaw = currentResolved?.scaledParameters[drPerStackKey];
+                        const pRaw = projectedResolved?.scaledParameters[drPerStackKey];
+                        const rawStacks = currentResolved?.scaledParameters[stackKey];
+                        const cNum =
+                          typeof cRaw === 'number' ? cRaw : eff.perStackDamageReductionPoints;
+                        const pNum = typeof pRaw === 'number' ? pRaw : cNum;
+                        const maxStacks =
+                          typeof rawStacks === 'number'
+                            ? rawStacks
+                            : typeof eff.stackLimit === 'number'
+                              ? eff.stackLimit
+                              : null;
+                        const fmt = (v: number) =>
+                          maxStacks !== null
+                            ? `-${formatScaledPercentage(v)}/Stack (max -${formatScaledPercentage(Math.round(v * maxStacks * 1e6) / 1e6)})`
+                            : `-${formatScaledPercentage(v)}/Stack`;
+                        return {
+                          current: fmt(cNum),
+                          next: pNum !== cNum ? fmt(pNum) : null,
+                          improved: pNum > cNum,
+                          protectedParam: Boolean(
+                            curEntry(drPerStackKey)?.isProtected ||
+                              projEntry(drPerStackKey)?.isProtected
+                          ),
+                        };
+                      }
+
+                      const defPerStackKey = `effects[${idx}].perStackDefBonusPoints`;
+                      if (typeof eff.perStackDefBonusPoints === 'number') {
+                        const stackKey = `effects[${idx}].stackLimit`;
+                        const cRaw = currentResolved?.scaledParameters[defPerStackKey];
+                        const pRaw = projectedResolved?.scaledParameters[defPerStackKey];
+                        const rawStacks = currentResolved?.scaledParameters[stackKey];
+                        const cNum =
+                          typeof cRaw === 'number' ? cRaw : eff.perStackDefBonusPoints;
+                        const pNum = typeof pRaw === 'number' ? pRaw : cNum;
+                        const maxStacks =
+                          typeof rawStacks === 'number'
+                            ? rawStacks
+                            : typeof eff.stackLimit === 'number'
+                              ? eff.stackLimit
+                              : null;
+                        const fmt = (v: number) =>
+                          maxStacks !== null
+                            ? `+${formatScaledPercentage(v)}/Stack (max +${formatScaledPercentage(Math.round(v * maxStacks * 1e6) / 1e6)})`
+                            : `+${formatScaledPercentage(v)}/Stack`;
+                        return {
+                          current: fmt(cNum),
+                          next: pNum !== cNum ? fmt(pNum) : null,
+                          improved: pNum > cNum,
+                          protectedParam: Boolean(
+                            curEntry(defPerStackKey)?.isProtected ||
+                              projEntry(defPerStackKey)?.isProtected
+                          ),
+                        };
+                      }
+
+                      const delayKey = `effects[${idx}].actionDelayFraction`;
+                      if (typeof eff.actionDelayFraction === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[delayKey];
+                        const cNum = typeof cRaw === 'number' ? cRaw : eff.actionDelayFraction;
+                        return {
+                          current: `Delay ${formatMultiplierAsPercent(cNum)}`,
+                          next: null,
+                          improved: false,
+                          protectedParam: Boolean(curEntry(delayKey)?.isProtected ?? true),
+                        };
+                      }
+
+                      const blockKey = `effects[${idx}].blockRateBonusPoints`;
+                      if (typeof eff.blockRateBonusPoints === 'number') {
+                        const cRaw = currentResolved?.scaledParameters[blockKey];
+                        const cNum = typeof cRaw === 'number' ? cRaw : eff.blockRateBonusPoints;
+                        return {
+                          current: `+${cNum} ${t.percentagePointsSuffix} Block Rate`,
+                          next: null,
+                          improved: false,
+                          protectedParam: Boolean(curEntry(blockKey)?.isProtected ?? true),
                         };
                       }
 
@@ -772,6 +916,16 @@ export default function SkillUpgradeModal({
                             </div>
                           );
                         })()}
+                        {eff.selfReviveRules && (
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px]">
+                            <span className="text-[#9299A6]">
+                              Self-Revive Only ({t.protectedUnchangedLabel})
+                            </span>
+                            <span className="tabular-nums text-[#D4B477]">
+                              {eff.selfReviveRules.maxActivationsPerBattle}×/Battle
+                            </span>
+                          </div>
+                        )}
                         {eff.activationCondition && (
                           <div className="mt-0.5 text-[9px] text-[#D4B477]/85">
                             {t.condition}: {eff.activationCondition}
@@ -804,10 +958,17 @@ export default function SkillUpgradeModal({
                         projCs?.maxStackCombinedValue ?? curCs.maxStackCombinedValue;
                       const isBleedPerTick =
                         curCs.unit === 'ATK_PERCENT_PER_STACK_PER_TICK';
+                      const isRecipientMaxHp =
+                        curCs.unit === 'RECIPIENT_MAX_HP_PERCENT';
                       const fmtVal = (v: number) =>
                         isBleedPerTick
                           ? `${v}% ATK / ${t.stackUnitLabel} / ${curCs.tickIntervalSeconds ?? 2}${t.secondsSuffix}`
-                          : `+${v} ${t.percentagePointsSuffix}`;
+                          : isRecipientMaxHp
+                            ? `${formatScaledPercentage(v)} ${t.recipientMaxHpLabel}`
+                            : `+${v} ${t.percentagePointsSuffix}`;
+                      const hasReplacedBase =
+                        typeof curCs.awakenedBaseValue === 'number' &&
+                        curCs.awakenedBaseValue !== curCs.baseValue;
                       return (
                         <div key={curCs.parameterKey} className="mt-0.5 space-y-0.5">
                           <div className="flex items-center justify-between gap-2">
@@ -826,8 +987,9 @@ export default function SkillUpgradeModal({
                               ) : (
                                 <span
                                   className={
-                                    curCs.levelScaledBonus > curCs.baseValue ||
-                                    curCs.awakeningBonus > 0
+                                    curCs.levelScaledBonus > (curCs.awakenedBaseValue ?? curCs.baseValue) ||
+                                    curCs.awakeningBonus > 0 ||
+                                    hasReplacedBase
                                       ? 'text-[#22C55E]'
                                       : 'text-[#E8E9ED]'
                                   }
@@ -841,6 +1003,15 @@ export default function SkillUpgradeModal({
                             {t.condition}:{' '}
                             {lang === 'th' ? curCs.conditionLabelTh : curCs.conditionLabelEn}
                           </div>
+                          {hasReplacedBase && (
+                            <div className="text-[#D4B477]/90 tabular-nums">
+                              {t.awakeningBaseLabel}:{' '}
+                              {formatScaledPercentage(curCs.awakenedBaseValue!)} (
+                              {t.includesAwakeningLabel}:{' '}
+                              {formatScaledPercentage(curCs.baseValue)} →{' '}
+                              {formatScaledPercentage(curCs.awakenedBaseValue!)})
+                            </div>
+                          )}
                           {hasMaxStacks && (
                             <div className="text-[#D4B477]/90 tabular-nums">
                               {t.maxStacks}: {curCs.resolvedMaxStacks} →{' '}
@@ -945,6 +1116,77 @@ export default function SkillUpgradeModal({
                         activePerStackFactor !== null &&
                         condMaxStacks !== null;
 
+                      const condDmgBonusFrac =
+                        typeof cond.effectParameters.conditionalDamageBonusFraction === 'number'
+                          ? cond.effectParameters.conditionalDamageBonusFraction
+                          : null;
+                      const activeCondDmgBonusFrac = (() => {
+                        const override = currentResolved.conditionalEffects.find(
+                          (c) => typeof c.effectParameters.conditionalDamageBonusFraction === 'number'
+                        );
+                        if (typeof override?.effectParameters.conditionalDamageBonusFraction === 'number') {
+                          return override.effectParameters.conditionalDamageBonusFraction;
+                        }
+                        return (
+                          currentResolved.originalSkill.effects.find(
+                            (e) => typeof e.conditionalDamageBonusFraction === 'number'
+                          )?.conditionalDamageBonusFraction ?? null
+                        );
+                      })();
+                      const hasConditionalStatusDmg =
+                        condDmgBonusFrac !== null && curBase !== null && projBase !== null;
+                      const hasConditionalMaxStackStatusMult =
+                        directDmgMult !== null &&
+                        curBase !== null &&
+                        projBase !== null &&
+                        activePerStackFactor === null &&
+                        activeCondDmgBonusFrac !== null;
+
+                      const condShieldMult =
+                        typeof cond.effectParameters.shieldMultiplier === 'number'
+                          ? cond.effectParameters.shieldMultiplier
+                          : null;
+                      const shieldEffectIdx =
+                        condShieldMult !== null
+                          ? currentResolved.originalSkill.effects.findIndex(
+                              (e) => e.effectType === 'SHIELD'
+                            )
+                          : -1;
+                      const curShieldBase =
+                        shieldEffectIdx >= 0
+                          ? (() => {
+                              const raw =
+                                currentResolved.scaledParameters[
+                                  `effects[${shieldEffectIdx}].scalingMultiplier`
+                                ];
+                              if (typeof raw === 'number') return raw;
+                              return (
+                                currentResolved.originalSkill.effects[shieldEffectIdx]
+                                  ?.scalingMultiplier ?? null
+                              );
+                            })()
+                          : null;
+                      const projShieldBase =
+                        shieldEffectIdx >= 0
+                          ? (() => {
+                              const raw =
+                                projectedResolved?.scaledParameters[
+                                  `effects[${shieldEffectIdx}].scalingMultiplier`
+                                ];
+                              if (typeof raw === 'number') return raw;
+                              return curShieldBase;
+                            })()
+                          : null;
+                      const requiredShieldStacks =
+                        typeof cond.conditionParameters.requiredStackCount === 'number'
+                          ? cond.conditionParameters.requiredStackCount
+                          : 6;
+                      const hasConditionalShield = condShieldMult !== null;
+                      const hasConditionalMaxStackDirectMult =
+                        directDmgMult !== null &&
+                        activePerStackFactor === null &&
+                        activeCondDmgBonusFrac === null;
+
                       return (
                         <div key={cond.awakeningId} className="text-[#E8E9ED]/85">
                           <span>
@@ -994,6 +1236,35 @@ export default function SkillUpgradeModal({
                           )}
                           {!hasConditionalHeal &&
                             !hasConditionalPerStack &&
+                            hasConditionalStatusDmg && (
+                              <span className="ml-1 tabular-nums text-[#9299A6]">
+                                (+{Math.round(condDmgBonusFrac * 100)}% vs SPD Down ·{' '}
+                                {projBase > curBase ? (
+                                  <>
+                                    {formatMultiplierAsPercent(
+                                      curBase * (1 + condDmgBonusFrac),
+                                      2
+                                    )}{' '}
+                                    →{' '}
+                                    <span className="text-[#22C55E]">
+                                      {formatMultiplierAsPercent(
+                                        projBase * (1 + condDmgBonusFrac),
+                                        2
+                                      )}
+                                    </span>
+                                  </>
+                                ) : (
+                                  formatMultiplierAsPercent(
+                                    curBase * (1 + condDmgBonusFrac),
+                                    2
+                                  )
+                                )}
+                                )
+                              </span>
+                            )}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            !hasConditionalStatusDmg &&
                             hasConditionalMaxStackMult && (
                               <span className="ml-1 tabular-nums text-[#9299A6]">
                                 (×{directDmgMult} ·{' '}
@@ -1028,7 +1299,140 @@ export default function SkillUpgradeModal({
                             )}
                           {!hasConditionalHeal &&
                             !hasConditionalPerStack &&
+                            !hasConditionalStatusDmg &&
                             !hasConditionalMaxStackMult &&
+                            hasConditionalMaxStackStatusMult && (
+                              <span className="ml-1 tabular-nums text-[#9299A6]">
+                                (×{directDmgMult} ·{' '}
+                                {projBase > curBase ? (
+                                  <>
+                                    {formatMultiplierAsPercent(
+                                      curBase *
+                                        (1 + activeCondDmgBonusFrac) *
+                                        directDmgMult,
+                                      2
+                                    )}{' '}
+                                    →{' '}
+                                    <span className="text-[#22C55E]">
+                                      {formatMultiplierAsPercent(
+                                        projBase *
+                                          (1 + activeCondDmgBonusFrac) *
+                                          directDmgMult,
+                                        2
+                                      )}
+                                    </span>
+                                  </>
+                                ) : (
+                                  formatMultiplierAsPercent(
+                                    curBase *
+                                      (1 + activeCondDmgBonusFrac) *
+                                      directDmgMult,
+                                    2
+                                  )
+                                )}{' '}
+                                @6 Stacks)
+                              </span>
+                            )}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            !hasConditionalStatusDmg &&
+                            !hasConditionalMaxStackMult &&
+                            !hasConditionalMaxStackStatusMult &&
+                            hasConditionalShield && (
+                              <span className="ml-1 tabular-nums text-[#9299A6]">
+                                (×{condShieldMult}
+                                {curShieldBase !== null && projShieldBase !== null ? (
+                                  <>
+                                    {' · '}
+                                    {projShieldBase > curShieldBase ? (
+                                      <>
+                                        {formatMultiplierAsPercent(
+                                          curShieldBase * condShieldMult,
+                                          2
+                                        )}{' '}
+                                        →{' '}
+                                        <span className="text-[#22C55E]">
+                                          {formatMultiplierAsPercent(
+                                            projShieldBase * condShieldMult,
+                                            2
+                                          )}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      formatMultiplierAsPercent(
+                                        curShieldBase * condShieldMult,
+                                        2
+                                      )
+                                    )}{' '}
+                                    {t.casterMaxHpLabel} @{requiredShieldStacks} Stacks
+                                  </>
+                                ) : (
+                                  ` Shields @${requiredShieldStacks} Stacks`
+                                )}
+                                )
+                              </span>
+                            )}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            !hasConditionalStatusDmg &&
+                            !hasConditionalMaxStackMult &&
+                            !hasConditionalMaxStackStatusMult &&
+                            !hasConditionalShield &&
+                            hasConditionalMaxStackDirectMult && (() => {
+                              const reqStacks =
+                                typeof cond.conditionParameters.requiredStackCount === 'number'
+                                  ? cond.conditionParameters.requiredStackCount
+                                  : 6;
+                              const eff0 = currentResolved.originalSkill.effects[0];
+                              const additivePerStack =
+                                eff0?.conditionalMultiplierMode === 'ADDITIVE_TO_BASE_COEFFICIENT' &&
+                                typeof eff0.perStackScalingMultiplier === 'number'
+                                  ? eff0.perStackScalingMultiplier
+                                  : 0;
+                              const decimals = additivePerStack > 0 ? 3 : 2;
+                              return (
+                                <span className="ml-1 tabular-nums text-[#9299A6]">
+                                  (×{directDmgMult}
+                                  {curBase !== null && projBase !== null ? (
+                                    <>
+                                      {' · '}
+                                      {projBase > curBase ? (
+                                        <>
+                                          {formatMultiplierAsPercent(
+                                            (curBase + additivePerStack * reqStacks) * directDmgMult,
+                                            decimals
+                                          )}{' '}
+                                          →{' '}
+                                          <span className="text-[#22C55E]">
+                                            {formatMultiplierAsPercent(
+                                              (projBase + additivePerStack * reqStacks) *
+                                                directDmgMult,
+                                              decimals
+                                            )}
+                                          </span>
+                                        </>
+                                      ) : (
+                                        formatMultiplierAsPercent(
+                                          (curBase + additivePerStack * reqStacks) * directDmgMult,
+                                          decimals
+                                        )
+                                      )}{' '}
+                                      {eff0?.scalingStat ?? 'DEF'} @{reqStacks} Stacks
+                                    </>
+                                  ) : (
+                                    ` Direct DMG @${reqStacks} Stacks`
+                                  )}
+                                  )
+                                </span>
+                              );
+                            })()}
+                          {!hasConditionalHeal &&
+                            !hasConditionalPerStack &&
+                            !hasConditionalStatusDmg &&
+                            !hasConditionalMaxStackMult &&
+                            !hasConditionalMaxStackStatusMult &&
+                            !hasConditionalShield &&
+                            !hasConditionalMaxStackDirectMult &&
                             cond.displayComparison[0] && (
                               <span className="ml-1 text-[#9299A6]">
                                 ({cond.displayComparison[0].awakened})
@@ -1114,6 +1518,7 @@ export default function SkillUpgradeModal({
                         itemId={row.id}
                         alt={row.name}
                         className="h-6 w-6 shrink-0"
+                        showTooltip
                       />
                       <span className="truncate text-[11px] font-medium text-[#E8E9ED]">
                         {row.name}
@@ -1136,6 +1541,7 @@ export default function SkillUpgradeModal({
                       itemId={GOLD_ITEM_ID}
                       alt={t.goldLabel}
                       className="h-6 w-6 shrink-0"
+                      showTooltip
                     />
                     <span className="truncate text-[11px] font-medium text-[#E8E9ED]">
                       {t.requiredGold}
