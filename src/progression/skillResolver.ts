@@ -1,0 +1,1001 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * PIXEL RIDER HEROES — Phase 03.5.4-D0
+ * Centralized Skill Resolver (Shared Read-Only Resolution & Scaling Pipeline).
+ *
+ * Resolution Order:
+ *  1. Original Skill Definition (`SKILL_BY_ID` / base Rider skills — immutable)
+ *  2. Compatible Form-specific Skill Overrides (`resolveRiderSkills`)
+ *  3. Eligible Star Awakening Parameter Overrides (ascending star order, cumulative, replaced once)
+ *  4. Skill Level Scaling (linear formula, explicitly mapped & non-protected parameters only)
+ *  5. Resolved Skill Parameters (never persisted, zero side effects)
+ *
+ * Strict scope guarantees (Phase 03.5.4-D0):
+ *  - ZERO production per-skill scaling mappings registered (`SKILL_SCALING_PARAMETER_REGISTRY` is empty).
+ *    Individual mappings for all 80 skills are deferred to Phase 03.5.4-D1–D4.
+ *  - Reuses `HYBRID_SKILL_SCALING_CONFIG` and `isParameterProtectedFromSkillScaling` from `./skillLevel`
+ *    (zero duplicated growth tables).
+ *  - Reuses `AWAKENING_REGISTRY`, `getAwakeningAbilitiesForRider`, `getAwakeningTargetSkillIds`,
+ *    and `resolveAwakeningParameters` from `./awakeningDatabase` (zero mutation; PvE default keeps
+ *    optional PvP overrides inactive).
+ *  - Conditional Awakening effects remain strictly separate in `conditionalEffects[]`.
+ *  - ZERO combat execution, ZERO trigger evaluation, ZERO save mutation, ZERO resource consumption.
+ */
+
+import {
+  RIDER_BY_ID,
+  RIDER_FORMS,
+  getRiderBaseForm,
+  getRiderById,
+  normalizeStarLevelValue,
+  resolveRiderSkills,
+} from '../riderDatabase';
+import type {
+  PlayerRosterSaveData,
+  RiderFormDefinition,
+} from '../riderDatabase';
+import { BATCH_01_SKILL_IDS, SKILL_BY_ID } from '../skillDatabase';
+import type {
+  SkillDefinition,
+  SkillEffectDefinition,
+  SkillSlotKey,
+  SkillType,
+} from '../skillDatabase';
+import {
+  AWAKENING_REGISTRY,
+  getAwakeningAbilitiesForRider,
+  getAwakeningTargetSkillIds,
+  resolveAwakeningParameters,
+} from './awakeningDatabase';
+import type {
+  AwakeningAbilityDefinition,
+  AwakeningGameMode,
+  AwakeningImplementationStatus,
+  AwakeningParameterMap,
+  AwakeningResolutionMode,
+  AwakeningValueDelta,
+} from './awakeningDatabase';
+import {
+  DEFAULT_SKILL_LEVEL,
+  HYBRID_SKILL_SCALING_CONFIG,
+  MAX_SKILL_LEVEL,
+  SKILL_LEVEL_SLOTS,
+  SLOT_TO_SKILL_TYPE,
+  isParameterProtectedFromSkillScaling,
+  isValidSkillLevel,
+} from './skillLevel';
+
+// =============================================================================
+// EXPLICIT PARAMETER MAPPING SCHEMA (EMPTY IN D0; POPULATED IN D1–D4)
+// =============================================================================
+
+export type ScalableParameterCategory =
+  | 'ATK_DAMAGE_MULTIPLIER'
+  | 'DEF_DAMAGE_MULTIPLIER'
+  | 'HEALING_AMOUNT'
+  | 'SHIELD_AMOUNT'
+  | 'PASSIVE_STAT_BONUS'
+  | 'PASSIVE_DAMAGE_BONUS'
+  | 'BUFF_DEBUFF_STRENGTH';
+
+export type SkillParameterMappingStatus =
+  | 'PENDING'
+  | 'MAPPED'
+  | 'LOCKED_NON_SCALABLE';
+
+export interface SkillParameterMapping {
+  readonly skillId: string;
+  /** Stable parameter reference key (e.g. 'effects[0].scalingMultiplier'). */
+  readonly parameterKey: string;
+  /** Must be explicitly true to allow Skill Level Scaling. */
+  readonly scalable: boolean;
+  readonly category: ScalableParameterCategory;
+  /** Default linear growth rate sourced from HYBRID_SKILL_SCALING_CONFIG. */
+  readonly defaultGrowthRate: number;
+  /** Optional explicit growth-rate override (still blocked for protected parameters). */
+  readonly growthRateOverride?: number;
+  /** Optional explicit lower/upper bounds applied after linear scaling. */
+  readonly minValue?: number;
+  readonly maxValue?: number;
+  readonly mappingStatus: SkillParameterMappingStatus;
+}
+
+export type SkillScalingParameterRegistry = Readonly<
+  Record<string, readonly SkillParameterMapping[]>
+>;
+
+const GROWTH_RATES = HYBRID_SKILL_SCALING_CONFIG.growthRatePerLevelAboveBase;
+
+function createMapping(
+  skillId: string,
+  parameterKey: string,
+  category: ScalableParameterCategory,
+  slotKey: SkillSlotKey
+): SkillParameterMapping {
+  return Object.freeze({
+    skillId,
+    parameterKey,
+    scalable: true,
+    category,
+    defaultGrowthRate: GROWTH_RATES[slotKey],
+    mappingStatus: 'MAPPED' as const,
+  });
+}
+
+/**
+ * Centralized registry of explicit per-skill scalable parameter mappings.
+ *
+ * Cumulative registered skills: 8 / 80
+ *  - Phase 03.5.4-D1.1 (Batch 01 / Part 01): Kuuga (4) + Agito (4) = 8 unique skills
+ */
+export const SKILL_SCALING_PARAMETER_REGISTRY: SkillScalingParameterRegistry =
+  Object.freeze({
+    // 01. KAMEN RIDER KUUGA
+    [BATCH_01_SKILL_IDS.kuuga.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.kuuga.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.kuuga.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.kuuga.activeSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.kuuga.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.kuuga.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.kuuga.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.kuuga.passiveSkill,
+        'effects[0].flatValue',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+
+    // 02. KAMEN RIDER AGITO
+    [BATCH_01_SKILL_IDS.agito.basicAttack]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.agito.basicAttack,
+        'effects[0].scalingMultiplier',
+        'ATK_DAMAGE_MULTIPLIER',
+        'basicAttack'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.agito.activeSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.agito.activeSkill,
+        'effects[0].scalingMultiplier',
+        'SHIELD_AMOUNT',
+        'activeSkill'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.agito.ultimateSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.agito.ultimateSkill,
+        'effects[0].scalingMultiplier',
+        'DEF_DAMAGE_MULTIPLIER',
+        'ultimateSkill'
+      ),
+    ]),
+    [BATCH_01_SKILL_IDS.agito.passiveSkill]: Object.freeze([
+      createMapping(
+        BATCH_01_SKILL_IDS.agito.passiveSkill,
+        'effects[0].flatValue',
+        'PASSIVE_STAT_BONUS',
+        'passiveSkill'
+      ),
+    ]),
+  });
+
+export function getRegisteredScaledSkillIds(
+  registry: SkillScalingParameterRegistry = SKILL_SCALING_PARAMETER_REGISTRY
+): readonly string[] {
+  return Object.keys(registry);
+}
+
+// =============================================================================
+// PROTECTED PARAMETER ENFORCEMENT (EXTENDS skillLevel.ts)
+// =============================================================================
+
+const ADDITIONAL_PROTECTED_LEAF_KEYS: ReadonlySet<string> = new Set([
+  'internalCooldownSeconds',
+  'durationLabel',
+  'baseChance',
+  'maxStacks',
+  'maxStacksPerAbilityExecution',
+  'selfReviveRules',
+  'deathPreventionRules',
+  'targetType',
+  'secondaryTargetType',
+  'maximumActivations',
+  'passiveTrigger',
+  'triggerType',
+  'activationConditions',
+  'conditionParameters',
+  'consumesStacks',
+  'doesNotConsumeTargetStatus',
+  'spdBonusFraction',
+  'effectApplicationChance',
+]);
+
+const REPLACEMENT_RESOLUTION_MODES: ReadonlySet<AwakeningResolutionMode> = new Set([
+  'SKILL_PARAM_REPLACEMENT',
+  'STATUS_CHANCE_REPLACEMENT',
+  'STATUS_DURATION_REPLACEMENT',
+  'STACK_LIMIT_REPLACEMENT',
+  'AURA_PARAM_REPLACEMENT',
+]);
+
+/** Leaf keys in Awakening `effectParameters` that represent real canonical skill fields. */
+const OVERRIDABLE_EFFECT_KEYS: ReadonlySet<string> = new Set([
+  'scalingMultiplier',
+  'flatValue',
+  'activationProbability',
+  'durationSeconds',
+  'stackLimit',
+  'bonusCritRatePoints',
+  'defIgnorePercent',
+  'actionAdvanceFraction',
+  'actionDelayFraction',
+  'cooldownReductionSeconds',
+  'healingBonusPoints',
+  'damageDealtBonusPoints',
+  'effectHitRateBonusPoints',
+  'effectResistanceBonusPoints',
+  'blockRateBonusPoints',
+  'cleanseCount',
+  'conditionalDamageBonusFraction',
+  'perStackScalingMultiplier',
+  'perStackDefBonusPoints',
+  'perStackSpdBonusPoints',
+  'perStackDamageReductionPoints',
+  'bonusCritDamagePointsPerStack',
+  'cooldownSeconds',
+]);
+
+/** Maps declarative Awakening parameter keys onto their canonical SkillEffectDefinition field. */
+const AWAKENING_PARAM_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  damageReductionPercent: 'flatValue',
+  defBonusPercent: 'flatValue',
+});
+
+function extractLeafParameterKey(parameterKey: string): string {
+  const dotIdx = parameterKey.lastIndexOf('.');
+  return dotIdx >= 0 ? parameterKey.slice(dotIdx + 1) : parameterKey;
+}
+
+function extractEffectIndex(parameterKey: string): number | null {
+  const match = /^effects\[(\d+)\]\./.exec(parameterKey);
+  if (!match) return null;
+  const idx = Number.parseInt(match[1], 10);
+  return Number.isInteger(idx) && idx >= 0 ? idx : null;
+}
+
+/**
+ * Checks whether a parameter reference (top-level or nested `effects[i].key`) is protected
+ * from automatic Skill Level Scaling. Reuses `isParameterProtectedFromSkillScaling` from
+ * `./skillLevel` and additionally enforces SPD_UP buff/debuff protection when effect context is known.
+ */
+export function isProtectedSkillParameter(
+  parameterKey: string,
+  effectContext?: SkillEffectDefinition | null
+): boolean {
+  const leaf = extractLeafParameterKey(parameterKey);
+  if (
+    isParameterProtectedFromSkillScaling(parameterKey) ||
+    isParameterProtectedFromSkillScaling(leaf) ||
+    ADDITIONAL_PROTECTED_LEAF_KEYS.has(leaf)
+  ) {
+    return true;
+  }
+  // Protect SPD Bonus strength even when encoded as `flatValue` on a SPD_UP / SLOW speed effect
+  if (
+    leaf === 'flatValue' &&
+    effectContext &&
+    (effectContext.statusEffectId === 'SPD_UP' ||
+      effectContext.statusEffectId === 'SLOW')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+// =============================================================================
+// LINEAR SCALING FORMULA & DISPLAY FORMATTING (REUSES skillLevel.ts RATES)
+// =============================================================================
+
+export function getDefaultGrowthRateForSlot(slotKey: SkillSlotKey): number {
+  return HYBRID_SKILL_SCALING_CONFIG.growthRatePerLevelAboveBase[slotKey];
+}
+
+/**
+ * Applies linear Skill Level Scaling without intermediate rounding:
+ *   Resolved Value = Awakened Value × [1 + Growth Rate × (Skill Level − 1)]
+ * Skill Level 1 always returns the exact awakened value.
+ */
+export function calculateLinearScaledValue(
+  awakenedValue: number,
+  growthRate: number,
+  skillLevel: number,
+  limits?: { minValue?: number; maxValue?: number }
+): number {
+  if (!Number.isFinite(awakenedValue) || !Number.isFinite(growthRate)) {
+    return awakenedValue;
+  }
+  const safeLevel = isValidSkillLevel(skillLevel)
+    ? Math.max(DEFAULT_SKILL_LEVEL, Math.min(MAX_SKILL_LEVEL, skillLevel))
+    : DEFAULT_SKILL_LEVEL;
+
+  let resolved =
+    safeLevel <= DEFAULT_SKILL_LEVEL
+      ? awakenedValue
+      : awakenedValue * (1 + growthRate * (safeLevel - 1));
+
+  if (typeof limits?.minValue === 'number' && Number.isFinite(limits.minValue)) {
+    resolved = Math.max(limits.minValue, resolved);
+  }
+  if (typeof limits?.maxValue === 'number' && Number.isFinite(limits.maxValue)) {
+    resolved = Math.min(limits.maxValue, resolved);
+  }
+  return resolved;
+}
+
+/**
+ * Formats a numeric percentage (e.g. `127`, `139.7`, `29.92`) cleanly for display
+ * without modifying the underlying full-precision calculation value.
+ */
+export function formatScaledPercentage(value: number, maxDecimals = 2): string {
+  if (!Number.isFinite(value)) return '0%';
+  const factor = 10 ** Math.max(0, Math.min(4, maxDecimals));
+  const rounded = Math.round((value + Number.EPSILON) * factor) / factor;
+  return `${rounded}%`;
+}
+
+/** Formats a decimal multiplier (e.g. `1.397`) as a percentage string (`139.7%`). */
+export function formatMultiplierAsPercent(multiplier: number, maxDecimals = 2): string {
+  return formatScaledPercentage(multiplier * 100, maxDecimals);
+}
+
+// =============================================================================
+// RESOLVED SKILL OUTPUT TYPES
+// =============================================================================
+
+export type ResolvedParameterValue = string | number | boolean | null;
+export type ResolvedParameterMap = Readonly<Record<string, ResolvedParameterValue>>;
+
+export type ResolvedParameterStatus =
+  | 'SCALED'
+  | 'AWAKENED_ONLY'
+  | 'PROTECTED'
+  | 'UNMAPPED'
+  | 'UNCHANGED';
+
+export interface ResolvedSkillParameterEntry {
+  readonly parameterKey: string;
+  readonly originalValue: ResolvedParameterValue;
+  readonly awakenedValue: ResolvedParameterValue;
+  readonly resolvedValue: ResolvedParameterValue;
+  readonly isProtected: boolean;
+  readonly hasAwakeningOverride: boolean;
+  readonly isScaled: boolean;
+  readonly hasLevelImprovement: boolean;
+  readonly scalingCategory: ScalableParameterCategory | null;
+  readonly growthRateApplied: number | null;
+  readonly status: ResolvedParameterStatus;
+}
+
+export interface AppliedAwakeningRecord {
+  readonly awakeningId: string;
+  readonly requiredStar: 1 | 2 | 3 | 4 | 5;
+  readonly displayName: string;
+  readonly description: string;
+  readonly resolutionMode: AwakeningResolutionMode | null;
+  readonly implementationStatus: AwakeningImplementationStatus;
+  readonly role: 'PARAMETER_OVERRIDE' | 'CONDITIONAL_EFFECT';
+  readonly replacedParameterKeys: readonly string[];
+  readonly overrideAppliedForMode: boolean;
+}
+
+export interface ResolvedConditionalAwakeningEffect {
+  readonly awakeningId: string;
+  readonly requiredStar: 1 | 2 | 3 | 4 | 5;
+  readonly displayName: string;
+  readonly description: string;
+  readonly awakeningCategory: AwakeningAbilityDefinition['awakeningCategory'];
+  readonly resolutionMode: AwakeningResolutionMode | null;
+  readonly triggerType: AwakeningAbilityDefinition['triggerType'];
+  readonly conditionParameters: AwakeningParameterMap;
+  readonly effectParameters: AwakeningParameterMap;
+  readonly displayComparison: readonly AwakeningValueDelta[];
+  readonly implementationStatus: AwakeningImplementationStatus;
+}
+
+export type SkillScalingMappingStatus = 'PENDING' | 'PARTIAL' | 'MAPPED';
+
+export interface ResolvedSkillData {
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly skillType: SkillType;
+  readonly slotKey: SkillSlotKey;
+  readonly collectibleId: string;
+  readonly baseRiderId: string;
+  readonly formId: string | null;
+  readonly inheritsFromParent: boolean;
+  readonly isIndependentVariant: boolean;
+  readonly skillLevel: number;
+  readonly starLevel: number;
+  readonly gameMode: AwakeningGameMode;
+  readonly growthRateForSlot: number;
+  readonly originalSkill: SkillDefinition;
+  readonly originalParameters: ResolvedParameterMap;
+  readonly awakenedParameters: ResolvedParameterMap;
+  readonly scaledParameters: ResolvedParameterMap;
+  readonly parameterEntries: readonly ResolvedSkillParameterEntry[];
+  readonly protectedParameters: ResolvedParameterMap;
+  readonly appliedAwakenings: readonly AppliedAwakeningRecord[];
+  readonly conditionalEffects: readonly ResolvedConditionalAwakeningEffect[];
+  readonly scalingMappingStatus: SkillScalingMappingStatus;
+  readonly combatImplementationStatus: 'BASE_ONLY' | 'AWAKENING_PENDING' | 'IMPLEMENTED';
+  readonly hasAnyAwakeningOverride: boolean;
+  readonly hasAnyConditionalEffect: boolean;
+  readonly hasAnyScalingImprovement: boolean;
+}
+
+export interface ResolveSkillOptions {
+  readonly formId?: string | null;
+  readonly starLevel?: number;
+  readonly skillLevel?: number;
+  readonly gameMode?: AwakeningGameMode;
+  /** Optional isolated Awakening registry override (defaults to AWAKENING_REGISTRY). */
+  readonly awakeningRegistry?: readonly AwakeningAbilityDefinition[];
+  /** Optional isolated scaling mapping fixture (defaults to SKILL_SCALING_PARAMETER_REGISTRY). */
+  readonly scalingMappings?: SkillScalingParameterRegistry;
+}
+
+// =============================================================================
+// INTERNAL EXTRACTION & AWAKENING MATCHING HELPERS
+// =============================================================================
+
+function extractOriginalSkillParameters(skill: SkillDefinition): Record<string, ResolvedParameterValue> {
+  const params: Record<string, ResolvedParameterValue> = {};
+
+  if (typeof skill.cooldownSeconds === 'number') {
+    params.cooldownSeconds = skill.cooldownSeconds;
+  }
+  if (typeof skill.initialCooldownSeconds === 'number') {
+    params.initialCooldownSeconds = skill.initialCooldownSeconds;
+  }
+  if (typeof skill.internalCooldownSeconds === 'number') {
+    params.internalCooldownSeconds = skill.internalCooldownSeconds;
+  }
+  if (typeof skill.maximumActivations === 'number') {
+    params.maximumActivations = skill.maximumActivations;
+  }
+  params.targetType = skill.targetType;
+  if (skill.secondaryTargetType) {
+    params.secondaryTargetType = skill.secondaryTargetType;
+  }
+  if (skill.passiveTrigger) {
+    params.passiveTrigger = skill.passiveTrigger;
+  }
+
+  skill.effects.forEach((eff, idx) => {
+    const prefix = `effects[${idx}].`;
+    const record = eff as unknown as Record<string, unknown>;
+    for (const key of OVERRIDABLE_EFFECT_KEYS) {
+      const value = record[key];
+      if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
+        params[`${prefix}${key}`] = value;
+      }
+    }
+    if (eff.statusEffectId) {
+      params[`${prefix}statusEffectId`] = eff.statusEffectId;
+    }
+    if (typeof eff.hitCount === 'number') {
+      params[`${prefix}hitCount`] = eff.hitCount;
+    }
+    if (typeof eff.scalingStat === 'string') {
+      params[`${prefix}scalingStat`] = eff.scalingStat;
+    }
+    if (eff.consumesStacks === true) {
+      params[`${prefix}consumesStacks`] = true;
+    }
+    if (eff.doesNotConsumeTargetStatus === true) {
+      params[`${prefix}doesNotConsumeTargetStatus`] = true;
+    }
+  });
+
+  return params;
+}
+
+function isConditionalAwakening(def: AwakeningAbilityDefinition): boolean {
+  if (def.awakeningCategory === 'CONDITIONAL_EFFECT') {
+    return true;
+  }
+  return (
+    def.resolutionMode !== undefined &&
+    !REPLACEMENT_RESOLUTION_MODES.has(def.resolutionMode)
+  );
+}
+
+function findMatchingEffectIndex(
+  skill: SkillDefinition,
+  def: AwakeningAbilityDefinition,
+  effParams: AwakeningParameterMap,
+  paramKey: string
+): number {
+  const statusId =
+    typeof effParams.statusEffectId === 'string' ? effParams.statusEffectId : null;
+
+  // 1. Match both effectType and statusEffectId
+  if (def.effectType && statusId) {
+    const exact = skill.effects.findIndex(
+      (eff) => eff.effectType === def.effectType && eff.statusEffectId === statusId
+    );
+    if (exact >= 0) return exact;
+  }
+
+  // 2. Match effectType and existing parameter key
+  if (def.effectType) {
+    const byTypeAndKey = skill.effects.findIndex(
+      (eff) =>
+        eff.effectType === def.effectType &&
+        paramKey in (eff as unknown as Record<string, unknown>)
+    );
+    if (byTypeAndKey >= 0) return byTypeAndKey;
+  }
+
+  // 3. Match statusEffectId
+  if (statusId) {
+    const byStatus = skill.effects.findIndex((eff) => eff.statusEffectId === statusId);
+    if (byStatus >= 0) return byStatus;
+  }
+
+  // 4. Match effectType alone
+  if (def.effectType) {
+    const byType = skill.effects.findIndex((eff) => eff.effectType === def.effectType);
+    if (byType >= 0) return byType;
+  }
+
+  // 5. Fallback to first effect that already defines paramKey
+  const byKey = skill.effects.findIndex(
+    (eff) => paramKey in (eff as unknown as Record<string, unknown>)
+  );
+  return byKey >= 0 ? byKey : -1;
+}
+
+function resolveStrictOwner(
+  riderId: string,
+  formId?: string | null
+): {
+  baseRiderId: string;
+  collectibleId: string;
+  form: RiderFormDefinition | null;
+  isIndependentVariant: boolean;
+  inheritsFromParent: boolean;
+} | null {
+  const baseRider = getRiderById(riderId);
+  if (!baseRider) {
+    return null;
+  }
+  let form: RiderFormDefinition | null = null;
+  if (formId !== undefined && formId !== null && formId !== '') {
+    form =
+      RIDER_FORMS.find(
+        (entry) => entry.formId === formId && entry.parentRiderId === baseRider.id
+      ) ?? null;
+    if (!form) {
+      return null;
+    }
+  } else {
+    form = getRiderBaseForm(baseRider.id) ?? null;
+  }
+
+  if (
+    form?.formType === 'INDEPENDENT_VARIANT' &&
+    form.independentRiderId &&
+    RIDER_BY_ID[form.independentRiderId]
+  ) {
+    return {
+      baseRiderId: baseRider.id,
+      collectibleId: form.independentRiderId,
+      form,
+      isIndependentVariant: true,
+      inheritsFromParent: false,
+    };
+  }
+
+  return {
+    baseRiderId: baseRider.id,
+    collectibleId: baseRider.id,
+    form,
+    isIndependentVariant: false,
+    inheritsFromParent: form?.formType === 'UNLOCKABLE_FORM',
+  };
+}
+
+// =============================================================================
+// CORE CENTRALIZED SKILL RESOLVER
+// =============================================================================
+
+/**
+ * Resolves a single skill deterministically without mutating any database record,
+ * save data, or inventory state.
+ *
+ * Strictly executes:
+ *  1. Original Skill Definition
+ *  2. Compatible Form-specific Skill Override
+ *  3. Eligible Star Awakening Parameter Overrides (ascending star order, replaced once)
+ *  4. Explicit Skill Level Scaling (linear; protected parameters locked)
+ *  5. Structured Resolved Skill Output
+ */
+export function resolveSkill(
+  riderId: string,
+  slotKey: SkillSlotKey,
+  options?: ResolveSkillOptions
+): ResolvedSkillData | null {
+  if (!SKILL_LEVEL_SLOTS.includes(slotKey)) {
+    return null;
+  }
+  const owner = resolveStrictOwner(riderId, options?.formId);
+  if (!owner) {
+    return null;
+  }
+  const baseRiderDef = RIDER_BY_ID[owner.baseRiderId];
+  if (!baseRiderDef) {
+    return null;
+  }
+
+  // Step 1 & 2: Original Skill Definition + Compatible Form-specific Skill Override
+  const resolvedSkills = resolveRiderSkills(baseRiderDef, owner.form);
+  const slotSkill = resolvedSkills[slotKey];
+  if (!slotSkill) {
+    return null;
+  }
+  const skill: SkillDefinition = SKILL_BY_ID[slotSkill.skillId] ?? slotSkill;
+
+  const safeStar = normalizeStarLevelValue(options?.starLevel ?? 0);
+  const safeLevel = isValidSkillLevel(options?.skillLevel)
+    ? options!.skillLevel
+    : DEFAULT_SKILL_LEVEL;
+  const gameMode: AwakeningGameMode = options?.gameMode ?? 'pve';
+  const growthRateForSlot = getDefaultGrowthRateForSlot(slotKey);
+
+  // Extract immutable baseline parameter map
+  const originalParameters = extractOriginalSkillParameters(skill);
+  const awakenedParameters: Record<string, ResolvedParameterValue> = {
+    ...originalParameters,
+  };
+
+  // Step 3: Eligible Star Awakening Parameter Overrides (ascending star order, deduped)
+  const registry = options?.awakeningRegistry ?? AWAKENING_REGISTRY;
+  const eligibleFormId = owner.form?.formId ?? null;
+  const candidateDefs = getAwakeningAbilitiesForRider(
+    owner.collectibleId,
+    registry,
+    eligibleFormId
+  )
+    .filter(
+      (def) =>
+        def.requiredStar <= safeStar &&
+        getAwakeningTargetSkillIds(def).includes(skill.skillId)
+    )
+    .slice()
+    .sort((a, b) => a.requiredStar - b.requiredStar || a.awakeningTier - b.awakeningTier);
+
+  const seenAwakeningIds = new Set<string>();
+  const appliedAwakenings: AppliedAwakeningRecord[] = [];
+  const conditionalEffects: ResolvedConditionalAwakeningEffect[] = [];
+
+  for (const def of candidateDefs) {
+    if (seenAwakeningIds.has(def.awakeningId)) {
+      continue;
+    }
+    seenAwakeningIds.add(def.awakeningId);
+
+    const resolvedParams = resolveAwakeningParameters(def, gameMode);
+
+    if (isConditionalAwakening(def)) {
+      // If a CONDITIONAL_STAT_MODIFIER explicitly replaces an existing APPLY_BUFF stat parameter
+      // (e.g. Agito ★3 Evolution of Light DEF bonus 25% -> 35% while HP < 50%), apply the base
+      // replacement for downstream scaling while STILL keeping it recorded in `conditionalEffects`
+      // so its activation condition is never treated as unconditional.
+      const conditionalReplacedKeys: string[] = [];
+      if (
+        def.resolutionMode === 'CONDITIONAL_STAT_MODIFIER' &&
+        def.effectType === 'APPLY_BUFF'
+      ) {
+        for (const [rawKey, rawValue] of Object.entries(resolvedParams.effectParameters)) {
+          const canonicalKey = AWAKENING_PARAM_ALIASES[rawKey] ?? rawKey;
+          if (!OVERRIDABLE_EFFECT_KEYS.has(canonicalKey) || rawValue === undefined) {
+            continue;
+          }
+          const effectIdx = findMatchingEffectIndex(
+            skill,
+            def,
+            resolvedParams.effectParameters,
+            canonicalKey
+          );
+          if (effectIdx >= 0) {
+            const fullKey = `effects[${effectIdx}].${canonicalKey}`;
+            if (fullKey in originalParameters) {
+              awakenedParameters[fullKey] = rawValue;
+              conditionalReplacedKeys.push(fullKey);
+            }
+          }
+        }
+      }
+
+      conditionalEffects.push(
+        Object.freeze({
+          awakeningId: def.awakeningId,
+          requiredStar: def.requiredStar,
+          displayName: def.displayName,
+          description: def.description,
+          awakeningCategory: def.awakeningCategory,
+          resolutionMode: def.resolutionMode ?? null,
+          triggerType: def.triggerType ?? null,
+          conditionParameters: resolvedParams.conditionParameters,
+          effectParameters: resolvedParams.effectParameters,
+          displayComparison: def.displayComparison ?? Object.freeze([]),
+          implementationStatus: def.implementationStatus,
+        })
+      );
+      appliedAwakenings.push(
+        Object.freeze({
+          awakeningId: def.awakeningId,
+          requiredStar: def.requiredStar,
+          displayName: def.displayName,
+          description: def.description,
+          resolutionMode: def.resolutionMode ?? null,
+          implementationStatus: def.implementationStatus,
+          role: 'CONDITIONAL_EFFECT',
+          replacedParameterKeys: Object.freeze(conditionalReplacedKeys),
+          overrideAppliedForMode: resolvedParams.overrideApplied,
+        })
+      );
+      continue;
+    }
+
+    // Apply unconditional parameter replacements ONCE per parameter key
+    const replacedKeys: string[] = [];
+    for (const [rawKey, rawValue] of Object.entries(resolvedParams.effectParameters)) {
+      const canonicalKey = AWAKENING_PARAM_ALIASES[rawKey] ?? rawKey;
+      if (!OVERRIDABLE_EFFECT_KEYS.has(canonicalKey) || rawValue === undefined) {
+        continue;
+      }
+      if (canonicalKey === 'cooldownSeconds') {
+        awakenedParameters.cooldownSeconds = rawValue;
+        replacedKeys.push('cooldownSeconds');
+        continue;
+      }
+      const effectIdx = findMatchingEffectIndex(
+        skill,
+        def,
+        resolvedParams.effectParameters,
+        canonicalKey
+      );
+      if (effectIdx >= 0) {
+        const fullKey = `effects[${effectIdx}].${canonicalKey}`;
+        awakenedParameters[fullKey] = rawValue;
+        replacedKeys.push(fullKey);
+      }
+    }
+
+    appliedAwakenings.push(
+      Object.freeze({
+        awakeningId: def.awakeningId,
+        requiredStar: def.requiredStar,
+        displayName: def.displayName,
+        description: def.description,
+        resolutionMode: def.resolutionMode ?? null,
+        implementationStatus: def.implementationStatus,
+        role: 'PARAMETER_OVERRIDE',
+        replacedParameterKeys: Object.freeze(replacedKeys),
+        overrideAppliedForMode: resolvedParams.overrideApplied,
+      })
+    );
+  }
+
+  // Step 4: Skill Level Scaling (explicitly mapped & non-protected parameters ONLY)
+  const scalingRegistry = options?.scalingMappings ?? SKILL_SCALING_PARAMETER_REGISTRY;
+  const skillMappings = scalingRegistry[skill.skillId] ?? [];
+  const mappingByKey = new Map<string, SkillParameterMapping>();
+  for (const mapping of skillMappings) {
+    mappingByKey.set(mapping.parameterKey, mapping);
+  }
+
+  const scaledParameters: Record<string, ResolvedParameterValue> = {
+    ...awakenedParameters,
+  };
+  const protectedParameters: Record<string, ResolvedParameterValue> = {};
+  const parameterEntries: ResolvedSkillParameterEntry[] = [];
+
+  let scaledCandidateCount = 0;
+  let mappedEligibleCount = 0;
+  let hasAnyScalingImprovement = false;
+  let hasAnyAwakeningOverride = false;
+
+  const allKeys = Object.keys(awakenedParameters);
+  for (const key of allKeys) {
+    const originalValue = key in originalParameters ? originalParameters[key] : null;
+    const awakenedValue = awakenedParameters[key];
+    const effectIdx = extractEffectIndex(key);
+    const effectContext = effectIdx !== null ? skill.effects[effectIdx] ?? null : null;
+    const isProtected = isProtectedSkillParameter(key, effectContext);
+    const hasAwakeningOverride = originalValue !== awakenedValue;
+    if (hasAwakeningOverride) {
+      hasAnyAwakeningOverride = true;
+    }
+
+    if (isProtected) {
+      protectedParameters[key] = awakenedValue;
+    }
+
+    const mapping = mappingByKey.get(key) ?? null;
+    let resolvedValue: ResolvedParameterValue = awakenedValue;
+    let isScaled = false;
+    let growthRateApplied: number | null = null;
+    let status: ResolvedSkillParameterEntry['status'] = hasAwakeningOverride
+      ? 'AWAKENED_ONLY'
+      : 'UNCHANGED';
+
+    if (isProtected) {
+      status = 'PROTECTED';
+    } else if (
+      mapping &&
+      mapping.scalable &&
+      mapping.mappingStatus === 'MAPPED' &&
+      typeof awakenedValue === 'number'
+    ) {
+      mappedEligibleCount += 1;
+      scaledCandidateCount += 1;
+      const rate =
+        typeof mapping.growthRateOverride === 'number' &&
+        Number.isFinite(mapping.growthRateOverride)
+          ? mapping.growthRateOverride
+          : Number.isFinite(mapping.defaultGrowthRate)
+            ? mapping.defaultGrowthRate
+            : growthRateForSlot;
+      resolvedValue = calculateLinearScaledValue(awakenedValue, rate, safeLevel, {
+        minValue: mapping.minValue,
+        maxValue: mapping.maxValue,
+      });
+      scaledParameters[key] = resolvedValue;
+      isScaled = true;
+      growthRateApplied = rate;
+      status = 'SCALED';
+      if (resolvedValue !== awakenedValue) {
+        hasAnyScalingImprovement = true;
+      }
+    } else if (mapping && mapping.mappingStatus === 'LOCKED_NON_SCALABLE') {
+      status = 'UNCHANGED';
+    } else if (typeof awakenedValue === 'number') {
+      status = hasAwakeningOverride ? 'AWAKENED_ONLY' : 'UNMAPPED';
+    }
+
+    parameterEntries.push(
+      Object.freeze({
+        parameterKey: key,
+        originalValue,
+        awakenedValue,
+        resolvedValue,
+        isProtected,
+        hasAwakeningOverride,
+        isScaled,
+        hasLevelImprovement:
+          typeof awakenedValue === 'number' &&
+          typeof resolvedValue === 'number' &&
+          resolvedValue > awakenedValue,
+        scalingCategory: mapping?.category ?? null,
+        growthRateApplied,
+        status,
+      })
+    );
+  }
+
+  const scalingMappingStatus: SkillScalingMappingStatus =
+    skillMappings.length === 0
+      ? 'PENDING'
+      : mappedEligibleCount > 0 && scaledCandidateCount >= skillMappings.filter((m) => m.scalable).length
+        ? 'MAPPED'
+        : 'PARTIAL';
+
+  const hasPendingAwakening = appliedAwakenings.some(
+    (entry) => entry.implementationStatus !== 'IMPLEMENTED'
+  );
+  const combatImplementationStatus: ResolvedSkillData['combatImplementationStatus'] =
+    appliedAwakenings.length === 0
+      ? 'BASE_ONLY'
+      : hasPendingAwakening
+        ? 'AWAKENING_PENDING'
+        : 'IMPLEMENTED';
+
+  return Object.freeze({
+    skillId: skill.skillId,
+    skillName: skill.skillName,
+    skillType: skill.skillType ?? SLOT_TO_SKILL_TYPE[slotKey],
+    slotKey,
+    collectibleId: owner.collectibleId,
+    baseRiderId: owner.baseRiderId,
+    formId: owner.form?.formId ?? null,
+    inheritsFromParent: owner.inheritsFromParent,
+    isIndependentVariant: owner.isIndependentVariant,
+    skillLevel: safeLevel,
+    starLevel: safeStar,
+    gameMode,
+    growthRateForSlot,
+    originalSkill: skill,
+    originalParameters: Object.freeze(originalParameters),
+    awakenedParameters: Object.freeze(awakenedParameters),
+    scaledParameters: Object.freeze(scaledParameters),
+    parameterEntries: Object.freeze(parameterEntries),
+    protectedParameters: Object.freeze(protectedParameters),
+    appliedAwakenings: Object.freeze(appliedAwakenings),
+    conditionalEffects: Object.freeze(conditionalEffects),
+    scalingMappingStatus,
+    combatImplementationStatus,
+    hasAnyAwakeningOverride,
+    hasAnyConditionalEffect: conditionalEffects.length > 0,
+    hasAnyScalingImprovement,
+  });
+}
+
+/**
+ * Convenience wrapper resolving a skill directly from a player's roster save data.
+ * Uses the authoritative collectible (parent for Hybrid Forms, independentRiderId for Variants).
+ * Supports overriding `skillLevel` for read-only Upgrade Previews without mutating save data.
+ */
+export function resolveSkillForRoster(
+  roster: PlayerRosterSaveData,
+  riderId: string,
+  slotKey: SkillSlotKey,
+  options?: ResolveSkillOptions
+): ResolvedSkillData | null {
+  const owner = resolveStrictOwner(riderId, options?.formId);
+  if (!owner) {
+    return null;
+  }
+  const record = roster.ownedRiders[owner.collectibleId];
+  const isOwned = record?.ownershipStatus === 'OWNED';
+
+  const derivedStar =
+    options?.starLevel !== undefined
+      ? normalizeStarLevelValue(options.starLevel)
+      : isOwned
+        ? normalizeStarLevelValue(record.starLevel ?? 0)
+        : 0;
+
+  const storedSlotLevel = isOwned ? record.skillLevels?.[slotKey] : undefined;
+  const derivedSkillLevel =
+    options?.skillLevel !== undefined
+      ? isValidSkillLevel(options.skillLevel)
+        ? options.skillLevel
+        : DEFAULT_SKILL_LEVEL
+      : isValidSkillLevel(storedSlotLevel)
+        ? storedSlotLevel
+        : DEFAULT_SKILL_LEVEL;
+
+  return resolveSkill(riderId, slotKey, {
+    ...options,
+    formId: options?.formId ?? null,
+    starLevel: derivedStar,
+    skillLevel: derivedSkillLevel,
+  });
+}

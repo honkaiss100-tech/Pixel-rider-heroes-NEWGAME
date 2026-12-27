@@ -30,6 +30,7 @@ export type ItemCategory =
   | 'EXP_MATERIAL'
   | 'LIMIT_BREAK_MATERIAL'
   | 'EVOLUTION_MATERIAL'
+  | 'SKILL_MATERIAL'
   | 'RIDER_CARD'
   | 'UNIVERSAL_RIDER_CARD';
 
@@ -50,11 +51,18 @@ export type EvolutionCoreId =
   | 'evolution_core_ssr'
   | 'evolution_core_ur';
 
+export type SkillMaterialId =
+  | 'skill_manual_basic'
+  | 'skill_manual_advanced'
+  | 'skill_manual_master'
+  | 'skill_mastery_core';
+
 export type ProgressionItemId =
   | ExpMaterialId
   | 'rider_core'
   | AttributeCrystalId
-  | EvolutionCoreId;
+  | EvolutionCoreId
+  | SkillMaterialId;
 
 export interface ItemDefinition {
   readonly id: string;
@@ -130,6 +138,103 @@ export const EVOLUTION_CORE_ORDER: readonly EvolutionCoreId[] = [
   'evolution_core_ssr',
   'evolution_core_ur',
 ];
+
+export const SKILL_MATERIAL_ITEM_ID = {
+  BASIC: 'skill_manual_basic',
+  ADVANCED: 'skill_manual_advanced',
+  MASTER: 'skill_manual_master',
+  MASTERY_CORE: 'skill_mastery_core',
+} as const satisfies Record<string, SkillMaterialId>;
+
+export const SKILL_MATERIAL_ORDER: readonly SkillMaterialId[] = [
+  'skill_manual_basic',
+  'skill_manual_advanced',
+  'skill_manual_master',
+  'skill_mastery_core',
+];
+
+export const SKILL_TRAINING_DUNGEON_ID = 'skill_training' as const;
+
+export type SkillTrainingDifficultyId =
+  | 'EASY'
+  | 'NORMAL'
+  | 'HARD'
+  | 'EXPERT'
+  | 'MASTER';
+
+export interface SkillTrainingDifficultyMetadata {
+  readonly id: SkillTrainingDifficultyId;
+  readonly name: string;
+  readonly possibleMaterials: readonly SkillMaterialId[];
+  readonly includesMasteryCoreChance: boolean;
+  readonly masteryCoreChanceTier: 'NONE' | 'BASE' | 'HIGHER';
+}
+
+/**
+ * Unified future acquisition-source metadata for all four Skill Upgrade materials.
+ * Metadata only — no dungeon gameplay, drop rates, entry costs, or reward tables yet.
+ */
+export const SKILL_TRAINING_DUNGEON_CONFIG = Object.freeze({
+  dungeonId: SKILL_TRAINING_DUNGEON_ID,
+  dungeonName: 'Skill Training',
+  dungeonType: 'MATERIAL_DUNGEON' as const,
+  dungeonTypeLabel: 'Material Dungeon',
+  sharedSourceLabel: 'Skill Training (skill_training)',
+  difficulties: Object.freeze([
+    Object.freeze({
+      id: 'EASY' as const,
+      name: 'Easy',
+      possibleMaterials: Object.freeze(['skill_manual_basic'] as const),
+      includesMasteryCoreChance: false,
+      masteryCoreChanceTier: 'NONE' as const,
+    }),
+    Object.freeze({
+      id: 'NORMAL' as const,
+      name: 'Normal',
+      possibleMaterials: Object.freeze([
+        'skill_manual_basic',
+        'skill_manual_advanced',
+      ] as const),
+      includesMasteryCoreChance: false,
+      masteryCoreChanceTier: 'NONE' as const,
+    }),
+    Object.freeze({
+      id: 'HARD' as const,
+      name: 'Hard',
+      possibleMaterials: Object.freeze([
+        'skill_manual_basic',
+        'skill_manual_advanced',
+        'skill_manual_master',
+      ] as const),
+      includesMasteryCoreChance: false,
+      masteryCoreChanceTier: 'NONE' as const,
+    }),
+    Object.freeze({
+      id: 'EXPERT' as const,
+      name: 'Expert',
+      possibleMaterials: Object.freeze([
+        'skill_manual_basic',
+        'skill_manual_advanced',
+        'skill_manual_master',
+        'skill_mastery_core',
+      ] as const),
+      includesMasteryCoreChance: true,
+      masteryCoreChanceTier: 'BASE' as const,
+    }),
+    Object.freeze({
+      id: 'MASTER' as const,
+      name: 'Master',
+      possibleMaterials: Object.freeze([
+        'skill_manual_basic',
+        'skill_manual_advanced',
+        'skill_manual_master',
+        'skill_mastery_core',
+      ] as const),
+      includesMasteryCoreChance: true,
+      masteryCoreChanceTier: 'HIGHER' as const,
+    }),
+  ] satisfies readonly SkillTrainingDifficultyMetadata[]),
+});
 
 export const RIDER_CARD_ITEM_PREFIX = 'rider_card_' as const;
 export const UNIVERSAL_RIDER_CARD_ID = 'universal_rider_card' as const;
@@ -390,6 +495,62 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
     iconKey: 'evolution_core_ur',
     sortOrder: 42,
   },
+  {
+    id: 'skill_manual_basic',
+    name: 'Basic Skill Manual',
+    shortName: 'Basic Manual',
+    category: 'SKILL_MATERIAL',
+    description:
+      'Shared training manual used to upgrade any Rider skill from Level 1 to Level 4.',
+    color: '#7EA2C7',
+    accentColor: '#D6E6F5',
+    iconAsset: '/assets/ui/items/rider_memory_basic.png',
+    plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_basic',
+    sortOrder: 50,
+  },
+  {
+    id: 'skill_manual_advanced',
+    name: 'Advanced Skill Manual',
+    shortName: 'Adv. Manual',
+    category: 'SKILL_MATERIAL',
+    description:
+      'Shared training manual used to upgrade any Rider skill from Level 4 to Level 7.',
+    color: '#3B82F6',
+    accentColor: '#BFDBFE',
+    iconAsset: '/assets/ui/items/rider_memory_advanced.png',
+    plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_advanced',
+    sortOrder: 51,
+  },
+  {
+    id: 'skill_manual_master',
+    name: 'Master Skill Manual',
+    shortName: 'Master Manual',
+    category: 'SKILL_MATERIAL',
+    description:
+      'Shared training manual used to upgrade any Rider skill from Level 7 to Level 10.',
+    color: '#D4B477',
+    accentColor: '#FFF0B2',
+    iconAsset: '/assets/ui/items/rider_memory_premium.png',
+    plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'memory_premium',
+    sortOrder: 52,
+  },
+  {
+    id: 'skill_mastery_core',
+    name: 'Skill Mastery Core',
+    shortName: 'Mastery Core',
+    category: 'SKILL_MATERIAL',
+    description:
+      'Rare mastery core required to upgrade any Rider skill from Level 9 to Level 10.',
+    color: '#D4A43F',
+    accentColor: '#FFF0B2',
+    iconAsset: '/assets/ui/items/rider_core.png',
+    plannedGameplaySources: [SKILL_TRAINING_DUNGEON_CONFIG.sharedSourceLabel],
+    iconKey: 'rider_core',
+    sortOrder: 53,
+  },
 ];
 
 export const ITEM_DATABASE: readonly ItemDefinition[] = [
@@ -406,6 +567,7 @@ export const ALL_PROGRESSION_ITEM_IDS: readonly ProgressionItemId[] = [
   RIDER_CORE_ITEM_ID,
   ...ATTRIBUTE_CRYSTAL_ORDER,
   ...EVOLUTION_CORE_ORDER,
+  ...SKILL_MATERIAL_ORDER,
 ];
 
 export const ALL_CARD_ITEM_IDS: readonly string[] = [
@@ -500,6 +662,10 @@ export function createEmptyInventory(): PlayerInventoryState {
     evolution_core_sr: 0,
     evolution_core_ssr: 0,
     evolution_core_ur: 0,
+    skill_manual_basic: 0,
+    skill_manual_advanced: 0,
+    skill_manual_master: 0,
+    skill_mastery_core: 0,
     [UNIVERSAL_RIDER_CARD_ID]: 0,
   };
   for (const cardId of RIDER_CARD_ITEM_IDS) {

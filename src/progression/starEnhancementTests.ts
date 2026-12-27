@@ -61,6 +61,7 @@ import {
   AWAKENING_BATCH_02_PVP_BALANCE_WATCHLIST,
   AWAKENING_BATCH_03,
   AWAKENING_BATCH_03_PVP_BALANCE_WATCHLIST,
+  AWAKENING_BATCH_04,
   AWAKENING_COMING_SOON_LABEL,
   AWAKENING_COMBAT_PENDING_LABEL,
   AWAKENING_REGISTRY,
@@ -85,6 +86,7 @@ import {
   BATCH_01_SKILL_IDS,
   BATCH_02_SKILL_IDS,
   BATCH_03_SKILL_IDS,
+  BATCH_04_SKILL_IDS,
   COMBAT_RESOURCES,
   SKILL_BY_ID,
   STATUS_EFFECT_BY_ID,
@@ -613,11 +615,12 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 34-36: Awakening Declarative Architecture & Pending Safety
   // ---------------------------------------------------------------------------
-  test('T34', 'Phase 03.5.3-C1/C2/C3 registers 75 DEFINED Batch 01–03 abilities while battle hook returns []', () => {
-    assertEqual(AWAKENING_REGISTRY.length, 75, 'Registry must contain exactly 75 combined Batch 01+02+03 definitions');
+  test('T34', 'Phase 03.5.3-C1–C4 registers 100 DEFINED abilities across all 20 Riders while battle hook returns []', () => {
+    assertEqual(AWAKENING_REGISTRY.length, 100, 'Registry must contain exactly 100 combined definitions');
     assertEqual(AWAKENING_BATCH_01.length, 25, 'AWAKENING_BATCH_01 must contain 25 definitions');
     assertEqual(AWAKENING_BATCH_02.length, 25, 'AWAKENING_BATCH_02 must contain 25 definitions');
     assertEqual(AWAKENING_BATCH_03.length, 25, 'AWAKENING_BATCH_03 must contain 25 definitions');
+    assertEqual(AWAKENING_BATCH_04.length, 25, 'AWAKENING_BATCH_04 must contain 25 definitions');
 
     const definedRiderIds = [
       'heisei_01_kuuga',
@@ -635,6 +638,11 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
       'heisei_13_fourze',
       'heisei_14_wizard',
       'heisei_15_gaim',
+      'heisei_16_drive',
+      'heisei_17_ghost',
+      'heisei_18_ex_aid',
+      'heisei_19_build',
+      'heisei_20_zi_o',
     ];
     for (const riderId of definedRiderIds) {
       const tiers = getAwakeningTierStates(riderId, 5);
@@ -652,12 +660,12 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
       );
     }
 
-    // Batch 04+ Riders must remain empty and show COMING SOON
-    const driveTiers = getAwakeningTierStates('heisei_16_drive', 5);
-    assertEqual(driveTiers.length, 5, 'Drive must still expose 5 tier slots');
-    for (const tier of driveTiers) {
-      assert(!tier.definitionAvailable, 'Drive must have no Awakening definition in Batch 01/02/03');
-      assert(!tier.effectImplemented, 'Drive must have no implemented effect');
+    // Empty registry slots must still safely expose 5 COMING SOON tiers
+    const comingSoonTiers = getAwakeningTierStates('heisei_20_zi_o', 5, []);
+    assertEqual(comingSoonTiers.length, 5, 'Rider with empty registry must still expose 5 tier slots');
+    for (const tier of comingSoonTiers) {
+      assert(!tier.definitionAvailable, 'Empty registry must have no Awakening definition');
+      assert(!tier.effectImplemented, 'Empty registry must have no implemented effect');
       assertEqual(tier.statusLabel, AWAKENING_COMING_SOON_LABEL, 'Undefined Rider status must be COMING SOON');
     }
   });
@@ -1018,9 +1026,9 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 47-53: Phase 03.5.3-C2 Batch 02 Awakening Data Validation Suite
   // ---------------------------------------------------------------------------
-  test('T47', 'Batch 02 has 25 unique declarative records (75 total with Batches 01+03) covering Stars 1–5', () => {
+  test('T47', 'Batch 02 has 25 unique declarative records (100 total with Batches 01+03+04) covering Stars 1–5', () => {
     assertEqual(AWAKENING_BATCH_02.length, 25, 'Exactly 25 Batch 02 definitions');
-    assertEqual(AWAKENING_REGISTRY.length, 75, 'Exactly 75 combined definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 100, 'Exactly 100 combined definitions');
 
     const seenCombinedIds = new Set<string>();
     for (const def of AWAKENING_REGISTRY) {
@@ -1223,9 +1231,9 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
   // ---------------------------------------------------------------------------
   // 54-60: Phase 03.5.3-C3 Batch 03 Awakening Data Validation Suite
   // ---------------------------------------------------------------------------
-  test('T54', 'Batch 03 has 25 unique declarative records (75 total) covering Stars 1–5 with watchlist metadata', () => {
+  test('T54', 'Batch 03 has 25 unique declarative records (100 total with Batch 04) covering Stars 1–5 with watchlist metadata', () => {
     assertEqual(AWAKENING_BATCH_03.length, 25, 'Exactly 25 Batch 03 definitions');
-    assertEqual(AWAKENING_REGISTRY.length, 75, 'Exactly 75 combined definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 100, 'Exactly 100 combined definitions');
 
     const seenCombinedIds = new Set<string>();
     for (const def of AWAKENING_REGISTRY) {
@@ -1378,8 +1386,9 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
 
   test('T58', 'Original Batch 03 SKILL_DATABASE values and combat resources remain untouched by Awakening data', () => {
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'W Basic base 1.0');
-    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.activeSkill]?.effects[0]?.scalingMultiplier, 1.0, 'W Active damage base 1.0');
-    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.passiveSkill]?.effects[0]?.flatValue, 20, 'W Gaia Library base +20 pp');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.activeSkill]?.effects[0]?.flatValue, 25, 'W Active SPD buff base +25%');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.activeSkill]?.effects[0]?.durationSeconds, 8, 'W Active SPD buff base 8s');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.passiveSkill]?.effects[0]?.effectHitRateBonusPoints, 20, 'W Gaia Library base +20 pp');
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.w.ultimateSkill]?.effects[1]?.flatValue, 30, 'W Ult DEF reduction base 30%');
 
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.ooo.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'OOO Basic base 1.0');
@@ -1391,7 +1400,7 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.fourze.activeSkill]?.effects[0]?.scalingMultiplier, 0.15, 'Fourze shield base 0.15');
 
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.wizard.activeSkill]?.effects[0]?.scalingMultiplier, 0.12, 'Wizard heal base 0.12');
-    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.wizard.ultimateSkill]?.effects[1]?.flatValue, 30, 'Wizard Effect Resistance base +30 pp');
+    assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.wizard.ultimateSkill]?.effects[1]?.effectResistanceBonusPoints, 30, 'Wizard Effect Resistance base +30 pp');
 
     assertEqual(SKILL_BY_ID[BATCH_03_SKILL_IDS.gaim.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Gaim Basic base 1.0');
     assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.maxValue, 5, 'Gaim Armor base max stays 5');
@@ -1433,6 +1442,176 @@ export function runStarEnhancementTests(): StarEnhancementTestSuiteResult {
     assertEqual(COMBAT_RESOURCES.GAIM_ARMOR_STACK.resetOnNewBattle, true, 'Armor stacks reset on new battle');
     // Wizard Death Prevention allowance is battle state, not a persistent resource or inventory item
     assert(!('WIZARD_DEATH_PREVENTION' in COMBAT_RESOURCES), 'Death Prevention allowance must not be a persistent resource');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 61-68: Phase 03.5.3-C4 Complete Batch 04 & Full 100-Record Database Audit
+  // ---------------------------------------------------------------------------
+  test('T61', 'Batch 04 has 25 unique declarative records (Drive, Ghost, Ex-Aid, Build, Zi-O) with valid skill links', () => {
+    assertEqual(AWAKENING_BATCH_04.length, 25, 'Exactly 25 Batch 04 definitions');
+    assertEqual(AWAKENING_REGISTRY.length, 100, 'Exactly 100 combined definitions');
+
+    const seenCombinedIds = new Set<string>();
+    for (const def of AWAKENING_REGISTRY) {
+      assert(!seenCombinedIds.has(def.awakeningId), `Duplicate awakeningId across registry: ${def.awakeningId}`);
+      seenCombinedIds.add(def.awakeningId);
+    }
+
+    const byRider: Record<string, number[]> = {};
+    for (const def of AWAKENING_BATCH_04) {
+      assertEqual(def.implementationStatus, 'DEFINED', `${def.awakeningId} must be DEFINED`);
+      assertEqual(def.awakeningRulesVersion, AWAKENING_RULES_VERSION, 'Rules version mismatch');
+      assertEqual(def.awakeningTier, def.requiredStar, `${def.awakeningId} tier must match requiredStar`);
+      assertEqual(def.optionalModeOverrides, undefined, `${def.awakeningId} must have no active mode overrides`);
+
+      for (const value of Object.values(def)) {
+        assert(typeof value !== 'function', `${def.awakeningId} must not contain functions`);
+      }
+
+      const targetIds = getAwakeningTargetSkillIds(def);
+      assert(targetIds.length >= 1, `${def.awakeningId} must target at least one skill`);
+      for (const skillId of targetIds) {
+        const skill = SKILL_BY_ID[skillId];
+        assert(Boolean(skill), `${def.awakeningId} references unknown skillId: ${skillId}`);
+        assertEqual(skill.riderId, def.collectibleId, `${def.awakeningId} skill owner mismatch`);
+      }
+
+      if (!byRider[def.collectibleId]) {
+        byRider[def.collectibleId] = [];
+      }
+      byRider[def.collectibleId].push(def.requiredStar);
+    }
+
+    assertEqual(Object.keys(byRider).length, 5, 'Batch 04 must cover Drive, Ghost, Ex-Aid, Build, and Zi-O');
+    assertEqual(byRider.heisei_16_drive.sort().join(','), '1,2,3,4,5', 'Drive must have Stars 1-5');
+    assertEqual(byRider.heisei_17_ghost.sort().join(','), '1,2,3,4,5', 'Ghost must have Stars 1-5');
+    assertEqual(byRider.heisei_18_ex_aid.sort().join(','), '1,2,3,4,5', 'Ex-Aid must have Stars 1-5');
+    assertEqual(byRider.heisei_19_build.sort().join(','), '1,2,3,4,5', 'Build must have Stars 1-5');
+    assertEqual(byRider.heisei_20_zi_o.sort().join(','), '1,2,3,4,5', 'Zi-O must have Stars 1-5');
+  });
+
+  test('T62', 'Drive and Ghost Awakening parameter values match specification', () => {
+    const byKey = (riderId: string, star: number) =>
+      getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star)?.effectParameters ?? {};
+
+    assertEqual(byKey('heisei_16_drive', 1).scalingMultiplier, 1.1, 'Drive 1★ 110% ATK');
+    assertEqual(byKey('heisei_16_drive', 2).spdReductionPercent, 35, 'Drive 2★ -35% SPD');
+    assertEqual(byKey('heisei_16_drive', 2).durationSeconds, 8, 'Drive 2★ 8s duration');
+    assertEqual(byKey('heisei_16_drive', 3).stackLimit, 6, 'Drive 3★ max 6 Gear Stacks');
+    assertEqual(byKey('heisei_16_drive', 3).maxSpdBonusPercent, 30, 'Drive 3★ +30% max SPD');
+    assertEqual(byKey('heisei_16_drive', 4).conditionalDamageBonusPercent, 35, 'Drive 4★ +35% vs SLOW');
+    assertEqual(byKey('heisei_16_drive', 4).conditionalMultiplierPercent, 648, 'Drive 4★ 648% ATK');
+    assertEqual(byKey('heisei_16_drive', 5).directDamageBonusPercent, 10, 'Drive 5★ +10% direct DMG');
+    assertEqual(byKey('heisei_16_drive', 5).maxConditionalUltimatePercent, 712.8, 'Drive 5★ 712.8% Ult');
+
+    assertEqual(byKey('heisei_17_ghost', 1).scalingMultiplier, 1.1, 'Ghost 1★ 110% ATK');
+    assertEqual(byKey('heisei_17_ghost', 2).healMaxHpPercent, 15, 'Ghost 2★ 15% Max HP heal');
+    assertEqual(byKey('heisei_17_ghost', 3).effectResistanceBonusPoints, 25, 'Ghost 3★ +25 pp ERES');
+    assertEqual(byKey('heisei_17_ghost', 3).durationSeconds, 8, 'Ghost 3★ 8s duration');
+    assertEqual(byKey('heisei_17_ghost', 4).healMaxHpPercent, 25, 'Ghost 4★ 25% Max HP heal');
+    assertEqual(byKey('heisei_17_ghost', 5).reviveMaxHpPercent, 45, 'Ghost 5★ 45% Max HP self-revive');
+  });
+
+  test('T63', 'Original Drive and Ghost SKILL_DATABASE values and DRIVE_GEAR_STACK remain immutable', () => {
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.drive.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Drive Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.drive.activeSkill]?.effects[1]?.flatValue, 30, 'Drive Active SLOW base 30%');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.drive.activeSkill]?.effects[1]?.durationSeconds, 8, 'Drive Active SLOW base 8s');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.drive.ultimateSkill]?.effects[0]?.scalingMultiplier, 4.8, 'Drive Ult base 480% ATK');
+    assertEqual(COMBAT_RESOURCES.DRIVE_GEAR_STACK.maxValue, 5, 'Drive Gear Stack base max stays 5');
+    assertEqual(COMBAT_RESOURCES.DRIVE_GEAR_STACK.persistentInPlayerSave, false, 'Gear Stacks never persisted in save');
+
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ghost.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Ghost Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ghost.activeSkill]?.effects[0]?.scalingMultiplier, 0.12, 'Ghost Active heal base 0.12');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ghost.activeSkill]?.effects[1]?.effectResistanceBonusPoints, 20, 'Ghost Active ERES base +20 pp');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ghost.ultimateSkill]?.effects[1]?.scalingMultiplier, 0.2, 'Ghost Ult heal base 0.20');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ghost.passiveSkill]?.effects[0]?.scalingMultiplier, 0.3, 'Ghost Passive revive base 0.30');
+  });
+
+  test('T64', 'Ex-Aid and Build Awakening parameter values match specification', () => {
+    const byKey = (riderId: string, star: number) =>
+      getAwakeningAbilitiesForRider(riderId).find((d) => d.requiredStar === star)?.effectParameters ?? {};
+
+    assertEqual(byKey('heisei_18_ex_aid', 1).scalingMultiplier, 1.1, 'Ex-Aid 1★ 110% ATK');
+    assertEqual(byKey('heisei_18_ex_aid', 2).healMaxHpPercent, 22, 'Ex-Aid 2★ 22% Max HP heal');
+    assertEqual(byKey('heisei_18_ex_aid', 3).healingBonusPoints, 20, 'Ex-Aid 3★ +20 pp Healing Bonus');
+    assertEqual(byKey('heisei_18_ex_aid', 4).scalingMultiplier, 4.6, 'Ex-Aid 4★ 460% ATK');
+    assertEqual(byKey('heisei_18_ex_aid', 5).cooldownReductionSeconds, 7, 'Ex-Aid 5★ -7s Active CD');
+
+    assertEqual(byKey('heisei_19_build', 1).scalingMultiplier, 1.1, 'Build 1★ 110% ATK');
+    assertEqual(byKey('heisei_19_build', 2).shieldMaxHpPercent, 30, 'Build 2★ 30% self-shield');
+    assertEqual(byKey('heisei_19_build', 2).durationSeconds, 10, 'Build 2★ 10s shield duration');
+    assertEqual(byKey('heisei_19_build', 3).stackLimit, 6, 'Build 3★ max 6 Analysis Stacks');
+    assertEqual(byKey('heisei_19_build', 3).maxDamageReductionPercent, 24, 'Build 3★ 24% max DR');
+    assertEqual(byKey('heisei_19_build', 4).scalingMultiplier, 4.5, 'Build 4★ 450% DEF');
+    assertEqual(byKey('heisei_19_build', 5).shieldMultiplier, 1.2, 'Build 5★ ×1.20 shield multiplier');
+    assertEqual(byKey('heisei_19_build', 5).tankDefenseSelfShieldPercentAt6Stacks, 36, 'Build 5★ 36% self-shield');
+    assertEqual(byKey('heisei_19_build', 5).vortexFinishTeamShieldPercentAt6Stacks, 12, 'Build 5★ 12% team shield');
+  });
+
+  test('T65', 'Original Ex-Aid and Build SKILL_DATABASE values and BUILD_ANALYSIS_STACK remain immutable', () => {
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.exAid.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Ex-Aid Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.exAid.activeSkill]?.effects[0]?.scalingMultiplier, 0.18, 'Ex-Aid Active heal base 0.18');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.exAid.passiveSkill]?.effects[0]?.healingBonusPoints, 15, 'Ex-Aid Passive aura base +15 pp');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.exAid.ultimateSkill]?.effects[0]?.scalingMultiplier, 4.2, 'Ex-Aid Ult base 420% ATK');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.exAid.ultimateSkill]?.effects[1]?.cooldownReductionSeconds, 5, 'Ex-Aid Ult CD reduction base 5s');
+
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Build Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.activeSkill]?.effects[0]?.scalingMultiplier, 0.25, 'Build Active shield base 0.25');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.activeSkill]?.effects[0]?.durationSeconds, 10, 'Build Active shield duration base 10s');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.activeSkill]?.effects[1]?.durationSeconds, 5, 'Build Active Taunt duration base 5s');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.ultimateSkill]?.effects[0]?.scalingMultiplier, 4.0, 'Build Ult base 400% DEF');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.build.ultimateSkill]?.effects[1]?.scalingMultiplier, 0.1, 'Build Ult team shield base 0.10');
+    assertEqual(COMBAT_RESOURCES.BUILD_ANALYSIS_STACK.maxValue, 5, 'Build Analysis Stack base max stays 5');
+    assertEqual(COMBAT_RESOURCES.BUILD_ANALYSIS_STACK.persistentInPlayerSave, false, 'Analysis Stacks never persisted in save');
+  });
+
+  test('T66', 'Zi-O Awakening parameter values match specification', () => {
+    const byKey = (star: number) =>
+      getAwakeningAbilitiesForRider('heisei_20_zi_o').find((d) => d.requiredStar === star)?.effectParameters ?? {};
+
+    assertEqual(byKey(1).scalingMultiplier, 1.1, 'Zi-O 1★ 110% ATK');
+    assertEqual(byKey(2).damageReductionPercent, 20, 'Zi-O 2★ 20% DMG reduction');
+    assertEqual(byKey(2).durationSeconds, 8, 'Zi-O 2★ 8s duration');
+    assertEqual(byKey(3).stackLimit, 6, 'Zi-O 3★ max 6 Time Stacks');
+    assertEqual(byKey(3).maxDefBonusPercent, 48, 'Zi-O 3★ +48% max DEF');
+    assertEqual(byKey(4).scalingMultiplier, 3.6, 'Zi-O 4★ 360% DEF');
+    assertEqual(byKey(5).directDamageBonusPercent, 15, 'Zi-O 5★ +15% direct DMG');
+    assertEqual(byKey(5).combinedMaxPercentAt6Stacks, 414, 'Zi-O 5★ 414% effective DEF');
+  });
+
+  test('T67', 'Original Zi-O SKILL_DATABASE values and ZIO_TIME_STACK remain immutable', () => {
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.basicAttack]?.effects[0]?.scalingMultiplier, 1.0, 'Zi-O Basic base 1.0');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.activeSkill]?.effects[0]?.actionDelayFraction, 0.25, 'Zi-O Active delay base 25%');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.activeSkill]?.effects[1]?.flatValue, 15, 'Zi-O Active DMG reduction base 15%');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.activeSkill]?.effects[1]?.durationSeconds, 8, 'Zi-O Active duration base 8s');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.ultimateSkill]?.effects[0]?.scalingMultiplier, 3.2, 'Zi-O Ult base 320% DEF');
+    assertEqual(SKILL_BY_ID[BATCH_04_SKILL_IDS.ziO.ultimateSkill]?.effects[1]?.actionDelayFraction, 0.3, 'Zi-O Ult delay base 30%');
+    assertEqual(COMBAT_RESOURCES.ZIO_TIME_STACK.maxValue, 5, 'Zi-O Time Stack base max stays 5');
+    assertEqual(COMBAT_RESOURCES.ZIO_TIME_STACK.persistentInPlayerSave, false, 'Time Stacks never persisted in save');
+  });
+
+  test('T68', 'Complete 20-Rider × 5-tier (100 unique records) Awakening database integrity audit', () => {
+    assertEqual(AWAKENING_BATCH_01.length, 25, 'Batch 01 = 25');
+    assertEqual(AWAKENING_BATCH_02.length, 25, 'Batch 02 = 25');
+    assertEqual(AWAKENING_BATCH_03.length, 25, 'Batch 03 = 25');
+    assertEqual(AWAKENING_BATCH_04.length, 25, 'Batch 04 = 25');
+    assertEqual(AWAKENING_REGISTRY.length, 100, 'Total registry = 100');
+
+    const uniqueIds = new Set(AWAKENING_REGISTRY.map((d) => d.awakeningId));
+    assertEqual(uniqueIds.size, 100, 'Zero duplicate awakeningIds');
+
+    const uniqueRiders = new Set(AWAKENING_REGISTRY.map((d) => d.collectibleId));
+    assertEqual(uniqueRiders.size, 20, 'Exactly 20 unique Riders');
+
+    for (const def of AWAKENING_REGISTRY) {
+      assertEqual(def.implementationStatus, 'DEFINED', `${def.awakeningId} must remain DEFINED`);
+      assertEqual(def.optionalModeOverrides, undefined, `${def.awakeningId} must have no active overrides`);
+      for (const skillId of getAwakeningTargetSkillIds(def)) {
+        const skill = SKILL_BY_ID[skillId];
+        assert(Boolean(skill), `${def.awakeningId} references missing skillId: ${skillId}`);
+        assertEqual(skill.riderId, def.collectibleId, `${def.awakeningId} owner mismatch for ${skillId}`);
+      }
+    }
   });
 
   const passed = results.filter((r) => r.passed).length;

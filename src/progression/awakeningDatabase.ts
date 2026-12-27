@@ -28,12 +28,19 @@
  *  14. Kamen Rider Wizard (heisei_14_wizard)
  *  15. Kamen Rider Gaim   (heisei_15_gaim)
  *
- * Combined total: 15 Riders × 5 tiers = 75 declarative definitions.
+ * Batch 04 (V1.0 — Complete): 5 Heisei Riders × 5 cumulative Awakening tiers = 25 declarative definitions.
+ *  16. Kamen Rider Drive  (heisei_16_drive)
+ *  17. Kamen Rider Ghost  (heisei_17_ghost)
+ *  18. Kamen Rider Ex-Aid (heisei_18_ex_aid)
+ *  19. Kamen Rider Build  (heisei_19_build)
+ *  20. Kamen Rider Zi-O   (heisei_20_zi_o)
+ *
+ * Combined total: 20 Riders × 5 tiers = 100 declarative definitions.
  *
  * Strict architectural guarantees:
  *  - Pure declarative data ONLY (zero executable functions, zero per-Rider scripts).
- *  - All Batch 01 & Batch 02 records carry `implementationStatus: 'DEFINED'` (combat execution pending).
- *  - `resolveEligibleAwakeningAbilitiesForBattle` returns ONLY `IMPLEMENTED` records ([] in C1/C2).
+ *  - All Batch 01–04 records carry `implementationStatus: 'DEFINED'` (combat execution pending).
+ *  - `resolveEligibleAwakeningAbilitiesForBattle` returns ONLY `IMPLEMENTED` records ([] in C1–C4.3).
  *  - Zero mutation of original `SKILL_DATABASE` records or persistent player save data.
  *  - Single shared database supporting optional future mode-specific overrides (PvE / PvP).
  */
@@ -42,7 +49,12 @@ import {
   normalizeStarLevelValue,
   resolveCanonicalRiderId,
 } from '../riderDatabase';
-import { BATCH_01_SKILL_IDS, BATCH_02_SKILL_IDS, BATCH_03_SKILL_IDS } from '../skillDatabase';
+import {
+  BATCH_01_SKILL_IDS,
+  BATCH_02_SKILL_IDS,
+  BATCH_03_SKILL_IDS,
+  BATCH_04_SKILL_IDS,
+} from '../skillDatabase';
 import type { PassiveTriggerType, SkillEffectType } from '../skillDatabase';
 
 export const AWAKENING_RULES_VERSION = '1.0.0' as const;
@@ -2467,7 +2479,7 @@ export const AWAKENING_BATCH_03: readonly AwakeningAbilityDefinition[] = Object.
     awakeningRulesVersion: AWAKENING_RULES_VERSION,
     targetSkillId: BATCH_03_SKILL_IDS.wizard.activeSkill,
     triggerType: null,
-    effectType: 'CLEANSE_DEBUFF',
+    effectType: 'CLEANSE',
     conditionParameters: Object.freeze({
       replacesOriginalParameter: true,
       perRecipientIndependentLimit: true,
@@ -2812,14 +2824,916 @@ export const AWAKENING_BATCH_03_PVP_BALANCE_WATCHLIST: Readonly<
   ]),
 });
 
+// =============================================================================
+// BATCH 04 — 5 RIDERS × 5 AWAKENING ABILITIES = 25 DECLARATIVE DEFINITIONS
+// =============================================================================
+
+export const AWAKENING_BATCH_04: readonly AwakeningAbilityDefinition[] = Object.freeze([
+  // ---------------------------------------------------------------------------
+  // 16. KAMEN RIDER DRIVE (SSR · TECH · DPS)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_16_drive_01_high_speed_slash',
+    collectibleId: 'heisei_16_drive',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'High-Speed Slash',
+    description:
+      'Increases Handle-Ken Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.drive.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_16_drive_02_speed_suppression',
+    collectibleId: 'heisei_16_drive',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Speed Suppression',
+    description:
+      'Increases Speed Overdrive target SPD reduction from 30% to 35%. Preserves 240% ATK damage, 8s duration, 100% base application chance, 22s cooldown, resistance rules, and surviving-target check.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.drive.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_DEBUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesDamageMultiplier: 2.4,
+      preservesDurationSeconds: 8,
+      preservesActivationProbability: 100,
+      preservesCooldownSeconds: 22,
+      subjectToStatusResistance: true,
+      livingTargetsOnly: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SLOW',
+      modifierCategory: 'SPD_DOWN',
+      originalSpdReductionPercent: 30,
+      spdReductionPercent: 35,
+      durationSeconds: 8,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Target SPD Reduction', original: '-30% SPD (8s)', awakened: '-35% SPD (8s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_16_drive_03_gear_evolution',
+    collectibleId: 'heisei_16_drive',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Gear Evolution',
+    description:
+      'Increases maximum temporary Gear Stacks from 5 to 6 (preserving +5% SPD per stack; max passive SPD bonus 25% → 30%). Generates 1 stack per successful Basic Attack or Active Skill cast; multi-hit abilities and Damage over Time must not generate extra stacks.',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.drive.passiveSkill,
+    triggerType: 'ON_DAMAGE_DEALT',
+    effectType: 'RESOURCE_GAIN',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      eligibleCasts: 'BASIC_OR_ACTIVE_SKILL',
+      maxStacksPerAbilityExecution: 1,
+      excludesMultiHitBonusStacks: true,
+      excludesDamageOverTime: true,
+      temporaryCombatResourceOnly: true,
+      isolatedFromPersistentInventory: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'DRIVE_GEAR_STACK',
+      stackMechanicName: 'Gear Stack',
+      originalStackLimit: 5,
+      stackLimit: 6,
+      spdBonusPercentPerStack: 5,
+      originalMaxSpdBonusPercent: 25,
+      maxSpdBonusPercent: 30,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Gear Stacks', original: '5 stacks (+25% SPD)', awakened: '6 stacks (+30% SPD)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_16_drive_04_maximum_overdrive',
+    collectibleId: 'heisei_16_drive',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Maximum Overdrive',
+    description:
+      'Increases Speed Drop conditional bonus damage against targets affected by SPD Down (SLOW) from +25% to +35% (preserving the 480% ATK base multiplier; conditional multiplier: 480% × 1.35 = 648% ATK before other modifiers).',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.drive.ultimateSkill,
+    triggerType: null,
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      conditionalRequiredStatusId: 'SLOW',
+      evaluatedBeforeDamage: true,
+      doesNotDoubleApply: true,
+      doesNotConsumeTargetStatus: true,
+      doesNotResetTargetStatusDuration: true,
+      preservesBaseMultiplier: 4.8,
+      preservesCooldownSeconds: 65,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SLOW',
+      baseScalingMultiplier: 4.8,
+      originalConditionalDamageBonusPercent: 25,
+      conditionalDamageBonusPercent: 35,
+      conditionalDamageBonusFraction: 0.35,
+      conditionalScalingMultiplier: 6.48,
+      conditionalMultiplierPercent: 648,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'vs SPD Down Bonus', original: '+25% (600% ATK)', awakened: '+35% (648% ATK)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_16_drive_05_full_throttle',
+    collectibleId: 'heisei_16_drive',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Full Throttle',
+    description:
+      'While at 6 Gear Stacks, increases direct damage by 10% (excludes Damage over Time). The attack generating the final Gear Stack does not receive this bonus retroactively. Maximum conditional Ultimate multiplier: 480% × 1.35 × 1.10 = 712.8% ATK before other modifiers. No Action Advance, extra actions, or cooldown reduction.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.drive.passiveSkill,
+    additionalTargetSkillIds: Object.freeze([BATCH_04_SKILL_IDS.drive.ultimateSkill]),
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      resourceId: 'DRIVE_GEAR_STACK',
+      stackMechanicName: 'Gear Stack',
+      requiresMaxStacks: true,
+      requiredStackCount: 6,
+      directDamageOnly: true,
+      excludesDamageOverTime: true,
+      noRetroactiveBonusOnFinalStackCast: true,
+      noActionAdvance: true,
+      noExtraActions: true,
+      noCooldownReduction: true,
+    }),
+    effectParameters: Object.freeze({
+      directDamageBonusPercent: 10,
+      directDamageMultiplier: 1.1,
+      maxConditionalUltimateCoefficient: 7.128,
+      maxConditionalUltimatePercent: 712.8,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Direct DMG at 6 Stacks', original: '×1.00 (648% Ult)', awakened: '×1.10 (712.8% Ult)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 17. KAMEN RIDER GHOST (SR · FORCE · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_17_ghost_01_spiritual_slash',
+    collectibleId: 'heisei_17_ghost',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Spiritual Slash',
+    description:
+      'Increases Gan Gun Saber Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ghost.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_17_ghost_02_soul_restoration',
+    collectibleId: 'heisei_17_ghost',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Soul Restoration',
+    description:
+      'Increases Soul Resonance team healing from 12% to 15% of Ghost’s Max HP for all living allies (including Ghost). Preserves 25s cooldown, Healing Bonus calculations, and the no-revive rule.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ghost.activeSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      noRevive: true,
+      preservesCooldownSeconds: 25,
+      preservesHealingBonusCalculation: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.12,
+      scalingMultiplier: 0.15,
+      healMaxHpPercent: 15,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Heal', original: '12% Max HP', awakened: '15% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_17_ghost_03_spiritual_protection',
+    collectibleId: 'heisei_17_ghost',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Spiritual Protection',
+    description:
+      'Increases Soul Resonance team Effect Resistance bonus from +20 to +25 percentage points. Preserves the original 8s duration, living-ally targeting (including Ghost), and Effect Resistance cap rules.',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ghost.activeSkill,
+    triggerType: null,
+    effectType: 'MODIFY_STAT',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      preservesDurationSeconds: 8,
+      respectsEffectResistanceCaps: true,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'EFFECT_RESISTANCE_UP',
+      modifierCategory: 'EFFECT_RESISTANCE',
+      unit: 'PERCENT_POINTS',
+      originalEffectResistanceBonusPoints: 20,
+      effectResistanceBonusPoints: 25,
+      durationSeconds: 8,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Effect Resistance', original: '+20 pts (8s)', awakened: '+25 pts (8s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_17_ghost_04_soul_salvation',
+    collectibleId: 'heisei_17_ghost',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Soul Salvation',
+    description:
+      'Increases Omega Drive post-damage healing from 20% to 25% of Ghost’s Max HP. Preserves lowest-HP-ratio living ally targeting (including Ghost), 400% ATK Ultimate damage, 70s cooldown, and the no-revive rule.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ghost.ultimateSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      lowestHpMode: 'HP_RATIO',
+      appliesAfterDamage: true,
+      noRevive: true,
+      preservesDamageMultiplier: 4.0,
+      preservesCooldownSeconds: 70,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.2,
+      scalingMultiplier: 0.25,
+      healMaxHpPercent: 25,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Lowest-Ratio Ally Heal', original: '20% Max HP', awakened: '25% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_17_ghost_05_immortal_soul',
+    collectibleId: 'heisei_17_ghost',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Immortal Soul',
+    description:
+      'Increases Undying Soul self-revival HP from 30% to 45% of Ghost’s own Max HP. Preserves 1 self-revival per battle triggered only after entering the Defeated state, resolves strictly after Wizard’s Death Prevention and before terminal battle result, preserves revival cleanup, full Action Timer reset, battlefield position restoration, and remaining skill cooldowns. No additional charges, ally revival, invulnerability, extra actions, or cooldown resets.',
+    awakeningCategory: 'PASSIVE_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ghost.passiveSkill,
+    triggerType: 'ON_SOURCE_DEFEAT',
+    effectType: 'SELF_REVIVE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      scope: 'SELF_ONLY',
+      canReviveOtherAllies: false,
+      maxActivationsPerBattle: 1,
+      triggersOnlyAfterDefeatedState: true,
+      resolvesAfterWizardDeathPrevention: true,
+      resolvesBeforeTerminalBattleResult: true,
+      preservesRevivalCleanup: true,
+      resetsActionTimerToFullInterval: true,
+      restoresBattlefieldPosition: true,
+      preservesRemainingCooldowns: true,
+      noAdditionalRevivalCharges: true,
+      noAllyRevival: true,
+      noInvulnerability: true,
+      noExtraActions: true,
+      noCooldownReset: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.3,
+      scalingMultiplier: 0.45,
+      originalReviveMaxHpPercent: 30,
+      reviveMaxHpPercent: 45,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Self-Revival HP', original: '30% Max HP', awakened: '45% Max HP' }),
+      Object.freeze({ label: 'Charges / Battle', original: '1 (self only)', awakened: '1 (self only, unchanged)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 18. KAMEN RIDER EX-AID (SSR · TECH · SUPPORT)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_18_ex_aid_01_mighty_power',
+    collectibleId: 'heisei_18_ex_aid',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Mighty Power',
+    description:
+      'Increases Gashacon Breaker damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.exAid.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_18_ex_aid_02_enhanced_recovery',
+    collectibleId: 'heisei_18_ex_aid',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Enhanced Recovery',
+    description:
+      'Increases Recovery Item team healing from 18% to 22% of Ex-Aid’s Max HP for all living allies (including Ex-Aid). Preserves 25s cooldown, Healing Bonus calculations, and the no-revive rule.',
+    awakeningCategory: 'HEALING_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.exAid.activeSkill,
+    triggerType: null,
+    effectType: 'HEAL',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      noRevive: true,
+      preservesCooldownSeconds: 25,
+      preservesHealingBonusCalculation: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.18,
+      scalingMultiplier: 0.22,
+      healMaxHpPercent: 22,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Heal', original: '18% Max HP', awakened: '22% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_18_ex_aid_03_genius_recovery',
+    collectibleId: 'heisei_18_ex_aid',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Genius Recovery',
+    description:
+      'Replaces the Genius Gamer team Healing Bonus aura from +15 to +20 percentage points for all living allies (including Ex-Aid) while Ex-Aid is alive. Removed on defeat and restored on valid future revive; no separate aura or stacking.',
+    awakeningCategory: 'PASSIVE_MODIFIER',
+    resolutionMode: 'AURA_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.exAid.passiveSkill,
+    triggerType: 'WHILE_SOURCE_ALIVE',
+    effectType: 'TEAM_AURA',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      requiresSourceAlive: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      auraSourceBound: true,
+      removeOnSourceDefeat: true,
+      restoreOnValidRevive: true,
+      noSeparateAura: true,
+    }),
+    effectParameters: Object.freeze({
+      modifierCategory: 'HEALING_BONUS',
+      unit: 'PERCENT_POINTS',
+      originalHealingBonusPoints: 15,
+      healingBonusPoints: 20,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team Healing Bonus Aura', original: '+15 pts', awakened: '+20 pts' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_18_ex_aid_04_critical_finish',
+    collectibleId: 'heisei_18_ex_aid',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Critical Finish',
+    description:
+      'Increases Mighty Critical Strike damage multiplier from 420% ATK to 460% ATK. Preserves single-enemy targeting and the 75s cooldown.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.exAid.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      preservesTargeting: true,
+      preservesCooldownSeconds: 75,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 4.2,
+      scalingMultiplier: 4.6,
+      multiplierPercent: 460,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Ultimate Damage', original: '420% ATK', awakened: '460% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_18_ex_aid_05_hyper_gamer',
+    collectibleId: 'heisei_18_ex_aid',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Hyper Gamer',
+    description:
+      'Increases Mighty Critical Strike ally Active Skill cooldown reduction from 5s to 7s for all other living allies (excluding Ex-Aid). Clamped at 0s minimum remaining cooldown; never reduces Ultimate cooldowns, never auto-executes skills, preserves Skill Reservation order, and grants no extra actions or Action Timer resets.',
+    awakeningCategory: 'COOLDOWN_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.exAid.ultimateSkill,
+    triggerType: null,
+    effectType: 'MODIFY_COOLDOWN',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      targetSkillSlot: 'ACTIVE_SKILL',
+      excludeCaster: true,
+      livingTargetsOnly: true,
+      excludeDefeatedAllies: true,
+      minRemainingCooldownSeconds: 0,
+      storesExcessReduction: false,
+      affectsUltimateSkill: false,
+      autoExecutesOnReady: false,
+      preservesSkillReservationOrder: true,
+      noExtraActions: true,
+      noActionTimerReset: true,
+    }),
+    effectParameters: Object.freeze({
+      originalCooldownReductionSeconds: 5,
+      cooldownReductionSeconds: 7,
+      unit: 'SIMULATION_SECONDS',
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Ally Active CD Reduction', original: '-5s (min 0s)', awakened: '-7s (min 0s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 19. KAMEN RIDER BUILD (SSR · TECH · TANK)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_19_build_01_best_match_strike',
+    collectibleId: 'heisei_19_build',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Best Match Strike',
+    description:
+      'Increases Drill Crusher Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.build.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_19_build_02_reinforced_tank',
+    collectibleId: 'heisei_19_build',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Reinforced Tank',
+    description:
+      'Increases Tank Defense self-shield from 25% to 30% of Build’s Max HP. Preserves the original 10s shield duration, 5s Taunt duration, and 25s cooldown.',
+    awakeningCategory: 'SHIELD_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.build.activeSkill,
+    triggerType: null,
+    effectType: 'SHIELD',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      selfTargetOnly: true,
+      scalingSource: 'CASTER_MAX_HP',
+      preservesShieldDurationSeconds: 10,
+      preservesTauntDurationSeconds: 5,
+      preservesCooldownSeconds: 25,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'SHIELD',
+      scalingStat: 'HP',
+      scalingSource: 'CASTER_MAX_HP',
+      originalScalingMultiplier: 0.25,
+      scalingMultiplier: 0.3,
+      shieldMaxHpPercent: 30,
+      durationSeconds: 10,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Self Shield', original: '25% Max HP (10s)', awakened: '30% Max HP (10s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_19_build_03_advanced_analysis',
+    collectibleId: 'heisei_19_build',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Advanced Analysis',
+    description:
+      'Increases Best Match Analysis maximum stacks from 5 to 6 (preserving 4% damage received reduction per stack; max passive damage reduction 20% → 24%). Generates 1 stack per successful incoming direct damaging attack cast; multi-hit attacks and Damage over Time must not generate extra stacks; non-retroactive.',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.build.passiveSkill,
+    triggerType: 'ON_DAMAGE_RECEIVED',
+    effectType: 'RESOURCE_GAIN',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      maxStacksPerIncomingCast: 1,
+      excludesMultiHitBonusStacks: true,
+      excludesDamageOverTime: true,
+      nonRetroactive: true,
+      temporaryCombatResourceOnly: true,
+      isolatedFromPersistentInventory: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'BUILD_ANALYSIS_STACK',
+      stackMechanicName: 'Analysis Stack',
+      originalStackLimit: 5,
+      stackLimit: 6,
+      damageReductionPercentPerStack: 4,
+      originalMaxDamageReductionPercent: 20,
+      maxDamageReductionPercent: 24,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Analysis Stacks', original: '5 stacks (20% DR)', awakened: '6 stacks (24% DR)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_19_build_04_vortex_evolution',
+    collectibleId: 'heisei_19_build',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'Vortex Evolution',
+    description:
+      'Increases Vortex Finish DEF-scaling damage from 400% to 450% of Build’s effective DEF. Preserves existing team shield, targeting, and 70s cooldown.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.build.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      usesResolvedEffectiveDef: true,
+      preservesTargeting: true,
+      preservesTeamShieldRules: true,
+      preservesCooldownSeconds: 70,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'DEF',
+      scalingSource: 'CASTER_DEF',
+      originalScalingMultiplier: 4.0,
+      scalingMultiplier: 4.5,
+      multiplierPercent: 450,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Ultimate Damage', original: '400% DEF', awakened: '450% DEF' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_19_build_05_perfect_best_match',
+    collectibleId: 'heisei_19_build',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Perfect Best Match',
+    description:
+      'While at 6 Analysis Stacks, increases newly generated shields from Build’s abilities by 20% multiplicatively (Tank Defense self-shield: 30% × 1.20 = 36% of Build’s Max HP; Vortex Finish team shield: 10% × 1.20 = 12% of Build’s Max HP per eligible ally). Preserves shield durations and lifecycle, does not retroactively buff existing shields, does not consume Analysis Stacks, and does not raise passive damage reduction beyond 24%. No extra shields, automatic generation, reflection, or Taunt extension.',
+    awakeningCategory: 'SHIELD_MODIFIER',
+    resolutionMode: 'CONDITIONAL_STAT_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.build.passiveSkill,
+    additionalTargetSkillIds: Object.freeze([
+      BATCH_04_SKILL_IDS.build.activeSkill,
+      BATCH_04_SKILL_IDS.build.ultimateSkill,
+    ]),
+    triggerType: 'BEFORE_SKILL_USE',
+    effectType: 'SHIELD',
+    conditionParameters: Object.freeze({
+      resourceId: 'BUILD_ANALYSIS_STACK',
+      stackMechanicName: 'Analysis Stack',
+      requiresMaxStacks: true,
+      requiredStackCount: 6,
+      newlyGeneratedShieldsOnly: true,
+      noRetroactiveShieldIncrease: true,
+      doesNotConsumeStacks: true,
+      preservesShieldDurationAndLifecycle: true,
+      maxPassiveDamageReductionPercent: 24,
+      noAdditionalShields: true,
+      noAutomaticShieldGeneration: true,
+      noDamageReflection: true,
+      noTauntExtension: true,
+    }),
+    effectParameters: Object.freeze({
+      shieldMultiplier: 1.2,
+      shieldBonusPercent: 20,
+      tankDefenseSelfShieldPercentAt6Stacks: 36,
+      vortexFinishTeamShieldPercentAt6Stacks: 12,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Tank Defense (6 Stacks)', original: '30% Max HP', awakened: '36% Max HP' }),
+      Object.freeze({ label: 'Vortex Finish Team Shield', original: '10% Max HP', awakened: '12% Max HP' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+
+  // ---------------------------------------------------------------------------
+  // 20. KAMEN RIDER ZI-O (UR · MYSTIC · TANK)
+  // ---------------------------------------------------------------------------
+  {
+    awakeningId: 'awk_heisei_20_zi_o_01_royal_slash',
+    collectibleId: 'heisei_20_zi_o',
+    requiredStar: 1,
+    awakeningTier: 1,
+    displayName: 'Royal Slash',
+    description:
+      'Increases Zikan Girade Slash damage multiplier from 100% ATK to 110% ATK (replaces original multiplier).',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ziO.basicAttack,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'ATK',
+      originalScalingMultiplier: 1.0,
+      scalingMultiplier: 1.1,
+      multiplierPercent: 110,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Damage', original: '100% ATK', awakened: '110% ATK' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_20_zi_o_02_temporal_protection',
+    collectibleId: 'heisei_20_zi_o',
+    requiredStar: 2,
+    awakeningTier: 2,
+    displayName: 'Temporal Protection',
+    description:
+      'Increases Time Distortion team damage received reduction from 15% to 20%. Preserves the original 8s duration, 25% enemy Action Delay, 28s cooldown, and living-ally targeting (including Zi-O).',
+    awakeningCategory: 'STATUS_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ziO.activeSkill,
+    triggerType: null,
+    effectType: 'APPLY_BUFF',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      includeCaster: true,
+      livingTargetsOnly: true,
+      preservesDurationSeconds: 8,
+      preservesActionDelayFraction: 0.25,
+      preservesCooldownSeconds: 28,
+    }),
+    effectParameters: Object.freeze({
+      statusEffectId: 'DAMAGE_REDUCTION',
+      modifierCategory: 'DAMAGE_RECEIVED_REDUCTION',
+      originalDamageReductionPercent: 15,
+      damageReductionPercent: 20,
+      durationSeconds: 8,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Team DMG Reduction', original: '15% (8s)', awakened: '20% (8s)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_20_zi_o_03_time_evolution',
+    collectibleId: 'heisei_20_zi_o',
+    requiredStar: 3,
+    awakeningTier: 3,
+    displayName: 'Time Evolution',
+    description:
+      'Increases King of Time maximum Time Stacks from 5 to 6 (preserving +8% DEF per stack; max passive DEF bonus 40% → 48%). Generates only 1 stack per successful Active or Ultimate Skill cast after the triggering ability resolves; non-retroactive; Time Stacks are never consumed by Ultimate execution.',
+    awakeningCategory: 'STACK_MODIFIER',
+    resolutionMode: 'STACK_LIMIT_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ziO.passiveSkill,
+    triggerType: 'AFTER_SKILL_USE',
+    effectType: 'RESOURCE_GAIN',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      eligibleCasts: 'ACTIVE_OR_ULTIMATE_SKILL',
+      maxStacksPerAbilityExecution: 1,
+      appliesAfterTriggeringAbilityResolves: true,
+      nonRetroactive: true,
+      notConsumedByUltimate: true,
+      temporaryCombatResourceOnly: true,
+      isolatedFromPersistentInventory: true,
+    }),
+    effectParameters: Object.freeze({
+      resourceId: 'ZIO_TIME_STACK',
+      stackMechanicName: 'Time Stack',
+      originalStackLimit: 5,
+      stackLimit: 6,
+      defBonusPercentPerStack: 8,
+      originalMaxDefBonusPercent: 40,
+      maxDefBonusPercent: 48,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max Time Stacks', original: '5 stacks (+40% DEF)', awakened: '6 stacks (+48% DEF)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_20_zi_o_04_kings_judgment',
+    collectibleId: 'heisei_20_zi_o',
+    requiredStar: 4,
+    awakeningTier: 4,
+    displayName: 'King’s Judgment',
+    description:
+      'Increases Time Break AoE damage multiplier from 320% to 360% of Zi-O’s effective DEF. Preserves all-living-enemies targeting, 30% Action Delay against surviving enemies, and the 80s cooldown.',
+    awakeningCategory: 'SKILL_MODIFIER',
+    resolutionMode: 'SKILL_PARAM_REPLACEMENT',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ziO.ultimateSkill,
+    triggerType: null,
+    effectType: 'DAMAGE',
+    conditionParameters: Object.freeze({
+      replacesOriginalParameter: true,
+      usesResolvedEffectiveDef: true,
+      preservesTargeting: true,
+      preservesActionDelayFraction: 0.3,
+      appliesActionDelayToSurvivingEnemiesOnly: true,
+      preservesCooldownSeconds: 80,
+    }),
+    effectParameters: Object.freeze({
+      scalingStat: 'DEF',
+      scalingSource: 'CASTER_DEF',
+      originalScalingMultiplier: 3.2,
+      scalingMultiplier: 3.6,
+      multiplierPercent: 360,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'AoE Ultimate Damage', original: '320% DEF', awakened: '360% DEF' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+  {
+    awakeningId: 'awk_heisei_20_zi_o_05_sovereign_of_time',
+    collectibleId: 'heisei_20_zi_o',
+    requiredStar: 5,
+    awakeningTier: 5,
+    displayName: 'Sovereign of Time',
+    description:
+      'When Time Break is activated with 6 Time Stacks, increases its direct damage by an additional 15% (maximum Ultimate multiplier: 360% × 1.15 = 414% effective DEF before other modifiers). Snapshots effective DEF and Time Stacks before damage resolution and uses the same snapshot across every AoE target. Does not consume Time Stacks, never grants retroactive bonus on the stack-generating cast, does not increase Action Delay, and grants no Time Stop, Action Advance, extra actions, or cooldown reduction.',
+    awakeningCategory: 'CONDITIONAL_EFFECT',
+    resolutionMode: 'CONDITIONAL_DIRECT_DAMAGE_MODIFIER',
+    awakeningRulesVersion: AWAKENING_RULES_VERSION,
+    targetSkillId: BATCH_04_SKILL_IDS.ziO.ultimateSkill,
+    additionalTargetSkillIds: Object.freeze([BATCH_04_SKILL_IDS.ziO.passiveSkill]),
+    triggerType: 'ON_CONDITIONAL_DAMAGE_EVAL',
+    effectType: 'CONDITIONAL_EFFECT',
+    conditionParameters: Object.freeze({
+      resourceId: 'ZIO_TIME_STACK',
+      stackMechanicName: 'Time Stack',
+      requiresMaxStacks: true,
+      requiredStackCount: 6,
+      directDamageOnly: true,
+      snapshotEffectiveDefAndStacksBeforeDamage: true,
+      sharedSnapshotForAllAoeTargets: true,
+      doesNotConsumeStacks: true,
+      noRetroactiveBonusOnSixthStackCast: true,
+      doesNotIncreaseActionDelay: true,
+      noTimeStop: true,
+      noActionAdvance: true,
+      noExtraActions: true,
+      noCooldownReduction: true,
+    }),
+    effectParameters: Object.freeze({
+      directDamageBonusPercent: 15,
+      directDamageMultiplier: 1.15,
+      baseSixStackCoefficient: 3.6,
+      combinedMaxCoefficientAt6Stacks: 4.14,
+      combinedMaxPercentAt6Stacks: 414,
+    }),
+    displayComparison: Object.freeze([
+      Object.freeze({ label: 'Max-Stack Ult Bonus', original: '×1.00 (360% DEF)', awakened: '×1.15 (414% DEF)' }),
+    ]),
+    implementationStatus: 'DEFINED',
+  },
+]);
+
 /**
- * Centralized Awakening Ability Registry (Phase 03.5.3-C1 + C2 + C3: Batch 01 + 02 + 03 = 75 definitions).
- * Batch 04 definitions remain empty until future phases.
+ * Centralized Awakening Ability Registry (Phase 03.5.3-C1–C4 Complete:
+ * Batch 01 + 02 + 03 + 04 = 20 Riders × 5 tiers = 100 unique definitions).
  */
 export const AWAKENING_REGISTRY: readonly AwakeningAbilityDefinition[] = Object.freeze([
   ...AWAKENING_BATCH_01,
   ...AWAKENING_BATCH_02,
   ...AWAKENING_BATCH_03,
+  ...AWAKENING_BATCH_04,
 ]);
 
 /**

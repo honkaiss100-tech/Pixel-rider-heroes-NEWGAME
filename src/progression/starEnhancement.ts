@@ -349,6 +349,12 @@ export function acquireRider(
       pendingBattleExp: 0,
       currentRarity: normalizeCurrentRarity(riderDef.rarity, riderDef.rarity),
       starLevel: 0,
+      skillLevels: {
+        basicAttack: 1,
+        activeSkill: 1,
+        ultimateSkill: 1,
+        passiveSkill: 1,
+      },
       unlockedForms: [riderDef.baseForm],
     };
 

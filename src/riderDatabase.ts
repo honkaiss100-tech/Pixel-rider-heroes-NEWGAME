@@ -2041,6 +2041,28 @@ export function getRiderAssetOrFallback(
 
 export const STARTER_RIDER_ID = 'heisei_01_kuuga';
 
+function createDefaultSkillLevelsRecord(): Record<SkillSlotKey, number> {
+  return {
+    basicAttack: 1,
+    activeSkill: 1,
+    ultimateSkill: 1,
+    passiveSkill: 1,
+  };
+}
+
+function normalizeSkillLevelValueForMigration(raw: unknown): number {
+  if (
+    typeof raw === 'number' &&
+    Number.isFinite(raw) &&
+    Number.isInteger(raw) &&
+    raw >= 1 &&
+    raw <= 10
+  ) {
+    return raw;
+  }
+  return 1;
+}
+
 export function createDefaultStarterRoster(): PlayerRosterSaveData {
   return {
     version: 2,
@@ -2055,6 +2077,7 @@ export function createDefaultStarterRoster(): PlayerRosterSaveData {
         pendingBattleExp: 0,
         currentRarity: RIDER_BY_ID[STARTER_RIDER_ID]?.rarity ?? null,
         starLevel: 0,
+        skillLevels: createDefaultSkillLevelsRecord(),
         unlockedForms: ['Mighty Form'],
       },
     },
@@ -2095,32 +2118,24 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
       }
 
       const rawSkillLevels = record?.skillLevels as Record<string, unknown> | undefined;
-      let migratedSkillLevels: Partial<Record<SkillSlotKey, number>> | undefined;
+      const migratedSkillLevels: Record<SkillSlotKey, number> = createDefaultSkillLevelsRecord();
       if (rawSkillLevels && typeof rawSkillLevels === 'object') {
-        const nextLevels: Partial<Record<SkillSlotKey, number>> = {};
-        if (typeof rawSkillLevels.basicAttack === 'number' && Number.isFinite(rawSkillLevels.basicAttack)) {
-          nextLevels.basicAttack = rawSkillLevels.basicAttack;
-        }
+        migratedSkillLevels.basicAttack = normalizeSkillLevelValueForMigration(
+          rawSkillLevels.basicAttack
+        );
         const activeLvl =
-          typeof rawSkillLevels.activeSkill === 'number'
+          rawSkillLevels.activeSkill !== undefined
             ? rawSkillLevels.activeSkill
             : rawSkillLevels.activeSkill1;
-        if (typeof activeLvl === 'number' && Number.isFinite(activeLvl)) {
-          nextLevels.activeSkill = activeLvl;
-        }
+        migratedSkillLevels.activeSkill = normalizeSkillLevelValueForMigration(activeLvl);
         const ultLvl =
-          typeof rawSkillLevels.ultimateSkill === 'number'
+          rawSkillLevels.ultimateSkill !== undefined
             ? rawSkillLevels.ultimateSkill
             : rawSkillLevels.ultimate;
-        if (typeof ultLvl === 'number' && Number.isFinite(ultLvl)) {
-          nextLevels.ultimateSkill = ultLvl;
-        }
-        if (typeof rawSkillLevels.passiveSkill === 'number' && Number.isFinite(rawSkillLevels.passiveSkill)) {
-          nextLevels.passiveSkill = rawSkillLevels.passiveSkill;
-        }
-        if (Object.keys(nextLevels).length > 0) {
-          migratedSkillLevels = nextLevels;
-        }
+        migratedSkillLevels.ultimateSkill = normalizeSkillLevelValueForMigration(ultLvl);
+        migratedSkillLevels.passiveSkill = normalizeSkillLevelValueForMigration(
+          rawSkillLevels.passiveSkill
+        );
       }
 
       const rawLevel =
@@ -2274,6 +2289,12 @@ export function createDevAllRidersRoster(
           : 0,
       currentRarity: normalizeCurrentRarity(rider.rarity, existing?.currentRarity),
       starLevel: normalizeStarLevelValue(existing?.starLevel),
+      skillLevels: {
+        basicAttack: normalizeSkillLevelValueForMigration(existing?.skillLevels?.basicAttack),
+        activeSkill: normalizeSkillLevelValueForMigration(existing?.skillLevels?.activeSkill),
+        ultimateSkill: normalizeSkillLevelValueForMigration(existing?.skillLevels?.ultimateSkill),
+        passiveSkill: normalizeSkillLevelValueForMigration(existing?.skillLevels?.passiveSkill),
+      },
       unlockedForms: existing?.unlockedForms?.includes(rider.baseForm)
         ? existing.unlockedForms
         : [...(existing?.unlockedForms ?? []), rider.baseForm],

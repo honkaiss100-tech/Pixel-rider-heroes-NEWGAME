@@ -113,6 +113,7 @@ function makeRichInventory(): PlayerInventoryState {
     gold: 1_000_000,
     expCredit: 0,
     items: {
+      ...inv.items,
       rider_memory_basic: 100,
       rider_memory_advanced: 100,
       rider_memory_premium: 100,

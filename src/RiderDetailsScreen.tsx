@@ -11,7 +11,6 @@ import {
   RIDER_BY_ID,
   RIDER_CLASSES,
   RIDER_DATABASE,
-  STARTER_RIDER_ID,
   STAT_METADATA,
   getRiderBaseForm,
   getRiderIndependentVariants,
@@ -31,23 +30,15 @@ import type {
 } from './riderDatabase';
 import {
   COMBAT_RESOURCES,
-  DEFAULT_MAX_SKILL_RESERVATIONS,
-  MAX_TEAM_SIZE,
   PASSIVE_TRIGGER_LABELS,
   SKILL_EFFECT_LABELS,
   SKILL_SLOT_ORDER,
   SKILL_TARGET_LABELS,
   STATUS_EFFECT_BY_ID,
-  loadSkillReservations,
-  saveSkillReservations,
 } from './skillDatabase';
-import type {
-  SkillReservationEntry,
-  SkillSlotKey,
-  TeamFormationSlot,
-} from './skillDatabase';
+import type { SkillSlotKey } from './skillDatabase';
 import { SkillIcon, StatusIcon } from './SkillIcon';
-import SkillReservationModal from './SkillReservationModal';
+import SkillUpgradeModal from './SkillUpgradeModal';
 import RarityUpgradeModal from './RarityUpgradeModal';
 import StarEnhancementModal, { StarRatingRow } from './StarEnhancementModal';
 import { RarityFrame } from './RarityFrame';
@@ -59,6 +50,16 @@ import { createEmptyInventory } from './progression/itemDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
 import { getLimitBreakRomanLabel } from './progression/progressionConfig';
 import { calculateCharacterStatsForRoster } from './progression/statCalculator';
+import {
+  MAX_SKILL_LEVEL,
+  getSkillLevel,
+  getSkillLevelInfo,
+} from './progression/skillLevel';
+import {
+  formatMultiplierAsPercent,
+  formatScaledPercentage,
+  resolveSkillForRoster,
+} from './progression/skillResolver';
 import {
   ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
@@ -437,7 +438,7 @@ export default function RiderDetailsScreen({
   const [fullArtFailed, setFullArtFailed] = useState(false);
   const [previewFormId, setPreviewFormId] = useState<string | null>(null);
   const [selectedSkillSlot, setSelectedSkillSlot] = useState<SkillSlotKey>('basicAttack');
-  const [reservationOpen, setReservationOpen] = useState(false);
+  const [skillUpgradeOpen, setSkillUpgradeOpen] = useState(false);
   const [rarityUpgradeOpen, setRarityUpgradeOpen] = useState(false);
   const [starEnhancementOpen, setStarEnhancementOpen] = useState(false);
 
@@ -455,47 +456,21 @@ export default function RiderDetailsScreen({
   const unlockableForms = useMemo(() => getRiderUnlockableForms(rider.id), [rider.id]);
   const independentVariants = useMemo(() => getRiderIndependentVariants(rider.id), [rider.id]);
 
-  // Build a minimal 3-Rider team configuration from actual owned roster (starter Kuuga first)
-  const teamSlots: TeamFormationSlot[] = useMemo(() => {
-    const ownedIds = RIDER_DATABASE.filter(
-      (r) => roster.ownedRiders[r.id]?.ownershipStatus === 'OWNED'
-    ).map((r) => r.id);
-    if (ownedIds.length === 0) {
-      ownedIds.push(STARTER_RIDER_ID);
-    }
-    const slots: TeamFormationSlot[] = [];
-    for (let i = 0; i < MAX_TEAM_SIZE; i++) {
-      slots.push({
-        teamSlotId: `team_slot_${i + 1}`,
-        riderId: ownedIds[i] ?? null,
-        formId: null,
-      });
-    }
-    return slots;
-  }, [roster]);
-
-  const [reservations, setReservations] = useState<readonly SkillReservationEntry[]>(() =>
-    loadSkillReservations(teamSlots, DEFAULT_MAX_SKILL_RESERVATIONS).reservations
-  );
-
-  const handleChangeReservations = (next: SkillReservationEntry[]) => {
-    setReservations(next);
-    saveSkillReservations({
-      version: 1,
-      maxReservations: DEFAULT_MAX_SKILL_RESERVATIONS,
-      reservations: next,
-    });
-  };
-
   // Reset per-Rider transient UI states directly when switching Riders
   useEffect(() => {
     setFullArtFailed(false);
     setPreviewFormId(null);
     setAdvancedOpen(false);
+    setSkillUpgradeOpen(false);
     setRarityUpgradeOpen(false);
     setStarEnhancementOpen(false);
     setSelectedSkillSlot('basicAttack');
   }, [rider.id]);
+
+  // Close transient Skill Upgrade modal when switching Forms
+  useEffect(() => {
+    setSkillUpgradeOpen(false);
+  }, [previewFormId]);
 
   // Scroll active selector item into view cleanly (no smooth animation)
   useEffect(() => {
@@ -577,7 +552,25 @@ export default function RiderDetailsScreen({
     SKILL_SLOT_ORDER.find((s) => s.slotKey === selectedSkillSlot) ?? SKILL_SLOT_ORDER[0];
   const selectedSkill = resolvedSkills[selectedSkillSlot];
   const selectedSkillAccent = getSkillSlotAccent(selectedSkillSlot, attributeMeta.color);
-  const selectedSkillLevel = playerRecord?.skillLevels?.[selectedSkillSlot];
+  const selectedSkillInfo = useMemo(
+    () =>
+      getSkillLevelInfo(
+        roster,
+        rider.id,
+        selectedSkillSlot,
+        activePreviewForm?.formId ?? null
+      ),
+    [roster, rider.id, selectedSkillSlot, activePreviewForm]
+  );
+  const selectedSkillLevel = selectedSkillInfo?.currentLevel ?? 1;
+  const isSelectedSkillMaxLevel = selectedSkillLevel >= MAX_SKILL_LEVEL;
+  const selectedResolvedSkill = useMemo(
+    () =>
+      resolveSkillForRoster(roster, rider.id, selectedSkillSlot, {
+        formId: activePreviewForm?.formId ?? null,
+      }),
+    [roster, rider.id, selectedSkillSlot, activePreviewForm]
+  );
 
   // Only load Full Art for the active Rider (never preload all 20)
   const fullArtSrc = effectiveTraits.fullArt;
@@ -1018,6 +1011,13 @@ export default function RiderDetailsScreen({
                     const accent = getSkillSlotAccent(slot.slotKey, attributeMeta.color);
                     const slotLabel = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].label : slot.label;
                     const slotShort = lang === 'th' ? SKILL_SLOT_LABELS_TH[slot.slotKey].shortLabel : slot.shortLabel;
+                    const slotLevel = getSkillLevel(
+                      roster,
+                      rider.id,
+                      slot.slotKey,
+                      activePreviewForm?.formId ?? null
+                    );
+                    const displaySlotLevel = slotLevel ?? 1;
                     return (
                       <button
                         key={slot.slotKey}
@@ -1029,7 +1029,7 @@ export default function RiderDetailsScreen({
                           borderColor: isSelected ? accent : '#303642',
                         }}
                         className={`skill-slot-btn ${isSelected ? 'skill-slot-btn-active' : ''}`}
-                        title={slotSkill ? `${slotLabel}: ${slotSkill.skillName}` : `${slotLabel}: ${t.underDev}`}
+                        title={slotSkill ? `${slotLabel}: ${slotSkill.skillName} (LV.${displaySlotLevel})` : `${slotLabel}: ${t.underDev}`}
                       >
                         <SkillIcon
                           skillId={slotSkill?.skillId}
@@ -1044,6 +1044,13 @@ export default function RiderDetailsScreen({
                           style={{ color: isSelected ? '#E8E9ED' : accent }}
                         >
                           {slotShort}
+                        </span>
+                        <span
+                          className={`text-[8px] font-semibold leading-tight tabular-nums ${
+                            slotLevel !== null ? 'text-[#D4B477]' : 'text-[#9299A6]'
+                          }`}
+                        >
+                          LV.{displaySlotLevel}
                         </span>
                       </button>
                     );
@@ -1089,11 +1096,13 @@ export default function RiderDetailsScreen({
                           </div>
                         </div>
                       </div>
-                      {typeof selectedSkillLevel === 'number' && (
-                        <span className="shrink-0 text-[10px] font-semibold text-[#D4B477] tabular-nums">
-                          LV.{selectedSkillLevel}
-                        </span>
-                      )}
+                      <span
+                        className={`shrink-0 text-[10px] font-semibold tabular-nums ${
+                          selectedSkillInfo ? 'text-[#D4B477]' : 'text-[#9299A6]'
+                        }`}
+                      >
+                        LV.{selectedSkillLevel} / {MAX_SKILL_LEVEL}
+                      </span>
                     </div>
 
                     {/* Metadata Rows: Target, Cooldown (Active/Ultimate only), Passive Trigger */}
@@ -1234,13 +1243,35 @@ export default function RiderDetailsScreen({
                                   )}
                                   {effLabel}
                                 </span>
-                                {eff.scalingStat && typeof eff.scalingMultiplier === 'number' && (
-                                  <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
-                                    {eff.hitCount && eff.hitCount > 1
-                                      ? `${eff.hitCount}×${Math.round(eff.scalingMultiplier * 100)}% ${eff.scalingStat} (${Math.round(eff.hitCount * eff.scalingMultiplier * 100)}%)`
-                                      : `${Math.round(eff.scalingMultiplier * 100)}% ${eff.scalingStat}`}
-                                  </span>
-                                )}
+                                {(() => {
+                                  if (!eff.scalingStat || typeof eff.scalingMultiplier !== 'number') {
+                                    return null;
+                                  }
+                                  const multKey = `effects[${idx}].scalingMultiplier`;
+                                  const resolvedMultRaw =
+                                    selectedResolvedSkill?.scaledParameters[multKey];
+                                  const resolvedMult =
+                                    typeof resolvedMultRaw === 'number'
+                                      ? resolvedMultRaw
+                                      : eff.scalingMultiplier;
+                                  const entry = selectedResolvedSkill?.parameterEntries.find(
+                                    (p) => p.parameterKey === multKey
+                                  );
+                                  const improved = Boolean(
+                                    entry?.hasAwakeningOverride || entry?.hasLevelImprovement
+                                  );
+                                  return (
+                                    <span
+                                      className={`text-[10px] font-semibold tabular-nums ${
+                                        improved ? 'text-[#22C55E]' : 'text-[#D4B477]'
+                                      }`}
+                                    >
+                                      {eff.hitCount && eff.hitCount > 1
+                                        ? `${eff.hitCount}×${formatMultiplierAsPercent(resolvedMult)} ${eff.scalingStat} (${formatMultiplierAsPercent(eff.hitCount * resolvedMult)})`
+                                        : `${formatMultiplierAsPercent(resolvedMult)} ${eff.scalingStat}`}
+                                    </span>
+                                  );
+                                })()}
                                 {!eff.scalingMultiplier &&
                                   typeof eff.actionAdvanceFraction === 'number' && (
                                     <span className="text-[10px] font-semibold text-[#45D9FF] tabular-nums">
@@ -1312,11 +1343,27 @@ export default function RiderDetailsScreen({
                                   typeof eff.effectResistanceBonusPoints !== 'number' &&
                                   typeof eff.blockRateBonusPoints !== 'number' &&
                                   typeof eff.cleanseCount !== 'number' &&
-                                  typeof eff.flatValue === 'number' && (
-                                    <span className="text-[10px] font-semibold text-[#D4B477] tabular-nums">
-                                      +{eff.flatValue}%
-                                    </span>
-                                  )}
+                                  typeof eff.flatValue === 'number' &&
+                                  (() => {
+                                    const flatKey = `effects[${idx}].flatValue`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[flatKey];
+                                    const val = typeof raw === 'number' ? raw : eff.flatValue;
+                                    const entry = selectedResolvedSkill?.parameterEntries.find(
+                                      (p) => p.parameterKey === flatKey
+                                    );
+                                    const improved = Boolean(
+                                      entry?.hasAwakeningOverride || entry?.hasLevelImprovement
+                                    );
+                                    return (
+                                      <span
+                                        className={`text-[10px] font-semibold tabular-nums ${
+                                          improved ? 'text-[#22C55E]' : 'text-[#D4B477]'
+                                        }`}
+                                      >
+                                        +{formatScaledPercentage(val)}
+                                      </span>
+                                    );
+                                  })()}
                               </div>
 
                               {(typeof eff.activationProbability === 'number' &&
@@ -1347,9 +1394,21 @@ export default function RiderDetailsScreen({
                               eff.noExtraAction ? (
                                 <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-[#9299A6] tabular-nums">
                                   {typeof eff.activationProbability === 'number' &&
-                                    eff.activationProbability < 100 && (
-                                      <span>{t.baseChance}: {eff.activationProbability}%</span>
-                                    )}
+                                    eff.activationProbability < 100 && (() => {
+                                      const probKey = `effects[${idx}].activationProbability`;
+                                      const raw = selectedResolvedSkill?.scaledParameters[probKey];
+                                      const val =
+                                        typeof raw === 'number' ? raw : eff.activationProbability;
+                                      return (
+                                        <span
+                                          className={
+                                            val > eff.activationProbability ? 'text-[#22C55E]' : undefined
+                                          }
+                                        >
+                                          {t.baseChance}: {val}%
+                                        </span>
+                                      );
+                                    })()}
                                   {typeof eff.stackCountApplied === 'number' &&
                                     eff.stackCountApplied > 1 && (
                                       <span className="text-[#E8E9ED]">
@@ -1484,17 +1543,40 @@ export default function RiderDetailsScreen({
                                       No extra action
                                     </span>
                                   )}
-                                  {typeof eff.durationSeconds === 'number' && (
-                                    <span>{t.duration}: {eff.durationSeconds}{t.secondsSuffix}</span>
-                                  )}
+                                  {typeof eff.durationSeconds === 'number' && (() => {
+                                    const durKey = `effects[${idx}].durationSeconds`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[durKey];
+                                    const val =
+                                      typeof raw === 'number' ? raw : eff.durationSeconds;
+                                    return (
+                                      <span
+                                        className={val > eff.durationSeconds ? 'text-[#22C55E]' : undefined}
+                                      >
+                                        {t.duration}: {val}{t.secondsSuffix}
+                                      </span>
+                                    );
+                                  })()}
                                   {!eff.durationSeconds && eff.durationLabel && (
                                     <span>{eff.durationLabel}</span>
                                   )}
-                                  {typeof eff.stackLimit === 'number' && (
-                                    <span>{t.maxStacks}: {eff.stackLimit}</span>
-                                  )}
+                                  {typeof eff.stackLimit === 'number' && (() => {
+                                    const stackKey = `effects[${idx}].stackLimit`;
+                                    const raw = selectedResolvedSkill?.scaledParameters[stackKey];
+                                    const val = typeof raw === 'number' ? raw : eff.stackLimit;
+                                    return (
+                                      <span className={val > eff.stackLimit ? 'text-[#22C55E]' : undefined}>
+                                        {t.maxStacks}: {val}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               ) : null}
+
+                              {eff.activationCondition && (
+                                <p className="mt-0.5 text-[10px] leading-snug text-[#D4B477]/90">
+                                  {t.condition}: {eff.activationCondition}
+                                </p>
+                              )}
 
                               {eff.applicationRule && (
                                 <p className="mt-0.5 text-[10px] leading-snug text-[#9299A6]">
@@ -1510,6 +1592,66 @@ export default function RiderDetailsScreen({
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+
+                    {/* Centralized Resolver Summary: Unconditional Awakening Overrides, Separate Conditional Effects & Scaling Status */}
+                    {selectedResolvedSkill && (
+                      <div className="mt-2.5 space-y-1.5 border-t border-[#303642]/70 pt-2">
+                        {selectedResolvedSkill.appliedAwakenings.some(
+                          (a) => a.role === 'PARAMETER_OVERRIDE'
+                        ) && (
+                          <div className="border border-[#22C55E]/40 bg-[#112419]/60 px-2 py-1 text-[10px]">
+                            <div className="font-semibold text-[#22C55E]">
+                              {t.awakeningOverridesLabel}
+                            </div>
+                            <div className="mt-0.5 space-y-0.5 text-[#E8E9ED]/90">
+                              {selectedResolvedSkill.appliedAwakenings
+                                .filter((a) => a.role === 'PARAMETER_OVERRIDE')
+                                .map((awk) => (
+                                  <div key={awk.awakeningId} className="leading-snug">
+                                    <span className="text-[#D4B477]">★{awk.requiredStar}</span>{' '}
+                                    {awk.displayName}
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedResolvedSkill.conditionalEffects.length > 0 && (
+                          <div className="border border-[#D4B477]/40 bg-[#261E11]/50 px-2 py-1 text-[10px]">
+                            <div className="font-semibold text-[#D4B477]">
+                              {t.conditionalEffectsLabel}
+                            </div>
+                            <div className="mt-0.5 space-y-0.5 text-[#E8E9ED]/90">
+                              {selectedResolvedSkill.conditionalEffects.map((cond) => (
+                                <div key={cond.awakeningId} className="leading-snug">
+                                  <span className="text-[#D4B477]">★{cond.requiredStar}</span>{' '}
+                                  {cond.displayName}
+                                  {cond.displayComparison[0] && (
+                                    <span className="ml-1 text-[#9299A6]">
+                                      ({cond.displayComparison[0].awakened})
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {(selectedResolvedSkill.scalingMappingStatus === 'PENDING' ||
+                          selectedResolvedSkill.combatImplementationStatus ===
+                            'AWAKENING_PENDING') && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-[#9299A6]">
+                            {selectedResolvedSkill.scalingMappingStatus === 'PENDING' && (
+                              <span>{t.scalingPendingBadge}</span>
+                            )}
+                            {selectedResolvedSkill.combatImplementationStatus ===
+                              'AWAKENING_PENDING' && (
+                              <span>· {t.combatPendingBadge}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </>
@@ -1537,18 +1679,18 @@ export default function RiderDetailsScreen({
                 )}
               </div>
 
-              {/* Skill Reservation Launcher (3-Rider max, Active & Ultimate only) */}
+              {/* Skill Upgrade Launcher (replaces Skill Reservation entry point in Character Details only) */}
               <div className="mt-auto pt-1">
                 <button
                   type="button"
-                  onClick={() => setReservationOpen(true)}
+                  onClick={() => setSkillUpgradeOpen(true)}
                   className="skill-reservation-launch-btn"
                 >
                   <span className="font-pixel text-[9px] tracking-[0.05em] text-[#D4B477]">
-                    {t.skillReservation}
+                    {isSelectedSkillMaxLevel ? t.maxLevel : t.upgradeSkill}
                   </span>
                   <span className="text-[10px] text-[#9299A6] tabular-nums">
-                    {reservations.length}/{DEFAULT_MAX_SKILL_RESERVATIONS} {t.reservedCount}
+                    LV.{selectedSkillLevel} / {MAX_SKILL_LEVEL}
                   </span>
                 </button>
               </div>
@@ -1753,15 +1895,16 @@ export default function RiderDetailsScreen({
         </div>
       )}
 
-      {/* 4. SKILL RESERVATION MODAL (Phase 03.4.1 — Static Dark Premium Pixel RPG) */}
-      {reservationOpen && (
-        <SkillReservationModal
-          teamSlots={teamSlots}
+      {/* 4. SKILL UPGRADE MODAL (Phase 03.5.4-C — Static Dark Premium Pixel RPG) */}
+      {skillUpgradeOpen && (
+        <SkillUpgradeModal
+          rider={rider}
+          activeForm={activePreviewForm}
+          slotKey={selectedSkillSlot}
           roster={roster}
-          reservations={reservations}
-          maxReservations={DEFAULT_MAX_SKILL_RESERVATIONS}
-          onChangeReservations={handleChangeReservations}
-          onClose={() => setReservationOpen(false)}
+          inventory={effectiveInventory}
+          onCommitProgression={effectiveCommitProgression}
+          onClose={() => setSkillUpgradeOpen(false)}
         />
       )}
 

@@ -108,6 +108,7 @@ function makeRichInventory(overrides?: Partial<PlayerInventoryState>): PlayerInv
     gold: 500000,
     expCredit: 0,
     items: {
+      ...base.items,
       rider_memory_basic: 50,
       rider_memory_advanced: 50,
       rider_memory_premium: 50,
