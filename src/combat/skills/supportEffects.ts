@@ -316,9 +316,17 @@ export function calculateHealing(input: HealingCalculationInput): HealingResult 
     resolvedSkill
   );
   const combinedBase = baseHeal + conditionalBonusHeal;
+  let healingReceivedDelta = 0;
+  for (const st of target.statusEffects) {
+    if (!st || st.metadata?.isValid === false) continue;
+    if (st.modifierStat !== 'HEALING_RECEIVED') continue;
+    const mag = typeof st.magnitude === 'number' && Number.isFinite(st.magnitude) ? st.magnitude : 0;
+    healingReceivedDelta += mag * Math.max(1, st.stacks || 1);
+  }
+  const healingReceivedMultiplier = Math.max(0, 1 + healingReceivedDelta / 100);
   const calculatedHeal = Math.max(
     0,
-    Math.round(combinedBase * (1 + rawHealingBonus / 100))
+    Math.round(combinedBase * (1 + rawHealingBonus / 100) * healingReceivedMultiplier)
   );
   const hpAfter = clampHp(hpBefore + calculatedHeal, maxHp);
   const actualHpRestored = Math.max(0, hpAfter - hpBefore);

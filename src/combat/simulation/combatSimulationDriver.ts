@@ -29,6 +29,11 @@ import {
   registerReviveCharge,
 } from '../skills/supportEffects';
 import {
+  applyActionManipulation,
+  applyCleanseOrDispel,
+  applyStatusEffect,
+} from '../skills/statusEffects';
+import {
   advanceOpeningPresentation,
   disposeCombatSession,
   setCombatSessionPaused,
@@ -321,6 +326,66 @@ export class CombatSimulationDriver {
     this.session = res.session;
     this.emit('meaningful');
     return { ok: true, message: `Revived at ${res.result?.hpAfter}/${res.result?.maxHp} HP` };
+  }
+
+  public applyDebugStatus(
+    targetBattleUnitId: string,
+    statusId: string,
+    options?: { durationSeconds?: number; magnitude?: number; category?: 'BUFF' | 'DEBUFF'; stacks?: number }
+  ): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const unit = getCombatUnitById(this.session, targetBattleUnitId);
+    if (!unit) return { ok: false, message: 'Unit not found.' };
+    const key = `dev_status:${this.session.eventSequence + 1}:${targetBattleUnitId}:${statusId}`;
+    const res = applyStatusEffect(this.session, {
+      casterBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      sourceEffectKey: key,
+      statusIdOverride: statusId,
+      categoryOverride: options?.category,
+      durationSecondsOverride: options?.durationSeconds ?? 8,
+      magnitudeOverride: options?.magnitude,
+      stackCountOverride: options?.stacks,
+      forceGuaranteed: true,
+    });
+    this.session = res.session;
+    this.emit('meaningful');
+    return { ok: res.outcome === 'applied' || res.outcome === 'refreshed' || res.outcome === 'stacked', message: `${statusId}: ${res.outcome}` };
+  }
+
+  public applyDebugCleanseOrDispel(
+    targetBattleUnitId: string,
+    mode: 'CLEANSE' | 'DISPEL',
+    count = 1
+  ): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const res = applyCleanseOrDispel(this.session, {
+      actorBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      mode,
+      count,
+      priority: 'OLDEST_FIRST',
+    });
+    this.session = res.session;
+    this.emit('meaningful');
+    return { ok: res.removedCount > 0, message: `${mode}: removed ${res.removedCount}` };
+  }
+
+  public applyDebugActionManip(
+    targetBattleUnitId: string,
+    mode: 'ADVANCE' | 'DELAY',
+    fraction = 0.3
+  ): { ok: boolean; message: string } {
+    if (!this.isCurrentSessionValid()) return { ok: false, message: 'Session inactive.' };
+    const res = applyActionManipulation(this.session, {
+      actorBattleUnitId: targetBattleUnitId,
+      targetBattleUnitId,
+      mode,
+      fraction,
+    });
+    this.session = res.session;
+    this.emit('meaningful');
+    return { ok: res.applied, message: `${mode}: ${res.applied ? 'applied' : res.reason}` };
   }
 
   private handleVisibilityChange = (): void => {

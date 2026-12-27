@@ -34,11 +34,26 @@ import type {
 
 export type FloatingCombatTextKind =
   | 'damage'
+  | 'dot'
   | 'heal'
   | 'shield'
   | 'shield_break'
   | 'death_prevention'
-  | 'revive';
+  | 'revive'
+  | 'status_buff'
+  | 'status_debuff'
+  | 'status_control'
+  | 'resist'
+  | 'immune'
+  | 'cleanse'
+  | 'dispel'
+  | 'action_manip'
+  | 'passive'
+  | 'passive_stack'
+  | 'passive_aura'
+  | 'counterattack'
+  | 'lifesteal'
+  | 'awakening';
 
 export interface FloatingCombatTextItem {
   readonly eventId: string;
@@ -393,6 +408,57 @@ interface RenderUnitEntry {
   readonly formId?: string | null;
   readonly facing: 'left' | 'right';
   readonly enemy?: BattleEnemyPlaceholder;
+  readonly statuses?: readonly OverheadStatusSlotData[];
+}
+
+function mapCombatStatusesToOverhead(
+  statusEffects: readonly {
+    instanceId: string;
+    statusId: string;
+    displayName?: string;
+    description?: string;
+    category?: 'BUFF' | 'DEBUFF';
+    effectKind?: string;
+    stacks: number;
+    magnitude?: number;
+    durationMode?: 'SECONDS' | 'ACTIONS' | 'BATTLE_LONG';
+    remainingDurationSeconds: number | null;
+    remainingActions?: number | null;
+    removable?: boolean;
+    metadata?: Readonly<Record<string, unknown>>;
+  }[] | undefined
+): OverheadStatusSlotData[] {
+  if (!statusEffects || statusEffects.length === 0) return [];
+  return statusEffects
+    .filter((st) => st.metadata?.hideFromStatusBar !== true)
+    .map((st) => {
+    const idUpper = String(st.statusId).toUpperCase();
+    const category: OverheadStatusSlotData['category'] =
+      st.effectKind === 'SHIELD' || idUpper === 'SHIELD'
+        ? 'SHIELD'
+        : st.effectKind === 'CONTROL' ||
+            idUpper === 'STUN' ||
+            idUpper === 'FREEZE' ||
+            idUpper === 'SILENCE' ||
+            idUpper === 'TAUNT'
+          ? 'CONTROL'
+          : st.category === 'DEBUFF'
+            ? 'DEBUFF'
+            : 'BUFF';
+    return {
+      statusId: String(st.statusId),
+      category,
+      instanceId: st.instanceId,
+      displayName: st.displayName,
+      description: st.description,
+      stacks: st.stacks,
+      magnitude: st.magnitude,
+      durationMode: st.durationMode,
+      remainingDurationSeconds: st.remainingDurationSeconds,
+      remainingActions: st.remainingActions,
+      removable: st.removable,
+    };
+  });
 }
 
 export interface BattleFormationProps {
@@ -523,6 +589,7 @@ export const BattleFormation = memo(function BattleFormation({
         riderId: rider.id,
         formId: activeForm?.formId ?? combatUnit?.formId ?? slot?.formId ?? null,
         facing: placement.facing,
+        statuses: mapCombatStatusesToOverhead(combatUnit?.statusEffects),
       });
     }
 
@@ -577,6 +644,7 @@ export const BattleFormation = memo(function BattleFormation({
         element: combatUnit?.element ?? null,
         facing: placement.facing,
         enemy: resolvedEnemy,
+        statuses: mapCombatStatusesToOverhead(combatUnit?.statusEffects),
       });
     }
 
@@ -762,6 +830,8 @@ export const BattleFormation = memo(function BattleFormation({
                 shieldAmount={unit.shieldAmount}
                 hpPercent={unit.hpPercent}
                 element={unit.element}
+                buffs={unit.statuses?.filter((s) => s.category === 'BUFF' || s.category === 'SHIELD')}
+                debuffs={unit.statuses?.filter((s) => s.category === 'DEBUFF' || s.category === 'CONTROL')}
                 isTargeted={selectedSlotId === unit.slotId}
               />
             </div>
@@ -794,27 +864,69 @@ export const BattleFormation = memo(function BattleFormation({
             const kindClass =
               kind === 'heal'
                 ? 'is-heal'
-                : kind === 'shield'
-                  ? 'is-shield'
-                  : kind === 'shield_break'
-                    ? 'is-shield-break'
-                    : kind === 'death_prevention'
-                      ? 'is-death-prevention'
-                      : kind === 'revive'
-                        ? 'is-revive'
-                        : '';
+                : kind === 'dot'
+                  ? 'is-dot'
+                  : kind === 'shield'
+                    ? 'is-shield'
+                    : kind === 'shield_break'
+                      ? 'is-shield-break'
+                      : kind === 'death_prevention'
+                        ? 'is-death-prevention'
+                        : kind === 'revive'
+                          ? 'is-revive'
+                          : kind === 'status_buff'
+                            ? 'is-status-buff'
+                            : kind === 'status_debuff'
+                              ? 'is-status-debuff'
+                              : kind === 'status_control'
+                                ? 'is-status-control'
+                                : kind === 'resist' || kind === 'immune'
+                                  ? 'is-status-resist'
+                                  : kind === 'cleanse' || kind === 'dispel'
+                                    ? 'is-status-cleanse'
+                                    : kind === 'action_manip'
+                                      ? 'is-action-manip'
+                                      : kind === 'passive' || kind === 'passive_aura'
+                                        ? 'is-passive'
+                                        : kind === 'passive_stack'
+                                          ? 'is-passive-stack'
+                                          : kind === 'counterattack'
+                                            ? 'is-counterattack'
+                                            : kind === 'lifesteal'
+                                              ? 'is-lifesteal'
+                                              : kind === 'awakening'
+                                                ? 'is-awakening'
+                                                : '';
             const primaryText =
               kind === 'heal'
                 ? `+${item.displayDamage}`
                 : kind === 'shield'
                   ? `+${item.displayDamage}`
-                  : kind === 'shield_break'
-                    ? 'BREAK'
-                    : kind === 'death_prevention'
-                      ? item.labelText ?? 'SAVED'
-                      : kind === 'revive'
-                        ? item.labelText ?? 'REVIVE'
-                        : String(item.displayDamage);
+                  : kind === 'dot'
+                    ? `-${item.displayDamage}`
+                    : kind === 'shield_break'
+                      ? 'BREAK'
+                      : kind === 'death_prevention'
+                        ? item.labelText ?? 'SAVED'
+                        : kind === 'revive'
+                          ? item.labelText ?? 'REVIVE'
+                          : kind === 'status_buff' ||
+                              kind === 'status_debuff' ||
+                              kind === 'status_control' ||
+                              kind === 'resist' ||
+                              kind === 'immune' ||
+                              kind === 'cleanse' ||
+                              kind === 'dispel' ||
+                              kind === 'action_manip' ||
+                              kind === 'passive' ||
+                              kind === 'passive_stack' ||
+                              kind === 'passive_aura' ||
+                              kind === 'counterattack' ||
+                              kind === 'awakening'
+                            ? item.labelText ?? ''
+                            : kind === 'lifesteal'
+                              ? `+${item.displayDamage}`
+                              : String(item.displayDamage);
 
             return (
               <div
@@ -867,7 +979,23 @@ export const BattleFormation = memo(function BattleFormation({
                       )}
                     </div>
                   )}
-                {kind !== 'damage' && item.labelText && kind !== 'death_prevention' && kind !== 'revive' && (
+                {kind !== 'damage' &&
+                  item.labelText &&
+                  kind !== 'death_prevention' &&
+                  kind !== 'revive' &&
+                  kind !== 'status_buff' &&
+                  kind !== 'status_debuff' &&
+                  kind !== 'status_control' &&
+                  kind !== 'resist' &&
+                  kind !== 'immune' &&
+                  kind !== 'cleanse' &&
+                  kind !== 'dispel' &&
+                  kind !== 'action_manip' &&
+                  kind !== 'passive' &&
+                  kind !== 'passive_stack' &&
+                  kind !== 'passive_aura' &&
+                  kind !== 'counterattack' &&
+                  kind !== 'awakening' && (
                   <div className="battle-fct-labels">
                     <span className={`battle-fct-tag ${kindClass}`}>{item.labelText}</span>
                   </div>

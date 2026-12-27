@@ -509,8 +509,18 @@ export const FULL_ART_PORTRAIT_FOCUS: Readonly<Record<string, string>> = {
   heisei_10_decade: '45% 8%',
 };
 
-/** Future status-effect icon container contract (rendered empty in Phase 04.1.1). */
+/** Compact battle status-effect icon contract (Phase 04.4-D). */
 export interface OverheadStatusSlotData {
   readonly statusId: string;
-  readonly category: 'BUFF' | 'DEBUFF';
+  readonly category: 'BUFF' | 'DEBUFF' | 'SHIELD' | 'CONTROL';
+  readonly instanceId?: string;
+  readonly displayName?: string;
+  readonly description?: string;
+  readonly stacks?: number;
+  readonly magnitude?: number;
+  readonly durationMode?: 'SECONDS' | 'ACTIONS' | 'BATTLE_LONG';
+  readonly remainingDurationSeconds?: number | null;
+  readonly remainingActions?: number | null;
+  readonly removable?: boolean;
+  readonly shieldAmount?: number;
 }

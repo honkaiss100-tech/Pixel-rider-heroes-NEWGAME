@@ -655,9 +655,9 @@ export function runAllPhase044BTests(): Phase044BTestSuiteReport {
     const kpRes = executeSupportedSkillInTestSession(killPrim, { casterBattleUnitId: killPrim.playerUnits[0].battleUnitId, skillSlot: 'ultimateSkill' }, { randomSource: createFixedRandomSource(0.99) });
     assert(kpRes.session.battleOutcome === 'victory' && kpRes.session.activeAction === null, 'Expected immediate victory & lock cleanup.');
 
-    // Mixed-effect unsupported rejection check (Ryuki Active = AoE + BURN)
-    const ryukiActiveClass = classifySkillEffects(SKILL_BY_ID['skill_heisei_03_ryuki_base_active']);
-    assert(!ryukiActiveClass.supported && ryukiActiveClass.unsupportedCategories.includes('DAMAGE_OVER_TIME'), 'Ryuki Active (AoE + BURN) must remain rejected.');
+    // Mixed-effect unsupported rejection check (Kuuga Ult = CONDITIONAL_EFFECT deferred)
+    const kuugaUltClass = classifySkillEffects(SKILL_BY_ID['skill_heisei_01_kuuga_mighty_ultimate']);
+    assert(!kuugaUltClass.supported, 'Kuuga Ult (CONDITIONAL_EFFECT) must remain rejected.');
 
     // Disposal cleanup & zero save mutation
     const disposed = disposeCombatSession(started.session);
@@ -668,7 +668,7 @@ export function runAllPhase044BTests(): Phase044BTestSuiteReport {
     const deadRej = requestAndValidateSkillExecution(dead, { casterBattleUnitId: s.playerUnits[0].battleUnitId, skillSlot: 'ultimateSkill', targetBattleUnitId: s.enemyUnits[0].battleUnitId });
     assert(!deadRej.ok && deadRej.rejectionCode === 'TARGET_INELIGIBLE', 'Defeated target should reject.');
 
-    return 'No duplicate hits, pause blocked, x1===x2 deterministic, victory clears lock, mixed AoE+BURN rejected, disposal clean.';
+    return 'No duplicate hits, pause blocked, x1===x2 deterministic, victory clears lock, mixed deferred skill rejected, disposal clean.';
   });
 
   const passed = results.filter((r) => r.passed).length;

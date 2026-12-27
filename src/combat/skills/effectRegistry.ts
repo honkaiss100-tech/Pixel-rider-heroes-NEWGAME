@@ -43,12 +43,22 @@ import {
   buildDamageRequestsFromSkill,
   calculateAndApplyDamage,
 } from '../damage';
+import { combineEquipmentDefensePenetration } from './equipmentEffects';
 import type {
   CombatRandomSource,
   DamageResult,
   DamageSource,
   DamageType,
 } from '../damage';
+import {
+  applyActionManipulation,
+  applyCleanseOrDispel,
+  applyStatusEffect,
+  collectStatusDamageModifiers,
+  normalizeStatusId,
+  resolveCanonicalStatusDef,
+} from './statusEffects';
+import { collectPassiveDamageModifiers } from './passiveEngine';
 import {
   applyHealingToUnit,
   applyShieldToUnit,
@@ -91,7 +101,7 @@ export const ALL_SKILL_EFFECT_CATEGORIES: readonly SkillEffectCategory[] = Objec
   'SURVIVAL_EFFECTS',
 ]);
 
-const DOT_STATUS_IDS = new Set<StatusId | string>(['BURN', 'BLEED', 'SHOCK']);
+const DOT_STATUS_IDS = new Set<StatusId | string>(['BURN', 'BLEED', 'BLEEDING', 'POISON']);
 const CROWD_CONTROL_STATUS_IDS = new Set<StatusId | string>([
   'STUN',
   'FREEZE',
@@ -127,6 +137,13 @@ const IMPLEMENTED_RUNTIME_EFFECT_TYPES = new Set<string>([
   'SHIELD',
   'DEATH_PREVENTION',
   'SELF_REVIVE',
+  'APPLY_BUFF',
+  'APPLY_DEBUFF',
+  'MODIFY_STAT',
+  'CLEANSE',
+  'DISPEL',
+  'ACTION_ADVANCE',
+  'ACTION_DELAY',
 ]);
 
 const MULTI_TARGET_TYPES = new Set<string>([
@@ -310,39 +327,145 @@ function classifySingleEffect(
       return;
     }
 
-    case 'APPLY_BUFF':
-    case 'MODIFY_STAT':
-    case 'TEAM_AURA':
+    case 'APPLY_BUFF': {
       addUnique(categories, 'BUFF');
-      reasons.push(`${prefix}: ${effect.effectType} effect handler is deferred to Phase 04.4-D.`);
-      return;
-
-    case 'APPLY_DEBUFF': {
-      const sid = effect.statusEffectId ?? '';
-      if (DOT_STATUS_IDS.has(sid)) {
-        addUnique(categories, 'DAMAGE_OVER_TIME');
-        reasons.push(`${prefix}: APPLY_DEBUFF (${sid}) requires DAMAGE_OVER_TIME handler (deferred to Phase 04.4-D).`);
-      } else if (CROWD_CONTROL_STATUS_IDS.has(sid)) {
-        addUnique(categories, 'CROWD_CONTROL');
-        reasons.push(`${prefix}: APPLY_DEBUFF (${sid}) requires CROWD_CONTROL handler (deferred to Phase 04.4-D).`);
-      } else {
-        addUnique(categories, 'DEBUFF');
-        reasons.push(`${prefix}: APPLY_DEBUFF${sid ? ` (${sid})` : ''} effect handler is deferred to Phase 04.4-D.`);
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported APPLY_BUFF target "${effect.target}".`);
+      }
+      const normalizedId = normalizeStatusId(effect.statusEffectId);
+      const def = resolveCanonicalStatusDef(normalizedId);
+      if (!def && !effect.modifierCategory) {
+        reasons.push(`${prefix}: unknown statusEffectId "${String(effect.statusEffectId ?? '')}" for APPLY_BUFF.`);
+      }
+      const dur = effect.durationSeconds ?? def?.duration ?? null;
+      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
+        reasons.push(`${prefix}: missing positive durationSeconds for APPLY_BUFF (${normalizedId}).`);
+      }
+      if (
+        effect.activationProbability !== undefined &&
+        effect.activationProbability !== null &&
+        (typeof effect.activationProbability !== 'number' ||
+          !Number.isFinite(effect.activationProbability) ||
+          effect.activationProbability < 0 ||
+          effect.activationProbability > 100)
+      ) {
+        reasons.push(`${prefix}: invalid activationProbability (${String(effect.activationProbability)}) for APPLY_BUFF.`);
       }
       return;
     }
 
-    case 'CLEANSE':
-    case 'DISPEL':
-      addUnique(categories, 'DISPEL');
-      reasons.push(`${prefix}: ${effect.effectType} effect handler is deferred.`);
+    case 'MODIFY_STAT': {
+      addUnique(categories, 'BUFF');
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported MODIFY_STAT target "${effect.target}".`);
+      }
+      if (!effect.modifierCategory && !effect.statusEffectId) {
+        reasons.push(`${prefix}: MODIFY_STAT requires modifierCategory or statusEffectId.`);
+      }
+      const dur = effect.durationSeconds ?? null;
+      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
+        reasons.push(`${prefix}: missing positive durationSeconds for MODIFY_STAT.`);
+      }
+      const hasVal =
+        typeof effect.flatValue === 'number' ||
+        typeof effect.effectResistanceBonusPoints === 'number' ||
+        typeof effect.blockRateBonusPoints === 'number' ||
+        typeof effect.bonusCritRatePoints === 'number';
+      if (!hasVal) {
+        reasons.push(`${prefix}: MODIFY_STAT is missing a numeric modifier value.`);
+      }
+      return;
+    }
+
+    case 'TEAM_AURA':
+      addUnique(categories, 'PASSIVE_TRIGGERS');
+      reasons.push(`${prefix}: TEAM_AURA execution is deferred to Phase 04.4-E.`);
       return;
 
-    case 'ACTION_ADVANCE':
-    case 'ACTION_DELAY':
+    case 'APPLY_DEBUFF': {
+      const normalizedId = normalizeStatusId(effect.statusEffectId);
+      const def = resolveCanonicalStatusDef(normalizedId);
+      if (DOT_STATUS_IDS.has(normalizedId)) {
+        addUnique(categories, 'DAMAGE_OVER_TIME');
+      } else if (CROWD_CONTROL_STATUS_IDS.has(normalizedId)) {
+        addUnique(categories, 'CROWD_CONTROL');
+      } else {
+        addUnique(categories, 'DEBUFF');
+      }
+      if (!SUPPORTED_OFFENSIVE_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported APPLY_DEBUFF target "${effect.target}".`);
+      }
+      if (!def) {
+        reasons.push(`${prefix}: unknown statusEffectId "${String(effect.statusEffectId ?? '')}" for APPLY_DEBUFF.`);
+      }
+      if (
+        typeof effect.activationProbability !== 'number' ||
+        !Number.isFinite(effect.activationProbability) ||
+        effect.activationProbability < 0 ||
+        effect.activationProbability > 100
+      ) {
+        reasons.push(
+          `${prefix}: missing valid activationProbability for APPLY_DEBUFF (${normalizedId}) — refusing to invent base chance.`
+        );
+      }
+      const dur = effect.durationSeconds ?? def?.duration ?? null;
+      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
+        reasons.push(`${prefix}: missing positive durationSeconds for APPLY_DEBUFF (${normalizedId}).`);
+      }
+      return;
+    }
+
+    case 'CLEANSE': {
+      addUnique(categories, 'DISPEL');
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported CLEANSE target "${effect.target}".`);
+      }
+      const count = effect.cleanseCount ?? 1;
+      if (!Number.isInteger(count) || count < 1) {
+        reasons.push(`${prefix}: invalid cleanseCount (${String(effect.cleanseCount)}) for CLEANSE.`);
+      }
+      return;
+    }
+
+    case 'DISPEL': {
+      addUnique(categories, 'DISPEL');
+      if (!SUPPORTED_OFFENSIVE_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported DISPEL target "${effect.target}".`);
+      }
+      const count = effect.cleanseCount ?? 1;
+      if (!Number.isInteger(count) || count < 1) {
+        reasons.push(`${prefix}: invalid dispel count (${String(effect.cleanseCount)}) for DISPEL.`);
+      }
+      return;
+    }
+
+    case 'ACTION_ADVANCE': {
+      addUnique(categories, 'ACTION_MANIPULATION');
+      if (!SUPPORTED_ALLY_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported ACTION_ADVANCE target "${effect.target}".`);
+      }
+      const frac = effect.actionAdvanceFraction;
+      if (typeof frac !== 'number' || !Number.isFinite(frac) || frac <= 0 || frac > 1) {
+        reasons.push(`${prefix}: invalid actionAdvanceFraction (${String(frac)}) for ACTION_ADVANCE.`);
+      }
+      return;
+    }
+
+    case 'ACTION_DELAY': {
+      addUnique(categories, 'ACTION_MANIPULATION');
+      if (!SUPPORTED_OFFENSIVE_TARGETS.has(effect.target)) {
+        reasons.push(`${prefix}: unsupported ACTION_DELAY target "${effect.target}".`);
+      }
+      const frac = effect.actionDelayFraction;
+      if (typeof frac !== 'number' || !Number.isFinite(frac) || frac <= 0 || frac > 1) {
+        reasons.push(`${prefix}: invalid actionDelayFraction (${String(frac)}) for ACTION_DELAY.`);
+      }
+      return;
+    }
+
     case 'MODIFY_COOLDOWN':
       addUnique(categories, 'ACTION_MANIPULATION');
-      reasons.push(`${prefix}: ${effect.effectType} effect handler is deferred.`);
+      reasons.push(`${prefix}: MODIFY_COOLDOWN is deferred to Phase 04.5.`);
       return;
 
     case 'DEATH_PREVENTION': {
@@ -389,7 +512,14 @@ function inferDamagePattern(skill: SkillDefinition): SkillDamagePattern | null {
       e.effectType === 'HEAL' ||
       e.effectType === 'SHIELD' ||
       e.effectType === 'DEATH_PREVENTION' ||
-      e.effectType === 'SELF_REVIVE'
+      e.effectType === 'SELF_REVIVE' ||
+      e.effectType === 'APPLY_BUFF' ||
+      e.effectType === 'APPLY_DEBUFF' ||
+      e.effectType === 'MODIFY_STAT' ||
+      e.effectType === 'CLEANSE' ||
+      e.effectType === 'DISPEL' ||
+      e.effectType === 'ACTION_ADVANCE' ||
+      e.effectType === 'ACTION_DELAY'
   );
 
   if (dmgEffects.length === 0) {
@@ -501,6 +631,22 @@ const ALLOWED_EFFECT_NUMERIC_OVERLAY_KEYS = new Set<string>([
   'defIgnorePercent',
   'activationProbability',
   'durationSeconds',
+  'stackLimit',
+  'healingBonusPoints',
+  'damageDealtBonusPoints',
+  'effectHitRateBonusPoints',
+  'effectResistanceBonusPoints',
+  'blockRateBonusPoints',
+  'perStackDefBonusPoints',
+  'perStackSpdBonusPoints',
+  'perStackDamageReductionPoints',
+  'bonusCritDamagePointsPerStack',
+  'perStackScalingMultiplier',
+  'cleanseCount',
+  'actionAdvanceFraction',
+  'actionDelayFraction',
+  'cooldownReductionSeconds',
+  'conditionalDamageBonusFraction',
 ]);
 
 /**
@@ -658,16 +804,33 @@ function executeDamageStepHandler(
 
   const resolvedDamageType = mapEffectDamageType(chosenEffect.damageType);
   const hitSpec = adapted.multiHitRequest.hits[0];
+  const statusModifiers = collectStatusDamageModifiers(ctx.caster, ctx.target);
+  const passiveModifiers = collectPassiveDamageModifiers(
+    ctx.session,
+    ctx.caster,
+    ctx.target,
+    { isDot: resolvedDamageType === 'damageOverTime', isTrueDamage: resolvedDamageType === 'true' }
+  );
+  const extraModifiers = [...statusModifiers, ...passiveModifiers.modifiers];
+  const combinedModifiers =
+    extraModifiers.length > 0
+      ? [...(hitSpec.modifiers ?? []), ...extraModifiers]
+      : hitSpec.modifiers;
 
   const commit = calculateAndApplyDamage(
     ctx.session,
     {
       ...hitSpec,
       damageType: resolvedDamageType,
+      modifiers: combinedModifiers,
       // True Damage strictly bypasses DEF, Attribute, Critical, and Block in calculateDamage()
       canCritical: resolvedDamageType === 'true' ? false : hitSpec.canCritical,
       canBlock: resolvedDamageType === 'true' ? false : hitSpec.canBlock,
-      defensePenetration: resolvedDamageType === 'true' ? 0 : hitSpec.defensePenetration,
+      defensePenetration: combineEquipmentDefensePenetration(
+        hitSpec.defensePenetration,
+        ctx.caster,
+        resolvedDamageType
+      ),
       attackerBattleUnitId: ctx.caster.battleUnitId,
       targetBattleUnitId: ctx.target.battleUnitId,
       skillId: ctx.projectedSkill.skillId,
@@ -839,10 +1002,106 @@ function executeSurvivalStepHandler(
   };
 }
 
+function executeStatusStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (
+    !effect ||
+    (effect.effectType !== 'APPLY_BUFF' &&
+      effect.effectType !== 'APPLY_DEBUFF' &&
+      effect.effectType !== 'MODIFY_STAT')
+  ) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_STATUS_EFFECT_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks status effect at index ${effectIdx}.`,
+    };
+  }
+  const sourceEffectKey =
+    ctx.sourceEffectKey ??
+    `${ctx.executionId}:status:e${effectIdx}:${ctx.target.battleUnitId}`;
+  const res = applyStatusEffect(ctx.session, {
+    casterBattleUnitId: ctx.caster.battleUnitId,
+    targetBattleUnitId: ctx.target.battleUnitId,
+    skillId: ctx.projectedSkill.skillId,
+    actionId: ctx.actionId,
+    sourceEffectKey,
+    effect,
+    randomSource: ctx.randomSource,
+  });
+  return {
+    ok: true,
+    session: res.session,
+  };
+}
+
+function executeDispelOrCleanseStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (!effect || (effect.effectType !== 'CLEANSE' && effect.effectType !== 'DISPEL')) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_DISPEL_EFFECT_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks CLEANSE/DISPEL effect at index ${effectIdx}.`,
+    };
+  }
+  const res = applyCleanseOrDispel(ctx.session, {
+    actorBattleUnitId: ctx.caster.battleUnitId,
+    targetBattleUnitId: ctx.target.battleUnitId,
+    mode: effect.effectType,
+    skillId: ctx.projectedSkill.skillId,
+    actionId: ctx.actionId,
+    count: effect.cleanseCount ?? 1,
+    priority: effect.cleansePriority ?? 'OLDEST_FIRST',
+  });
+  return {
+    ok: true,
+    session: res.session,
+  };
+}
+
+function executeActionManipulationStepHandler(
+  ctx: SkillEffectExecutionContext
+): SkillEffectHandlerResult {
+  const effectIdx = Math.max(0, ctx.effectIndex ?? 0);
+  const effect = ctx.projectedSkill.effects[effectIdx];
+  if (!effect || (effect.effectType !== 'ACTION_ADVANCE' && effect.effectType !== 'ACTION_DELAY')) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_ACTION_MANIP_INDEX',
+      message: `Skill "${ctx.projectedSkill.skillName}" lacks ACTION_ADVANCE/ACTION_DELAY effect at index ${effectIdx}.`,
+    };
+  }
+  const mode = effect.effectType === 'ACTION_ADVANCE' ? 'ADVANCE' : 'DELAY';
+  const fraction =
+    mode === 'ADVANCE'
+      ? (effect.actionAdvanceFraction ?? 0)
+      : (effect.actionDelayFraction ?? 0);
+  const res = applyActionManipulation(ctx.session, {
+    actorBattleUnitId: ctx.caster.battleUnitId,
+    targetBattleUnitId: ctx.target.battleUnitId,
+    mode,
+    fraction,
+    skillId: ctx.projectedSkill.skillId,
+    actionId: ctx.actionId,
+    readyUnitMayReturnToWaiting:
+      effect.actionDelayRules?.readyUnitMayReturnToWaiting ?? true,
+  });
+  return {
+    ok: true,
+    session: res.session,
+  };
+}
+
 /**
  * Single centralized Effect Handler Registry covering all 13 categories.
- * Phase 04.4-C enables DIRECT_DAMAGE, MULTI_HIT_DAMAGE, MULTI_TARGET_DAMAGE,
- * HEALING, SHIELD, and SURVIVAL_EFFECTS.
+ * Phase 04.4-D enables BUFF, DEBUFF, DAMAGE_OVER_TIME, DISPEL, CROWD_CONTROL,
+ * and ACTION_MANIPULATION alongside Phase 04.4-A/B/C categories.
+ * PASSIVE_TRIGGERS remains deferred to Phase 04.4-E.
  */
 export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   Record<SkillEffectCategory, SkillEffectHandlerEntry>
@@ -872,7 +1131,7 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
     category: 'HEALING',
     supported: true,
     statusNote:
-      'Implemented (Phase 04.4-C): ATK/MAX_HP/LOST_HP/FLAT & conditional healing, Healing Bonus, overheal tracking, no-revive guard.',
+      'Implemented (Phase 04.4-C): ATK/MAX_HP/LOST_HP/FLAT & conditional healing, Healing Bonus, HEALING_REDUCTION, overheal tracking, no-revive guard.',
     execute: executeHealStepHandler,
   }),
   SHIELD: Object.freeze({
@@ -884,33 +1143,45 @@ export const SKILL_EFFECT_HANDLER_REGISTRY: Readonly<
   }),
   BUFF: Object.freeze({
     category: 'BUFF',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-D.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): battle-local stat & combat modifiers via centralized Status Effect System (ATK/DEF/SPD/CRIT/BLOCK/EHR/ERES/DMG_RED/IMMUNITY).',
+    execute: executeStatusStepHandler,
   }),
   DEBUFF: Object.freeze({
     category: 'DEBUFF',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-D.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): debuff application with deterministic EHR/ER check, immunity, stacking, refresh, and expiration.',
+    execute: executeStatusStepHandler,
   }),
   DAMAGE_OVER_TIME: Object.freeze({
     category: 'DAMAGE_OVER_TIME',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-D.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): BURN/BLEED/DoT periodic damage via Damage Engine with preserved source ATK snapshots, DEF mitigation, no Crit/Block/Attr/DEF Ignore by default.',
+    execute: executeStatusStepHandler,
   }),
   DISPEL: Object.freeze({
     category: 'DISPEL',
-    supported: false,
-    statusNote: 'Registered interface only — deferred beyond Phase 04.4-C.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): CLEANSE/DISPEL respecting categories, limits, priorities, undispellable protection, and immediate stat recalculation.',
+    execute: executeDispelOrCleanseStepHandler,
   }),
   CROWD_CONTROL: Object.freeze({
     category: 'CROWD_CONTROL',
-    supported: false,
-    statusNote: 'Registered interface only — deferred to Phase 04.4-D.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): STUN/FREEZE/SILENCE/TAUNT via centralized Status Registry & Target Resolver (AoE bypasses Taunt).',
+    execute: executeStatusStepHandler,
   }),
   ACTION_MANIPULATION: Object.freeze({
     category: 'ACTION_MANIPULATION',
-    supported: false,
-    statusNote: 'Registered interface only — deferred beyond Phase 04.4-C.',
+    supported: true,
+    statusNote:
+      'Implemented (Phase 04.4-D): Action Advance & Action Delay on authoritative scheduler timers (no negative timers, never interrupts executing action). MODIFY_COOLDOWN deferred to Phase 04.5.',
+    execute: executeActionManipulationStepHandler,
   }),
   PASSIVE_TRIGGERS: Object.freeze({
     category: 'PASSIVE_TRIGGERS',

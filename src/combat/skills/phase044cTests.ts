@@ -723,19 +723,19 @@ export function runAllPhase044CTests(): Phase044CTestSuiteReport {
     const disposed = abortCombatSession(s1.session);
     assert(disposed.phase === 'disposed' && disposed.activeAction === null, 'Disposed session cleanup failed.');
 
-    const agitoSession = createTeamSession(['heisei_02_agito']);
-    const agitoRej = requestAndValidateSkillExecution(agitoSession, {
-      casterBattleUnitId: agitoSession.playerUnits[0].battleUnitId,
-      skillSlot: 'activeSkill',
+    const exAidSession = createTeamSession(['heisei_18_ex_aid']);
+    const exAidRej = requestAndValidateSkillExecution(exAidSession, {
+      casterBattleUnitId: exAidSession.playerUnits[0].battleUnitId,
+      skillSlot: 'ultimateSkill',
     });
-    assert(!agitoRej.ok, 'Agito Active (SHIELD + TAUNT) must remain rejected until 04.4-D.');
+    assert(!exAidRej.ok, 'Ex-Aid Ult (MODIFY_COOLDOWN) must remain rejected until Phase 04.5.');
 
-    const wizardSession = createTeamSession(['heisei_14_wizard']);
-    const wizardRej = requestAndValidateSkillExecution(wizardSession, {
-      casterBattleUnitId: wizardSession.playerUnits[0].battleUnitId,
+    const decadeSession = createTeamSession(['heisei_10_decade']);
+    const decadeRej = requestAndValidateSkillExecution(decadeSession, {
+      casterBattleUnitId: decadeSession.playerUnits[0].battleUnitId,
       skillSlot: 'activeSkill',
     });
-    assert(!wizardRej.ok, 'Wizard Active (HEAL + CLEANSE) must remain rejected.');
+    assert(!decadeRej.ok, 'Decade Active (RESOURCE_GAIN) must remain rejected.');
 
     assert(getAllCombatUnits(disposed).length === 5, 'Unit count remained invariant.');
 

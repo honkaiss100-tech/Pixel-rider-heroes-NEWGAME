@@ -307,6 +307,251 @@ export default function BattleScreen({
                 expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
                 offsetIndex: fctOffsetCounterRef.current++,
               });
+            } else if (evt.type === 'DOT_TICK_APPLIED') {
+              seen.add(evt.eventId);
+              const amt =
+                typeof evt.payload?.calculatedDamage === 'number'
+                  ? evt.payload.calculatedDamage
+                  : evt.damageResult?.calculatedDamage ?? 0;
+              const statusName =
+                typeof evt.payload?.displayName === 'string'
+                  ? evt.payload.displayName.toUpperCase()
+                  : 'DOT';
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'dot',
+                displayDamage: amt,
+                labelText: statusName,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'STATUS_APPLIED') {
+              seen.add(evt.eventId);
+              const statusName =
+                typeof evt.payload?.displayName === 'string'
+                  ? evt.payload.displayName.toUpperCase()
+                  : String(evt.payload?.statusId ?? 'STATUS');
+              const cat = evt.payload?.category;
+              const kind =
+                evt.payload?.effectKind === 'CONTROL'
+                  ? 'status_control'
+                  : cat === 'DEBUFF'
+                    ? 'status_debuff'
+                    : 'status_buff';
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind,
+                displayDamage: 0,
+                labelText: statusName,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'STATUS_RESISTED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'resist',
+                displayDamage: 0,
+                labelText: 'RESIST',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'STATUS_IMMUNE') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'immune',
+                displayDamage: 0,
+                labelText: 'IMMUNE',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'STATUS_CLEANSED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'cleanse',
+                displayDamage: 0,
+                labelText: 'CLEANSE',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'STATUS_DISPELLED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'dispel',
+                displayDamage: 0,
+                labelText: 'DISPEL',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'ACTION_MANIPULATED') {
+              seen.add(evt.eventId);
+              const mode = evt.payload?.mode === 'ADVANCE' ? 'ADV' : 'DELAY';
+              const frac =
+                typeof evt.payload?.fraction === 'number'
+                  ? Math.round(evt.payload.fraction * 100)
+                  : 0;
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'action_manip',
+                displayDamage: 0,
+                labelText: `${mode} ${frac}%`,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'PASSIVE_STACK_CHANGED') {
+              seen.add(evt.eventId);
+              const stackName =
+                typeof evt.payload?.stackName === 'string'
+                  ? evt.payload.stackName
+                  : 'STACK';
+              const count =
+                typeof evt.payload?.count === 'number' ? evt.payload.count : 1;
+              const maxStacks =
+                typeof evt.payload?.maxStacks === 'number' ? evt.payload.maxStacks : count;
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'passive_stack',
+                displayDamage: 0,
+                labelText: `${stackName.toUpperCase()} ${count}/${maxStacks}`,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'TEAM_AURA_APPLIED') {
+              seen.add(evt.eventId);
+              const skillName =
+                typeof evt.payload?.skillName === 'string'
+                  ? evt.payload.skillName.toUpperCase()
+                  : 'AURA';
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'passive_aura',
+                displayDamage: 0,
+                labelText: `${skillName} AURA`,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'CONDITIONAL_EFFECT_APPLIED' || evt.type === 'PASSIVE_TRIGGERED') {
+              seen.add(evt.eventId);
+              const skillName =
+                typeof evt.payload?.skillName === 'string'
+                  ? evt.payload.skillName.toUpperCase()
+                  : 'PASSIVE';
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'passive',
+                displayDamage: 0,
+                labelText: skillName,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'COUNTERATTACK_SCHEDULED') {
+              seen.add(evt.eventId);
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.actorBattleUnitId ?? evt.targetBattleUnitId,
+                kind: 'counterattack',
+                displayDamage: 0,
+                labelText: 'COUNTER',
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
+            } else if (evt.type === 'EQUIPMENT_LIFESTEAL_APPLIED') {
+              seen.add(evt.eventId);
+              const restored =
+                typeof evt.payload?.actualHpRestored === 'number'
+                  ? evt.payload.actualHpRestored
+                  : 0;
+              if (restored > 0) {
+                incoming.push({
+                  eventId: evt.eventId,
+                  targetBattleUnitId: evt.targetBattleUnitId,
+                  kind: 'lifesteal',
+                  displayDamage: restored,
+                  labelText: 'LIFESTEAL',
+                  isCritical: false,
+                  isBlocked: false,
+                  attributeRelationship: 'neutral',
+                  createdAtSimMs: eventSimMs,
+                  expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                  offsetIndex: fctOffsetCounterRef.current++,
+                });
+              }
+            } else if (evt.type === 'AWAKENING_EFFECT_ACTIVATED') {
+              seen.add(evt.eventId);
+              const label =
+                typeof evt.payload?.label === 'string'
+                  ? evt.payload.label.toUpperCase()
+                  : 'AWAKENED';
+              incoming.push({
+                eventId: evt.eventId,
+                targetBattleUnitId: evt.targetBattleUnitId,
+                kind: 'awakening',
+                displayDamage: 0,
+                labelText: label,
+                isCritical: false,
+                isBlocked: false,
+                attributeRelationship: 'neutral',
+                createdAtSimMs: eventSimMs,
+                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                offsetIndex: fctOffsetCounterRef.current++,
+              });
             }
           }
           // Keep deduplication set bounded alongside the rolling combat event log

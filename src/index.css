@@ -6544,6 +6544,260 @@
   letter-spacing: 0.06em;
 }
 
+.battle-fct-item.is-dot .battle-fct-number {
+  color: #fb923c;
+  font-size: clamp(11px, 1.55vw, 15px);
+}
+
+.battle-fct-tag.is-dot {
+  color: #fdba74;
+}
+
+.battle-fct-item.is-status-buff .battle-fct-number {
+  color: #4ade80;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-status-debuff .battle-fct-number {
+  color: #f87171;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-status-control .battle-fct-number {
+  color: #c084fc;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-status-resist .battle-fct-number {
+  color: #e2e8f0;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.07em;
+}
+
+.battle-fct-item.is-status-cleanse .battle-fct-number {
+  color: #67e8f9;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.06em;
+}
+
+.battle-fct-item.is-action-manip .battle-fct-number {
+  color: #facc15;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-passive .battle-fct-number {
+  color: #fde68a;
+  font-size: clamp(8px, 1.05vw, 10px);
+  letter-spacing: 0.05em;
+}
+
+.battle-fct-item.is-passive-stack .battle-fct-number {
+  color: #93c5fd;
+  font-size: clamp(8px, 1.05vw, 10px);
+  letter-spacing: 0.04em;
+}
+
+.battle-fct-item.is-counterattack .battle-fct-number {
+  color: #fb923c;
+  font-size: clamp(8.5px, 1.15vw, 11px);
+  letter-spacing: 0.07em;
+}
+
+.battle-fct-item.is-lifesteal .battle-fct-number {
+  color: #4ade80;
+  font-size: clamp(9px, 1.2vw, 11.5px);
+}
+
+.battle-fct-tag.is-lifesteal {
+  background: rgba(20, 83, 45, 0.9);
+  color: #bbf7d0;
+  border-color: rgba(74, 222, 128, 0.65);
+}
+
+.battle-fct-item.is-awakening .battle-fct-number {
+  color: #fde047;
+  font-size: clamp(8px, 1.05vw, 10px);
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 0 #713f12, 0 0 6px rgba(250, 204, 21, 0.45);
+}
+
+/* Phase 04.4-D Compact Status Icons below HP Bars */
+.status-effect-bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 2px;
+  pointer-events: auto;
+  max-width: 112px;
+}
+
+.status-icon-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 1px;
+  border: 1px solid rgba(15, 23, 42, 0.9);
+  border-radius: 2px;
+  background-color: #111827;
+  color: #e5e7eb;
+  font-family: var(--font-pixel, monospace);
+  font-size: 6px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
+.status-icon-chip.is-buff {
+  background-color: rgba(20, 83, 45, 0.94);
+  border-color: #4ade80;
+  color: #bbf7d0;
+}
+
+.status-icon-chip.is-debuff {
+  background-color: rgba(127, 29, 29, 0.94);
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+.status-icon-chip.is-shield {
+  background-color: rgba(12, 74, 110, 0.94);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+.status-icon-chip.is-control {
+  background-color: rgba(88, 28, 135, 0.94);
+  border-color: #c084fc;
+  color: #e9d5ff;
+}
+
+.status-icon-chip.is-overflow {
+  width: auto;
+  min-width: 15px;
+  padding: 0 2px;
+  background-color: rgba(30, 41, 59, 0.94);
+  border-color: #94a3b8;
+  color: #f8fafc;
+}
+
+.status-icon-svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+}
+
+.status-icon-stacks {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #090b10;
+  color: #fde047;
+  font-size: 6px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-icon-duration {
+  position: absolute;
+  bottom: -4px;
+  right: -3px;
+  padding: 0 1px;
+  border-radius: 2px;
+  background: rgba(9, 11, 16, 0.92);
+  color: #f8fafc;
+  font-size: 5.5px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-detail-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  min-width: 148px;
+  max-width: 210px;
+  padding: 6px 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 3px;
+  background: rgba(9, 12, 18, 0.96);
+  color: #e8e9ed;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.status-detail-popover.is-buff { border-color: #4ade80; }
+.status-detail-popover.is-debuff { border-color: #f87171; }
+.status-detail-popover.is-shield { border-color: #38bdf8; }
+.status-detail-popover.is-control { border-color: #c084fc; }
+
+.status-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-family: var(--font-pixel, monospace);
+  font-size: 7px;
+}
+
+.status-detail-name {
+  color: #f8fafc;
+}
+
+.status-detail-cat {
+  color: #94a3b8;
+  font-size: 6px;
+}
+
+.status-detail-desc {
+  font-size: 9px;
+  line-height: 1.25;
+  color: #cbd5e1;
+}
+
+.status-detail-meta {
+  margin-top: 3px;
+  font-size: 8px;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-overflow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 8.5px;
+}
+
+.status-overflow-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.status-overflow-list li.is-buff { color: #86efac; }
+.status-overflow-list li.is-debuff { color: #fca5a5; }
+.status-overflow-list li.is-shield { color: #7dd3fc; }
+.status-overflow-list li.is-control { color: #d8b4fe; }
+
 .battle-anim-paused {
   animation-play-state: paused !important;
   transition: none !important;

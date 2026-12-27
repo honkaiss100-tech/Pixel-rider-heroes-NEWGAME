@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ElementId, RiderAttribute } from './riderDatabase';
 import type { OverheadStatusSlotData } from './battleData';
 import { AttributeIcon } from './AttributeIcon';
+import StatusEffectBar from './StatusEffectBar';
 
 export type PixelHPBarVariant = 'overhead' | 'compact';
 
@@ -157,6 +158,28 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
       ? Math.max(percent, Math.min(100, previousHPPercentage))
       : 0;
 
+  const displayStatuses = useMemo(() => {
+    if (shieldAmount > 0) {
+      const hasShieldEntry = statusEffects.some(
+        (s) => s.category === 'SHIELD' || s.statusId.toUpperCase() === 'SHIELD'
+      );
+      if (!hasShieldEntry) {
+        return [
+          {
+            statusId: 'SHIELD',
+            category: 'SHIELD' as const,
+            displayName: 'Shield',
+            description: `Absorbs up to ${Math.round(shieldAmount)} incoming damage.`,
+            shieldAmount: Math.round(shieldAmount),
+            removable: false,
+          },
+          ...statusEffects,
+        ];
+      }
+    }
+    return statusEffects;
+  }, [shieldAmount, statusEffects]);
+
   if (displayVariant === 'compact') {
     return (
       <div
@@ -204,11 +227,6 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
       data-hp-variant="overhead"
       data-hp-side={isEnemy ? 'enemy' : 'player'}
     >
-      {/* Reserved empty future buff/debuff icon container */}
-      {statusEffects.length > 0 && (
-        <div className="hp-status-row" aria-hidden="true" />
-      )}
-
       <div className="hp-overhead-row">
         {resolvedAttribute && <PixelAttributeSocket attribute={resolvedAttribute} />}
 
@@ -270,6 +288,11 @@ export const PremiumPixelHPBar = memo(function PremiumPixelHPBar({
           </div>
         </div>
       </div>
+
+      {/* Phase 04.4-D Compact Status Icons below HP Bar */}
+      {displayStatuses.length > 0 && (
+        <StatusEffectBar statuses={displayStatuses} />
+      )}
     </div>
   );
 });

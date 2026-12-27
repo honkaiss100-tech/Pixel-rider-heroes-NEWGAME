@@ -495,6 +495,54 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                                     </button>
                                   </>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugStatus(unit.battleUnitId, 'ATK_UP', { durationSeconds: 8, magnitude: 25 })}
+                                  className="combat-inspector-hp-btn"
+                                  title="Test +25% ATK UP (8s)"
+                                >
+                                  +ATK
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugStatus(unit.battleUnitId, 'BURN', { durationSeconds: 6, category: 'DEBUFF' })}
+                                  className="combat-inspector-hp-btn"
+                                  title="Test BURN DoT (6s, tick 2s)"
+                                >
+                                  +Burn
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugStatus(unit.battleUnitId, 'STUN', { durationSeconds: 4, category: 'DEBUFF' })}
+                                  className="combat-inspector-hp-btn"
+                                  title="Test STUN CC (4s)"
+                                >
+                                  +Stun
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugCleanseOrDispel(unit.battleUnitId, 'CLEANSE', 1)}
+                                  className="combat-inspector-hp-btn"
+                                  title="Cleanse 1 removable Debuff"
+                                >
+                                  Clns
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugActionManip(unit.battleUnitId, 'ADVANCE', 0.3)}
+                                  className="combat-inspector-hp-btn"
+                                  title="Advance Action Timer 30%"
+                                >
+                                  Adv
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => driver.applyDebugActionManip(unit.battleUnitId, 'DELAY', 0.3)}
+                                  className="combat-inspector-hp-btn"
+                                  title="Delay Action Timer 30%"
+                                >
+                                  Dly
+                                </button>
                               </div>
                             )}
                           </div>

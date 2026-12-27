@@ -49,13 +49,15 @@ import type {
   RiderFormDefinition,
   RiderStats,
 } from './riderDatabase';
-import type { SkillDefinition, TeamFormationSlot } from './skillDatabase';
+import type { SkillDefinition, SkillSlotKey, TeamFormationSlot } from './skillDatabase';
 import { resolveProgressionRiderId } from './progression/progressionConfig';
 import { calculateCharacterStats } from './progression/statCalculator';
+import { getAwakeningAbilitiesForRider } from './progression/awakeningDatabase';
 import {
   getRiderEquipmentLoadout,
   resolveEquipmentLoadoutOwner,
 } from './progression/equipmentDatabase';
+import type { EquipmentSlot } from './progression/equipmentDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
 
 // =============================================================================
@@ -175,6 +177,19 @@ export interface DeployedBattleMember {
     readonly ultimateSkill: string | null;
     readonly passiveSkill: string | null;
   };
+  /** Phase 04.4-F immutable snapshot of Skill Levels (1..10) captured at battle entry. */
+  readonly skillLevels?: Readonly<Partial<Record<SkillSlotKey, number>>>;
+  /** Phase 04.4-F immutable list of unlocked Awakening IDs (requiredStar <= starLevel, ascending order). */
+  readonly unlockedAwakeningIds?: readonly string[];
+  /** Phase 04.4-F snapshot of equipped standard slot item instance IDs (zero inventory lookup in combat). */
+  readonly equippedItemIds?: Readonly<Partial<Record<EquipmentSlot, string | null>>>;
+  /** Phase 04.4-F snapshot of active Equipment Set IDs resolved once at battle entry. */
+  readonly activeEquipmentSetIds?: readonly string[];
+  /** Phase 04.4-F resolved Penetration (defIgnore) and Immortal (lifesteal) decimal ratios. */
+  readonly equipmentSetCombatModifiers?: Readonly<{
+    readonly defIgnore: number;
+    readonly lifesteal: number;
+  }>;
   readonly demoHpPercent: number;
 }
 
@@ -1087,6 +1102,63 @@ export function buildBattleEntrySnapshot(
     const sprite = resolveRiderBattleSprite(rider.id, form?.formId ?? null, 'idle');
     const placement = DEFAULT_FORMATION_SLOTS[pos];
 
+    const resolvedSkillLevels: Readonly<Partial<Record<SkillSlotKey, number>>> = Object.freeze({
+      basicAttack:
+        typeof progressionRecord.skillLevels?.basicAttack === 'number' &&
+        Number.isFinite(progressionRecord.skillLevels.basicAttack) &&
+        progressionRecord.skillLevels.basicAttack >= 1
+          ? Math.min(10, Math.floor(progressionRecord.skillLevels.basicAttack))
+          : 1,
+      activeSkill:
+        typeof progressionRecord.skillLevels?.activeSkill === 'number' &&
+        Number.isFinite(progressionRecord.skillLevels.activeSkill) &&
+        progressionRecord.skillLevels.activeSkill >= 1
+          ? Math.min(10, Math.floor(progressionRecord.skillLevels.activeSkill))
+          : 1,
+      ultimateSkill:
+        typeof progressionRecord.skillLevels?.ultimateSkill === 'number' &&
+        Number.isFinite(progressionRecord.skillLevels.ultimateSkill) &&
+        progressionRecord.skillLevels.ultimateSkill >= 1
+          ? Math.min(10, Math.floor(progressionRecord.skillLevels.ultimateSkill))
+          : 1,
+      passiveSkill:
+        typeof progressionRecord.skillLevels?.passiveSkill === 'number' &&
+        Number.isFinite(progressionRecord.skillLevels.passiveSkill) &&
+        progressionRecord.skillLevels.passiveSkill >= 1
+          ? Math.min(10, Math.floor(progressionRecord.skillLevels.passiveSkill))
+          : 1,
+    });
+    const unlockedAwakeningIds: readonly string[] = Object.freeze(
+      getAwakeningAbilitiesForRider(
+        equipmentOwner?.collectibleId ?? progressionRiderId,
+        undefined,
+        form?.formId ?? null
+      )
+        .filter((def) => def.requiredStar <= starLevel)
+        .slice()
+        .sort((a, b) => a.requiredStar - b.requiredStar || a.awakeningTier - b.awakeningTier)
+        .map((def) => def.awakeningId)
+    );
+    const equippedItemIds: Readonly<Partial<Record<EquipmentSlot, string | null>>> | undefined =
+      equipmentLoadout
+        ? Object.freeze({
+            weapon: equipmentLoadout.weapon ?? null,
+            armor: equipmentLoadout.armor ?? null,
+            accessory: equipmentLoadout.accessory ?? null,
+            boots: equipmentLoadout.boots ?? null,
+          })
+        : undefined;
+    const activeEquipmentSetIds: readonly string[] | undefined =
+      statCalc.layers.equipmentSetResolution
+        ? Object.freeze(
+            statCalc.layers.equipmentSetResolution.activeSets.map((s) => s.setId)
+          )
+        : undefined;
+    const equipmentSetCombatModifiers = Object.freeze({
+      defIgnore: statCalc.layers.equipmentSetCombatModifiers.defIgnore,
+      lifesteal: statCalc.layers.equipmentSetCombatModifiers.lifesteal,
+    });
+
     members.push({
       teamSlotId: pos,
       riderId: rider.id,
@@ -1111,6 +1183,11 @@ export function buildBattleEntrySnapshot(
         ultimateSkill: resolvedSkills.ultimateSkill?.skillId ?? null,
         passiveSkill: resolvedSkills.passiveSkill?.skillId ?? null,
       },
+      skillLevels: resolvedSkillLevels,
+      unlockedAwakeningIds,
+      equippedItemIds,
+      activeEquipmentSetIds,
+      equipmentSetCombatModifiers,
       // Demonstration visual HP state only — never written back to progression
       demoHpPercent: placement.demoHpPercent,
     });

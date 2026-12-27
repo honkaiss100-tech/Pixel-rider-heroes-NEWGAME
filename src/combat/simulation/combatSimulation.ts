@@ -75,7 +75,34 @@ import {
   getNextShieldExpirationMs,
   recordShieldAbsorptionEvents,
 } from '../skills/supportEffects';
-import { resolveNextScheduledSkillHit } from '../skills';
+import {
+  collectStatusDamageModifiers,
+  decrementActionCountStatuses,
+  getIncapacitatingCCName,
+  getNextStatusEventMs,
+  isUnitIncapacitatedByCC,
+  processStatusEventsAt,
+} from '../skills/statusEffects';
+import {
+  cleanupBattlePassives,
+  collectPassiveDamageModifiers,
+  dispatchPassiveEvent,
+  evaluateHpThresholdPassivesForUnit,
+  getNextPeriodicPassiveEventMs,
+  initializeBattlePassives,
+  popNextPendingCounterattack,
+  processPeriodicPassivesAt,
+  syncTeamAurasAndContinuousPassives,
+} from '../skills/passiveEngine';
+import {
+  applyResolvedParametersToSkill,
+  clearEquipmentLifestealAccumulators,
+  combineEquipmentDefensePenetration,
+  recordEligibleLifestealDamage,
+  resolveNextScheduledSkillHit,
+  resolvePostActionEquipmentLifesteal,
+  resolveUnitSkillForExecution,
+} from '../skills';
 import type { SkillExecutionOptions } from '../skills';
 import { createDevEnemyBasicAttackFixture } from './combatFixtures';
 
@@ -593,6 +620,12 @@ export function advanceOpeningPresentation(
     emitted
   );
 
+  // Phase 04.4-E: Register battle-local passive subscriptions, survival charges & team auras once.
+  next = initializeBattlePassives(next, {
+    emitEvents: true,
+    emittedCollector: emitted,
+  });
+
   const initialOutcome = checkBattleOutcome(next);
   if (initialOutcome) {
     next = finalizeBattleOutcome(next, initialOutcome, emitted);
@@ -683,10 +716,11 @@ export function disposeCombatSession(session: CombatSession): CombatSession {
   if (session.phase === 'disposed') {
     return session;
   }
+  const cleaned = clearEquipmentLifestealAccumulators(cleanupBattlePassives(session));
   return {
-    ...session,
+    ...cleaned,
     phase: 'disposed',
-    status: session.battleOutcome ? session.status : 'ABORTED',
+    status: cleaned.battleOutcome ? cleaned.status : 'ABORTED',
     isPaused: true,
     activeAction: null,
     actionController: {
@@ -846,38 +880,45 @@ function completeActiveAction(
 
   const actor = getCombatUnitById(next, action.actorBattleUnitId);
   if (actor && isUnitEligibleForAction(actor)) {
-    const intervalMs = calculateActionIntervalMs(actor.effectiveStats.speed);
-    if (intervalMs !== null) {
+    if (action.actionType === 'passive') {
+      // Counterattacks do not reset the unit's normal scheduled turn timer or action count.
       next = updateUnitById(next, actor.battleUnitId, (u) => ({
         ...u,
         actionTiming: {
           ...u.actionTiming,
-          actionState: 'waiting',
-          actionIntervalMs: intervalMs,
-          nextReadyAtMs: nowMs + intervalMs,
-          readySinceMs: null,
-          lastActionCompletedAtMs: nowMs,
-          completedActionCount: u.actionTiming.completedActionCount + 1,
+          actionState:
+            u.actionTiming.nextReadyAtMs !== null && u.actionTiming.nextReadyAtMs <= nowMs
+              ? 'ready'
+              : 'waiting',
         },
       }));
     } else {
-      next = updateUnitById(next, actor.battleUnitId, (u) => ({
-        ...u,
-        actionTiming: {
-          ...u.actionTiming,
-          actionState: 'inactive',
-          nextReadyAtMs: null,
-          readySinceMs: null,
-          lastActionCompletedAtMs: nowMs,
-        },
-      }));
-      next = appendDiagnostic(next, {
-        severity: 'error',
-        code: 'INVALID_SPD',
-        slotId: actor.slotId,
-        battleUnitId: actor.battleUnitId,
-        message: `${actor.displayName}: Invalid SPD (${actor.effectiveStats.speed}) on timer reset.`,
-      });
+      const intervalMs = calculateActionIntervalMs(actor.effectiveStats.speed);
+      if (intervalMs !== null) {
+        next = updateUnitById(next, actor.battleUnitId, (u) => ({
+          ...u,
+          actionTiming: {
+            ...u.actionTiming,
+            actionState: 'waiting',
+            actionIntervalMs: intervalMs,
+            nextReadyAtMs: nowMs + intervalMs,
+            readySinceMs: null,
+            lastActionCompletedAtMs: nowMs,
+            completedActionCount: u.actionTiming.completedActionCount + 1,
+          },
+        }));
+      } else {
+        next = updateUnitById(next, actor.battleUnitId, (u) => ({
+          ...u,
+          actionTiming: {
+            ...u.actionTiming,
+            actionState: 'inactive',
+            nextReadyAtMs: null,
+            readySinceMs: null,
+            lastActionCompletedAtMs: nowMs,
+          },
+        }));
+      }
     }
   }
 
@@ -921,6 +962,58 @@ function completeActiveAction(
       },
       emitted
     );
+  }
+
+  // Decrement action-count-duration statuses on the acting unit
+  next = decrementActionCountStatuses(next, action.actorBattleUnitId, emitted);
+
+  // Phase 04.4-F safety fallback: settle any pending Lifesteal before post-action passives/end
+  next = resolvePostActionEquipmentLifesteal(next, {
+    executionId: action.executionId ?? action.actionId,
+    actionId: action.actionId,
+    emittedCollector: emitted,
+  }).session;
+
+  // Phase 04.4-E Post-Action Passive Checkpoints (skip for passive counterattacks to prevent loops)
+  if (next.battleOutcome === null && next.phase === 'running' && action.actionType !== 'passive') {
+    const execId = action.executionId ?? action.actionId;
+    const skillSlot =
+      action.skillSlot ??
+      (action.actionType === 'ultimate'
+        ? 'ultimateSkill'
+        : action.actionType === 'active'
+          ? 'activeSkill'
+          : 'basicAttack');
+    if (action.actionType === 'basic') {
+      next = dispatchPassiveEvent(next, {
+        triggerType: 'ON_BASIC_ATTACK',
+        eventId: `post_basic:${action.actionId}`,
+        rootActionId: action.actionId,
+        executionId: execId,
+        triggerChainId: `chain:${action.actionId}`,
+        depth: 0,
+        actorBattleUnitId: action.actorBattleUnitId,
+        targetBattleUnitId: action.targetBattleUnitId,
+        skillId: action.skillId,
+        skillSlot: 'basicAttack',
+        isBasicAttack: true,
+        emittedCollector: emitted,
+      }).session;
+    }
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_ACTION_COMPLETED',
+      eventId: `post_action:${action.actionId}`,
+      rootActionId: action.actionId,
+      executionId: execId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: action.actorBattleUnitId,
+      targetBattleUnitId: action.targetBattleUnitId,
+      skillId: action.skillId,
+      skillSlot,
+      isBasicAttack: action.actionType === 'basic',
+      emittedCollector: emitted,
+    }).session;
   }
 
   return next;
@@ -982,8 +1075,16 @@ function executeBasicAttackHit(
     );
   }
 
+  const resolvedBasicData =
+    action.actionType !== 'passive'
+      ? resolveUnitSkillForExecution(actor, 'basicAttack')
+      : null;
+  const effectiveBasicSkill = resolvedBasicData
+    ? applyResolvedParametersToSkill(resolvedBasicData)
+    : skillRes.skill;
+
   const adapted = buildDamageRequestsFromSkill(
-    skillRes.skill,
+    effectiveBasicSkill,
     actor.battleUnitId,
     target.battleUnitId
   );
@@ -1008,22 +1109,40 @@ function executeBasicAttackHit(
       actorBattleUnitId: actor.battleUnitId,
       targetBattleUnitId: target.battleUnitId,
       actionId: action.actionId,
-      skillId: skillRes.skill.skillId,
-      message: `${actor.slotId} ${actor.displayName} → ${target.slotId} ${target.displayName} (${skillRes.skill.skillName})`,
+      skillId: effectiveBasicSkill.skillId,
+      message: `${actor.slotId} ${actor.displayName} → ${target.slotId} ${target.displayName} (${effectiveBasicSkill.skillName})`,
     },
     emitted
   );
 
   const prevShieldInstanceCount = getUnitShieldInstances(target).length;
+  const isCounterAction = action.actionType === 'passive';
+  const statusModifiers = collectStatusDamageModifiers(actor, target);
+  const passiveModifiers = collectPassiveDamageModifiers(next, actor, target, {
+    isDot: false,
+    isTrueDamage: false,
+  });
+  const extraModifiers = [...statusModifiers, ...passiveModifiers.modifiers];
+  const combinedModifiers =
+    extraModifiers.length > 0
+      ? [...(firstHitSpec.modifiers ?? []), ...extraModifiers]
+      : firstHitSpec.modifiers;
+  const effectiveDefPen = combineEquipmentDefensePenetration(
+    firstHitSpec.defensePenetration,
+    actor,
+    'direct'
+  );
   const commit = calculateAndApplyDamage(
     next,
     {
       ...firstHitSpec,
+      defensePenetration: effectiveDefPen,
+      modifiers: combinedModifiers,
       attackerBattleUnitId: actor.battleUnitId,
       targetBattleUnitId: target.battleUnitId,
-      skillId: skillRes.skill.skillId,
+      skillId: action.skillId ?? effectiveBasicSkill.skillId,
       abilityExecutionId: action.actionId,
-      damageSource: 'basic',
+      damageSource: isCounterAction ? 'passive' : 'basic',
       hitIndex: 1,
       forceCritical: options?.forceCritical,
       forceBlock: options?.forceBlock,
@@ -1093,7 +1212,97 @@ function executeBasicAttackHit(
     });
   }
 
-  // Phase 04.4-C: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
+  // Phase 04.4-F: Accumulate eligible actual enemy HP lost for Immortal Set Lifesteal
+  next = recordEligibleLifestealDamage(next, {
+    executionId: action.executionId ?? action.actionId,
+    hitKey: `${action.actionId}:h1:${target.battleUnitId}`,
+    attackerBattleUnitId: actor.battleUnitId,
+    targetBattleUnitId: target.battleUnitId,
+    skillId: action.skillId ?? effectiveBasicSkill.skillId,
+    damageResult,
+  });
+
+  // Phase 04.4-E Post-Effect Passive Checkpoints (non-retroactive, deterministic order)
+  const basicHitEvtId = `${action.actionId}:h1:${target.battleUnitId}`;
+  if (damageResult.isCritical) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_CRITICAL',
+      eventId: `crit:${basicHitEvtId}`,
+      rootActionId: action.actionId,
+      executionId: action.actionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: action.skillId ?? skillRes.skill.skillId,
+      skillSlot: 'basicAttack',
+      isBasicAttack: !isCounterAction,
+      isCritical: true,
+      isFromPassive: isCounterAction,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+  if (damageResult.isBlocked) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_BLOCK',
+      eventId: `block:${basicHitEvtId}`,
+      rootActionId: action.actionId,
+      executionId: action.actionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: action.skillId ?? skillRes.skill.skillId,
+      skillSlot: 'basicAttack',
+      isBlocked: true,
+      isFromPassive: isCounterAction,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+  if (damageResult.calculatedDamage > 0) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_DAMAGE_DEALT',
+      eventId: `dmg_dealt:${basicHitEvtId}`,
+      rootActionId: action.actionId,
+      executionId: action.actionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: action.skillId ?? skillRes.skill.skillId,
+      skillSlot: 'basicAttack',
+      isBasicAttack: !isCounterAction,
+      isCritical: damageResult.isCritical,
+      isFromPassive: isCounterAction,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_DAMAGE_RECEIVED',
+      eventId: `dmg_recv:${basicHitEvtId}`,
+      rootActionId: action.actionId,
+      executionId: action.actionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: actor.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: action.skillId ?? skillRes.skill.skillId,
+      skillSlot: 'basicAttack',
+      isBasicAttack: !isCounterAction,
+      isFromPassive: isCounterAction,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+
+  // Phase 04.4-C/E: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
   if (damageResult.targetDefeated) {
     const survival = evaluateLethalSurvivalBeforeDefeat(next, {
       targetBattleUnitId: target.battleUnitId,
@@ -1104,6 +1313,12 @@ function executeBasicAttackHit(
       emittedCollector: emitted,
     });
     next = survival.session;
+    if (survival.revivedBySelfRevive) {
+      next = syncTeamAurasAndContinuousPassives(next, {
+        emitAuraEvents: true,
+        emittedCollector: emitted,
+      });
+    }
     if (survival.defeated) {
       next = appendEvent(
         next,
@@ -1119,10 +1334,58 @@ function executeBasicAttackHit(
         },
         emitted
       );
+      next = syncTeamAurasAndContinuousPassives(next, {
+        emitAuraEvents: true,
+        emittedCollector: emitted,
+      });
+      next = dispatchPassiveEvent(next, {
+        triggerType: 'ON_KILL',
+        eventId: `kill:${basicHitEvtId}`,
+        rootActionId: action.actionId,
+        executionId: action.actionId,
+        triggerChainId: `chain:${action.actionId}`,
+        depth: 0,
+        actorBattleUnitId: actor.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        skillId: skillRes.skill.skillId,
+        isFromPassive: isCounterAction,
+        damageResult,
+        emittedCollector: emitted,
+      }).session;
+      next = dispatchPassiveEvent(next, {
+        triggerType: 'ON_ALLY_DEFEATED',
+        eventId: `ally_def:${basicHitEvtId}`,
+        rootActionId: action.actionId,
+        executionId: action.actionId,
+        triggerChainId: `chain:${action.actionId}`,
+        depth: 0,
+        actorBattleUnitId: actor.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        skillId: skillRes.skill.skillId,
+        isFromPassive: isCounterAction,
+        damageResult,
+        emittedCollector: emitted,
+      }).session;
     }
   }
 
-  // Check terminal battle outcome immediately after every committed damage event
+  // Evaluate HP Threshold passives (e.g., Agito Evolution of Light)
+  next = evaluateHpThresholdPassivesForUnit(
+    next,
+    target.battleUnitId,
+    basicHitEvtId,
+    action.actionId,
+    emitted
+  );
+
+  // Phase 04.4-F: Resolve Immortal Set Lifesteal BEFORE final terminal battle settlement
+  next = resolvePostActionEquipmentLifesteal(next, {
+    executionId: action.executionId ?? action.actionId,
+    actionId: action.actionId,
+    emittedCollector: emitted,
+  }).session;
+
+  // Check terminal battle outcome immediately after every committed damage & lifesteal event
   const outcome = checkBattleOutcome(next);
   if (outcome) {
     next = finalizeBattleOutcome(next, outcome, emitted);
@@ -1146,7 +1409,95 @@ function tryScheduleNextAction(
     return { session, started: false };
   }
 
-  const readyUnits = getAllCombatUnits(session)
+  // Phase 04.4-E: Drain queued counterattacks sequentially through the authoritative Action Scheduler
+  let drainedSession = session;
+  while ((drainedSession.pendingCounterattacks?.length ?? 0) > 0) {
+    const pop = popNextPendingCounterattack(drainedSession);
+    drainedSession = pop.session;
+    const ctr = pop.entry;
+    if (!ctr) break;
+    const ctrActor = getCombatUnitById(drainedSession, ctr.actorBattleUnitId);
+    const ctrTarget = getCombatUnitById(drainedSession, ctr.targetBattleUnitId);
+    if (
+      !ctrActor ||
+      !ctrTarget ||
+      !isUnitEligibleForAction(ctrActor) ||
+      !isUnitEligibleForNormalTarget(ctrTarget) ||
+      isUnitIncapacitatedByCC(ctrActor)
+    ) {
+      continue;
+    }
+    const nextActionSeq = drainedSession.actionSequence + 1;
+    const actionId = `${drainedSession.sessionId}_act_${String(nextActionSeq).padStart(4, '0')}`;
+    const startedAtMs = drainedSession.simulationTimeMs;
+    const hitAtMs = startedAtMs + COMBAT_TIMING_CONFIG.windupDurationMs;
+    const recoveryAtMs = hitAtMs + COMBAT_TIMING_CONFIG.hitPhaseDurationMs;
+    const completesAtMs = recoveryAtMs + COMBAT_TIMING_CONFIG.recoveryDurationMs;
+    const counterAction: ActiveCombatAction = {
+      actionId,
+      combatSessionId: drainedSession.sessionId,
+      actorBattleUnitId: ctrActor.battleUnitId,
+      targetBattleUnitId: ctrTarget.battleUnitId,
+      skillId: ctr.sourceSkillId,
+      skillName: `${ctr.sourceSkillName} (Counter)`,
+      actionType: 'passive',
+      executionId: ctr.counterId,
+      startedAtMs,
+      hitAtMs,
+      recoveryAtMs,
+      completesAtMs,
+      phase: 'windup',
+      damageApplied: false,
+      lockedTargets: {
+        primaryTargetId: ctrTarget.battleUnitId,
+        targetIds: [ctrTarget.battleUnitId],
+        appliedTargetRule: 'counterattack',
+        fallbackUsed: false,
+        resolvedAtMs: startedAtMs,
+      },
+    };
+    let nextCtr = updateUnitById(drainedSession, ctrActor.battleUnitId, (u) => ({
+      ...u,
+      actionTiming: {
+        ...u.actionTiming,
+        actionState: 'executing',
+        readySinceMs: null,
+        lastActionStartedAtMs: startedAtMs,
+      },
+    }));
+    nextCtr = {
+      ...nextCtr,
+      actionSequence: nextActionSeq,
+      activeAction: counterAction,
+      actionController: {
+        isActionLocked: true,
+        currentAction: {
+          actionId,
+          actorBattleUnitId: ctrActor.battleUnitId,
+          actionType: 'passive',
+          skillId: ctr.sourceSkillId,
+          targetBattleUnitIds: [ctrTarget.battleUnitId],
+          lifecycle: 'STARTED',
+        },
+      },
+    };
+    nextCtr = appendEvent(
+      nextCtr,
+      'ACTION_STARTED',
+      {
+        timestampMs: startedAtMs,
+        actorBattleUnitId: ctrActor.battleUnitId,
+        targetBattleUnitId: ctrTarget.battleUnitId,
+        actionId,
+        skillId: ctr.sourceSkillId,
+        message: `${ctrActor.displayName} COUNTERATTACK → ${ctrTarget.displayName} (${ctr.sourceSkillName})`,
+      },
+      emitted
+    );
+    return { session: nextCtr, started: true };
+  }
+
+  const readyUnits = getAllCombatUnits(drainedSession)
     .filter(
       (unit) =>
         isUnitEligibleForAction(unit) && unit.actionTiming.actionState === 'ready'
@@ -1154,12 +1505,38 @@ function tryScheduleNextAction(
     .sort(compareReadyUnits);
 
   if (readyUnits.length === 0) {
-    return { session, started: false };
+    return { session: drainedSession, started: false };
   }
 
-  let next = session;
+  let next = drainedSession;
 
   for (const candidate of readyUnits) {
+    // Phase 04.4-D Crowd Control restriction (STUN / FREEZE): prevent action without
+    // accumulating pending attacks or resetting readiness unnecessarily.
+    if (isUnitIncapacitatedByCC(candidate)) {
+      const ccName = getIncapacitatingCCName(candidate) ?? 'CROWD_CONTROL';
+      const alreadyLogged = next.events.some(
+        (e) =>
+          e.type === 'ACTION_RESTRICTED' &&
+          e.actorBattleUnitId === candidate.battleUnitId &&
+          e.timestampMs === next.simulationTimeMs
+      );
+      if (!alreadyLogged) {
+        next = appendEvent(
+          next,
+          'ACTION_RESTRICTED',
+          {
+            timestampMs: next.simulationTimeMs,
+            actorBattleUnitId: candidate.battleUnitId,
+            message: `${candidate.displayName} is restricted by ${ccName}.`,
+            payload: { ccName },
+          },
+          emitted
+        );
+      }
+      continue;
+    }
+
     const skillRes = resolveBasicAttackDefinition(candidate);
     if (!skillRes.skill) {
       next = appendDiagnostic(next, {
@@ -1367,6 +1744,20 @@ function findNextEventTimestamp(
     nextMs = nextShieldExpMs;
   }
 
+  const nextStatusEventMs = getNextStatusEventMs(session);
+  if (nextStatusEventMs !== null && Number.isFinite(nextStatusEventMs) && nextStatusEventMs < nextMs) {
+    nextMs = nextStatusEventMs;
+  }
+
+  const nextPeriodicPassiveMs = getNextPeriodicPassiveEventMs(session);
+  if (
+    nextPeriodicPassiveMs !== null &&
+    Number.isFinite(nextPeriodicPassiveMs) &&
+    nextPeriodicPassiveMs < nextMs
+  ) {
+    nextMs = nextPeriodicPassiveMs;
+  }
+
   return Math.max(session.simulationTimeMs, nextMs);
 }
 
@@ -1447,6 +1838,25 @@ export function stepCombatSimulation(
     const shieldExpRes = expireUnitShields(next, next.simulationTimeMs, emitted);
     next = shieldExpRes.session;
     if (shieldExpRes.expiredAny) progressed = true;
+
+    // 1c. Process Phase 04.4-D DoT ticks & status expirations on authoritative clock
+    const prevEventSeqBeforeStatus = next.eventSequence;
+    next = processStatusEventsAt(next, next.simulationTimeMs, emitted);
+    if (next.eventSequence !== prevEventSeqBeforeStatus) {
+      progressed = true;
+      const outcomeAfterDot = checkBattleOutcome(next);
+      if (outcomeAfterDot) {
+        next = finalizeBattleOutcome(next, outcomeAfterDot, emitted);
+        break;
+      }
+    }
+
+    // 1d. Process Phase 04.4-E Periodic passives on authoritative clock
+    const prevEventSeqBeforePeriodic = next.eventSequence;
+    next = processPeriodicPassivesAt(next, next.simulationTimeMs, emitted);
+    if (next.eventSequence !== prevEventSeqBeforePeriodic) {
+      progressed = true;
+    }
 
     // 2. Promote any living WAITING units whose full interval has elapsed
     const readyRes = promoteReadyUnitsAt(next, next.simulationTimeMs, emitted);
@@ -1599,6 +2009,24 @@ export function stepCombatSimulation(
         e.type === 'SHIELD_EXPIRED' ||
         e.type === 'DEATH_PREVENTION_TRIGGERED' ||
         e.type === 'UNIT_REVIVED' ||
+        e.type === 'STATUS_APPLIED' ||
+        e.type === 'STATUS_REFRESHED' ||
+        e.type === 'STATUS_RESISTED' ||
+        e.type === 'STATUS_IMMUNE' ||
+        e.type === 'STATUS_EXPIRED' ||
+        e.type === 'STATUS_CLEANSED' ||
+        e.type === 'STATUS_DISPELLED' ||
+        e.type === 'DOT_TICK_APPLIED' ||
+        e.type === 'ACTION_MANIPULATED' ||
+        e.type === 'PASSIVE_TRIGGERED' ||
+        e.type === 'PASSIVE_STACK_CHANGED' ||
+        e.type === 'TEAM_AURA_APPLIED' ||
+        e.type === 'TEAM_AURA_REMOVED' ||
+        e.type === 'CONDITIONAL_EFFECT_APPLIED' ||
+        e.type === 'COUNTERATTACK_SCHEDULED' ||
+        e.type === 'PASSIVE_LOOP_GUARD_STOPPED' ||
+        e.type === 'EQUIPMENT_LIFESTEAL_APPLIED' ||
+        e.type === 'AWAKENING_EFFECT_ACTIVATED' ||
         e.type === 'UNIT_DEFEATED' ||
         e.type === 'ACTION_STARTED' ||
         e.type === 'ACTION_COMPLETED' ||

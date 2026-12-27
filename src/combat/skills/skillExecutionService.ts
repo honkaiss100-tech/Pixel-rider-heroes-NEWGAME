@@ -73,14 +73,28 @@ import {
   applyResolvedParametersToSkill,
   classifySkillEffects,
 } from './effectRegistry';
+import {
+  recordEligibleLifestealDamage,
+  resolvePostActionEquipmentLifesteal,
+} from './equipmentEffects';
 import type {
   SkillEffectCategory,
   SkillEffectClassification,
 } from './effectRegistry';
 import {
+  getIncapacitatingCCName,
+  isUnitIncapacitatedByCC,
+  isUnitSilenced,
+} from './statusEffects';
+import {
   evaluateLethalSurvivalBeforeDefeat,
   recordShieldAbsorptionEvents,
 } from './supportEffects';
+import {
+  dispatchPassiveEvent,
+  evaluateHpThresholdPassivesForUnit,
+  syncTeamAurasAndContinuousPassives,
+} from './passiveEngine';
 
 // =============================================================================
 // CONSTANTS & TYPES
@@ -102,6 +116,8 @@ export type SkillExecutionRejectionCode =
   | 'DUPLICATE_EXECUTION'
   | 'INVALID_CASTER'
   | 'CASTER_INELIGIBLE'
+  | 'CASTER_RESTRICTED'
+  | 'CASTER_SILENCED'
   | 'INVALID_SKILL_SLOT'
   | 'PASSIVE_DEFERRED'
   | 'SKILL_NOT_OWNED_OR_MISSING'
@@ -343,6 +359,16 @@ export function resolveUnitSkillForExecution(
   }
 
   const snapshotSkillLevel = unit.skillLevels?.[skillSlot] ?? 1;
+  const cached = unit.resolvedSkillData?.[skillSlot];
+  if (
+    cached &&
+    cached.skillId === slotRef.skillId &&
+    cached.starLevel === (unit.starLevel ?? 0) &&
+    cached.skillLevel === snapshotSkillLevel
+  ) {
+    return cached;
+  }
+
   const resolved = resolveSkill(unit.riderId, skillSlot, {
     formId: unit.formId ?? null,
     starLevel: unit.starLevel ?? 0,
@@ -559,6 +585,8 @@ function mapEffectTargetToStepMode(target: string): SkillStepTargetMode {
   switch (target) {
     case 'ALL_ALLIES':
       return 'all_allies';
+    case 'ALL_ENEMIES':
+      return 'all_enemies';
     case 'LOWEST_HP_ALLY':
       return 'lowest_hp_ally';
     case 'SELF':
@@ -646,15 +674,22 @@ function buildSupportStep(
   explicitTargetId?: string
 ): ActiveSkillHitStep {
   const targetMode = mapEffectTargetToStepMode(effect.target);
-  const stepEffectType =
+  const stepEffectType: ActiveSkillHitStep['effectType'] =
     effect.effectType === 'HEAL' ||
     effect.effectType === 'SHIELD' ||
     effect.effectType === 'DEATH_PREVENTION' ||
-    effect.effectType === 'SELF_REVIVE'
+    effect.effectType === 'SELF_REVIVE' ||
+    effect.effectType === 'APPLY_BUFF' ||
+    effect.effectType === 'APPLY_DEBUFF' ||
+    effect.effectType === 'MODIFY_STAT' ||
+    effect.effectType === 'CLEANSE' ||
+    effect.effectType === 'DISPEL' ||
+    effect.effectType === 'ACTION_ADVANCE' ||
+    effect.effectType === 'ACTION_DELAY'
       ? effect.effectType
       : 'HEAL';
   const anchorTarget =
-    targetMode === 'single_ally' && explicitTargetId
+    (targetMode === 'single_ally' || targetMode === 'locked') && explicitTargetId
       ? explicitTargetId
       : casterBattleUnitId;
   return {
@@ -732,7 +767,8 @@ function buildHitPlan(
             effect,
             idx,
             casterBattleUnitId,
-            cursorMs
+            cursorMs,
+            primaryTargetIds[0]
           )
         );
         cursorMs += DEFAULT_MULTI_HIT_INTERVAL_MS;
@@ -961,6 +997,29 @@ export function requestAndValidateSkillExecution(
       `Caster "${caster.displayName}" is defeated or ineligible to act.`
     );
   }
+  // Phase 04.4-D Crowd Control restrictions (STUN / FREEZE / SILENCE)
+  if (isUnitIncapacitatedByCC(caster)) {
+    const ccName = getIncapacitatingCCName(caster) ?? 'CROWD_CONTROL';
+    return rejectWithoutMutation(
+      session,
+      executionId,
+      request,
+      'CASTER_RESTRICTED',
+      `Caster "${caster.displayName}" is incapacitated by ${ccName} and cannot act.`
+    );
+  }
+  if (
+    (request.skillSlot === 'activeSkill' || request.skillSlot === 'ultimateSkill') &&
+    isUnitSilenced(caster)
+  ) {
+    return rejectWithoutMutation(
+      session,
+      executionId,
+      request,
+      'CASTER_SILENCED',
+      `Caster "${caster.displayName}" is Silenced and cannot use Active or Ultimate skills.`
+    );
+  }
 
   // 8. Skill slot, ownership, resolution, and strict effect support check
   const actionType = mapSlotToActionType(request.skillSlot);
@@ -1036,7 +1095,23 @@ export function requestAndValidateSkillExecution(
   if (damagePattern === 'support') {
     const firstEffect = resolvedSkill.originalSkill.effects[0];
     const mode = mapEffectTargetToStepMode(resolvedSkill.originalSkill.targetType);
-    if (request.targetBattleUnitId !== undefined) {
+    if (mode === 'all_enemies') {
+      const enemyPool = caster.side === 'player' ? session.enemyUnits : session.playerUnits;
+      const livingEnemies = enemyPool.filter((u) => isUnitEligibleForNormalTarget(u));
+      if (livingEnemies.length === 0) {
+        return rejectWithoutMutation(
+          session,
+          executionId,
+          request,
+          'TARGET_INELIGIBLE',
+          `No living enemy targets available for "${resolvedSkill.skillName}".`,
+          resolvedSkill,
+          classification
+        );
+      }
+      primaryTargetIds = livingEnemies.map((u) => u.battleUnitId);
+      appliedTargetRule = 'all_enemies';
+    } else if (request.targetBattleUnitId !== undefined) {
       const explicitAlly = getCombatUnitById(session, request.targetBattleUnitId);
       if (!explicitAlly) {
         return rejectWithoutMutation(
@@ -1233,7 +1308,11 @@ export function requestAndValidateSkillExecution(
     }
     primaryTargetIds = sortUnitIdsDeterministically(session, dedupIds);
     appliedTargetRule = 'explicit_multi_target';
-  } else if (request.targetBattleUnitId !== undefined && damagePattern !== 'aoe') {
+  } else if (
+    request.targetBattleUnitId !== undefined &&
+    damagePattern !== 'aoe' &&
+    targetingConfig.targetCount !== 'all'
+  ) {
     const explicitTarget = getCombatUnitById(session, request.targetBattleUnitId);
     if (!explicitTarget) {
       return rejectWithoutMutation(
@@ -1302,10 +1381,14 @@ export function requestAndValidateSkillExecution(
       );
     }
 
-    primaryTargetIds =
-      damagePattern === 'aoe' || damagePattern === 'multi_target'
-        ? sortUnitIdsDeterministically(session, targetRes.targetIds)
-        : [targetRes.targetIds[0]];
+    const isMultiOrAllResolved =
+      damagePattern === 'aoe' ||
+      damagePattern === 'multi_target' ||
+      targetingConfig.targetCount === 'all' ||
+      (typeof targetingConfig.targetCount === 'number' && targetingConfig.targetCount > 1);
+    primaryTargetIds = isMultiOrAllResolved
+      ? sortUnitIdsDeterministically(session, targetRes.targetIds)
+      : [targetRes.targetIds[0]];
     appliedTargetRule = targetRes.appliedTargetRule;
     overrideSource = targetRes.overrideSource;
     overrideDetail = targetRes.overrideDetail;
@@ -1605,12 +1688,21 @@ export function resolveNextScheduledSkillHit(
     }
 
     const projectedSkill = applyResolvedParametersToSkill(resolvedSkill);
+    const effectDef = projectedSkill.effects[nextStep.effectIndex];
     const handlerKey: SkillEffectCategory =
       stepEffectType === 'HEAL'
         ? 'HEALING'
         : stepEffectType === 'SHIELD'
           ? 'SHIELD'
-          : 'SURVIVAL_EFFECTS';
+          : stepEffectType === 'APPLY_BUFF' || stepEffectType === 'MODIFY_STAT'
+            ? 'BUFF'
+            : stepEffectType === 'APPLY_DEBUFF'
+              ? 'DEBUFF'
+              : stepEffectType === 'CLEANSE' || stepEffectType === 'DISPEL'
+                ? 'DISPEL'
+                : stepEffectType === 'ACTION_ADVANCE' || stepEffectType === 'ACTION_DELAY'
+                  ? 'ACTION_MANIPULATION'
+                  : 'SURVIVAL_EFFECTS';
     const handler = SKILL_EFFECT_HANDLER_REGISTRY[handlerKey];
     if (!handler.supported || !handler.execute) {
       return {
@@ -1624,21 +1716,45 @@ export function resolveNextScheduledSkillHit(
     }
 
     const targetMode = nextStep.targetMode ?? 'all_allies';
-    const resolvedAllies = resolveAllyTargetsForStep(session, caster, targetMode, {
-      explicitTargetId:
-        targetMode === 'single_ally' ? nextStep.targetBattleUnitId : undefined,
-      includeCaster: nextStep.includeCaster !== false,
-      lowestHpMode: nextStep.lowestHpMode ?? 'HP_RATIO',
-    });
+    const isEnemyStep =
+      stepEffectType === 'APPLY_DEBUFF' ||
+      stepEffectType === 'DISPEL' ||
+      stepEffectType === 'ACTION_DELAY' ||
+      targetMode === 'all_enemies';
+
+    let stepTargets: CombatUnit[] = [];
+    if (isEnemyStep) {
+      const enemyPool = caster.side === 'player' ? session.enemyUnits : session.playerUnits;
+      if (targetMode === 'all_enemies' || effectDef?.target === 'ALL_ENEMIES') {
+        stepTargets = enemyPool.filter((u) => isUnitEligibleForNormalTarget(u));
+      } else {
+        const lockedIds: readonly string[] =
+          action.lockedTargets?.targetIds && action.lockedTargets.targetIds.length > 0
+            ? action.lockedTargets.targetIds
+            : action.lockedTargets?.primaryTargetId
+              ? [action.lockedTargets.primaryTargetId]
+              : [nextStep.targetBattleUnitId];
+        stepTargets = lockedIds
+          .map((id) => getCombatUnitById(session, id))
+          .filter((u): u is CombatUnit => u !== null && isUnitEligibleForNormalTarget(u));
+      }
+    } else {
+      stepTargets = resolveAllyTargetsForStep(session, caster, targetMode, {
+        explicitTargetId:
+          targetMode === 'single_ally' ? nextStep.targetBattleUnitId : undefined,
+        includeCaster: nextStep.includeCaster !== false,
+        lowestHpMode: nextStep.lowestHpMode ?? 'HP_RATIO',
+      });
+    }
 
     let next = session;
-    for (const ally of resolvedAllies) {
+    for (const stepTarget of stepTargets) {
       const prevEvtLen = next.events.length;
-      const sourceEffectKey = `${executionId}:e${nextStep.effectIndex}:${stepEffectType}:${ally.battleUnitId}`;
+      const sourceEffectKey = `${executionId}:e${nextStep.effectIndex}:${stepEffectType}:${stepTarget.battleUnitId}`;
       const handlerRes = handler.execute({
         session: next,
         caster,
-        target: ally,
+        target: stepTarget,
         executionId,
         actionId: action.actionId,
         sourceEffectKey,
@@ -1646,6 +1762,7 @@ export function resolveNextScheduledSkillHit(
         resolvedSkill,
         projectedSkill,
         effectIndex: nextStep.effectIndex,
+        randomSource: options?.randomSource,
       });
       if (!handlerRes.ok) {
         return {
@@ -1658,7 +1775,7 @@ export function resolveNextScheduledSkillHit(
         };
       }
       next = handlerRes.session;
-      // Forward newly appended support events to the simulation collector
+      // Forward newly appended support/status events to the simulation collector
       if (next.events.length > prevEvtLen) {
         const added = next.events.slice(prevEvtLen);
         emitted.push(...added);
@@ -1668,7 +1785,17 @@ export function resolveNextScheduledSkillHit(
           emitted.push(latest);
         }
       }
+      if (stepEffectType === 'HEAL') {
+        next = evaluateHpThresholdPassivesForUnit(
+          next,
+          stepTarget.battleUnitId,
+          `${executionId}:e${nextStep.effectIndex}:${stepTarget.battleUnitId}`,
+          action.actionId,
+          emitted
+        );
+      }
     }
+    const resolvedAllies = stepTargets;
 
     appliedKeys.add(nextStep.hitKey);
     const updatedKeys = Array.from(appliedKeys);
@@ -1939,7 +2066,94 @@ export function resolveNextScheduledSkillHit(
     });
   }
 
-  // Phase 04.4-C: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
+  // Phase 04.4-F: Accumulate eligible actual enemy HP lost for Immortal Set Lifesteal
+  next = recordEligibleLifestealDamage(next, {
+    executionId,
+    hitKey: nextStep.hitKey,
+    attackerBattleUnitId: caster.battleUnitId,
+    targetBattleUnitId: target.battleUnitId,
+    skillId: projectedSkill.skillId,
+    damageResult,
+  });
+
+  // Phase 04.4-E Post-Effect Passive Checkpoints (non-retroactive, deterministic order)
+  const hitEventId = `${executionId}:e${nextStep.effectIndex}:h${nextStep.hitIndex}:${target.battleUnitId}`;
+  const isBasicSlot = skillSlot === 'basicAttack';
+  if (damageResult.isCritical) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_CRITICAL',
+      eventId: `crit:${hitEventId}`,
+      rootActionId: action.actionId,
+      executionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: caster.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: projectedSkill.skillId,
+      skillSlot,
+      isBasicAttack: isBasicSlot,
+      isCritical: true,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+  if (damageResult.isBlocked) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_BLOCK',
+      eventId: `block:${hitEventId}`,
+      rootActionId: action.actionId,
+      executionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: caster.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: projectedSkill.skillId,
+      skillSlot,
+      isBlocked: true,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+  if (damageResult.calculatedDamage > 0) {
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_DAMAGE_DEALT',
+      eventId: `dmg_dealt:${hitEventId}`,
+      rootActionId: action.actionId,
+      executionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: caster.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: projectedSkill.skillId,
+      skillSlot,
+      isBasicAttack: isBasicSlot,
+      isCritical: damageResult.isCritical,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+
+    next = dispatchPassiveEvent(next, {
+      triggerType: 'ON_DAMAGE_RECEIVED',
+      eventId: `dmg_recv:${hitEventId}`,
+      rootActionId: action.actionId,
+      executionId,
+      triggerChainId: `chain:${action.actionId}`,
+      depth: 0,
+      actorBattleUnitId: caster.battleUnitId,
+      targetBattleUnitId: target.battleUnitId,
+      skillId: projectedSkill.skillId,
+      skillSlot,
+      isBasicAttack: isBasicSlot,
+      damageResult,
+      randomSource: options?.randomSource,
+      emittedCollector: emitted,
+    }).session;
+  }
+
+  // Phase 04.4-C/E: Evaluate Minimum HP / Death Prevention / Self-Revive BEFORE UNIT_DEFEATED
   if (damageResult.targetDefeated) {
     const survival = evaluateLethalSurvivalBeforeDefeat(next, {
       targetBattleUnitId: target.battleUnitId,
@@ -1950,6 +2164,12 @@ export function resolveNextScheduledSkillHit(
       emittedCollector: emitted,
     });
     next = survival.session;
+    if (survival.revivedBySelfRevive) {
+      next = syncTeamAurasAndContinuousPassives(next, {
+        emitAuraEvents: true,
+        emittedCollector: emitted,
+      });
+    }
     if (survival.defeated) {
       next = appendExecutionEvent(
         next,
@@ -1965,10 +2185,56 @@ export function resolveNextScheduledSkillHit(
         },
         emitted
       );
+      next = syncTeamAurasAndContinuousPassives(next, {
+        emitAuraEvents: true,
+        emittedCollector: emitted,
+      });
+      next = dispatchPassiveEvent(next, {
+        triggerType: 'ON_KILL',
+        eventId: `kill:${hitEventId}`,
+        rootActionId: action.actionId,
+        executionId,
+        triggerChainId: `chain:${action.actionId}`,
+        depth: 0,
+        actorBattleUnitId: caster.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        skillId: projectedSkill.skillId,
+        damageResult,
+        emittedCollector: emitted,
+      }).session;
+      next = dispatchPassiveEvent(next, {
+        triggerType: 'ON_ALLY_DEFEATED',
+        eventId: `ally_def:${hitEventId}`,
+        rootActionId: action.actionId,
+        executionId,
+        triggerChainId: `chain:${action.actionId}`,
+        depth: 0,
+        actorBattleUnitId: caster.battleUnitId,
+        targetBattleUnitId: target.battleUnitId,
+        skillId: projectedSkill.skillId,
+        damageResult,
+        emittedCollector: emitted,
+      }).session;
     }
   }
 
+  // Evaluate HP Threshold passives (e.g., Agito Evolution of Light) after damage/survival resolution
+  next = evaluateHpThresholdPassivesForUnit(
+    next,
+    target.battleUnitId,
+    hitEventId,
+    action.actionId,
+    emitted
+  );
+
   if (allDone) {
+    // Phase 04.4-F: Resolve Immortal Set Lifesteal ONCE per execution BEFORE terminal settlement
+    next = resolvePostActionEquipmentLifesteal(next, {
+      executionId,
+      actionId: action.actionId,
+      emittedCollector: emitted,
+    }).session;
+
     next = appendExecutionEvent(
       next,
       'SKILL_EXECUTION_RESOLVED',

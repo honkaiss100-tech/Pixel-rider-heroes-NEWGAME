@@ -329,28 +329,36 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
       (c) => SKILL_EFFECT_HANDLER_REGISTRY[c].supported
     );
     assert(
-      supportedCats.length === 6 &&
+      supportedCats.length === 12 &&
         supportedCats.includes('DIRECT_DAMAGE') &&
         supportedCats.includes('MULTI_HIT_DAMAGE') &&
         supportedCats.includes('MULTI_TARGET_DAMAGE') &&
         supportedCats.includes('HEALING') &&
         supportedCats.includes('SHIELD') &&
-        supportedCats.includes('SURVIVAL_EFFECTS'),
-      `Expected 6 supported categories in Phase 04.4-C, got: ${supportedCats.join(', ')}`
+        supportedCats.includes('BUFF') &&
+        supportedCats.includes('DEBUFF') &&
+        supportedCats.includes('DAMAGE_OVER_TIME') &&
+        supportedCats.includes('DISPEL') &&
+        supportedCats.includes('CROWD_CONTROL') &&
+        supportedCats.includes('ACTION_MANIPULATION') &&
+        supportedCats.includes('SURVIVAL_EFFECTS') &&
+        !supportedCats.includes('PASSIVE_TRIGGERS'),
+      `Expected 12 supported categories in Phase 04.4-D (all except PASSIVE_TRIGGERS), got: ${supportedCats.join(', ')}`
     );
 
-    // Must explicitly reject mixed-effect / unfinished / passive skills with zero partial execution:
+    // Must explicitly reject deferred / resource / conditional / cooldown / passive skills with zero partial execution:
     const mustRejectIds: Array<{ id: string; riderId: string; slot: SkillSlotKey; label: string }> = [
-      { id: 'skill_heisei_12_ooo_base_basic', riderId: 'heisei_12_ooo', slot: 'basicAttack', label: 'OOO Basic (RESOURCE_GAIN)' },
-      { id: 'skill_heisei_05_blade_base_active', riderId: 'heisei_05_blade', slot: 'activeSkill', label: 'Blade Active (2-hit + SHOCK debuff)' },
+      { id: 'skill_heisei_01_kuuga_mighty_ultimate', riderId: 'heisei_01_kuuga', slot: 'ultimateSkill', label: 'Kuuga Ult (CONDITIONAL_EFFECT)' },
       { id: 'skill_heisei_05_blade_base_ultimate', riderId: 'heisei_05_blade', slot: 'ultimateSkill', label: 'Blade Ult (Rouse Stack)' },
       { id: 'skill_heisei_09_kiva_base_ultimate', riderId: 'heisei_09_kiva', slot: 'ultimateSkill', label: 'Kiva Ult (conditional BLEED)' },
-      { id: 'skill_heisei_02_agito_ground_active', riderId: 'heisei_02_agito', slot: 'activeSkill', label: 'Agito Active (SHIELD + TAUNT)' },
-      { id: 'skill_heisei_19_build_base_active', riderId: 'heisei_19_build', slot: 'activeSkill', label: 'Build Active (SHIELD + TAUNT)' },
-      { id: 'skill_heisei_08_den_o_base_active', riderId: 'heisei_08_den_o', slot: 'activeSkill', label: 'Den-O Active (BUFF)' },
-      { id: 'skill_heisei_14_wizard_base_active', riderId: 'heisei_14_wizard', slot: 'activeSkill', label: 'Wizard Active (HEAL + CLEANSE)' },
-      { id: 'skill_heisei_17_ghost_base_active', riderId: 'heisei_17_ghost', slot: 'activeSkill', label: 'Ghost Active (HEAL + MODIFY_STAT)' },
-      { id: 'skill_heisei_20_zi_o_base_active', riderId: 'heisei_20_zi_o', slot: 'activeSkill', label: 'Zi-O Active (ACTION_DELAY)' },
+      { id: 'skill_heisei_10_decade_base_active', riderId: 'heisei_10_decade', slot: 'activeSkill', label: 'Decade Active (RESOURCE_GAIN)' },
+      { id: 'skill_heisei_10_decade_base_ultimate', riderId: 'heisei_10_decade', slot: 'ultimateSkill', label: 'Decade Ult (RESOURCE_CONSUME)' },
+      { id: 'skill_heisei_12_ooo_base_basic', riderId: 'heisei_12_ooo', slot: 'basicAttack', label: 'OOO Basic (RESOURCE_GAIN)' },
+      { id: 'skill_heisei_12_ooo_base_active', riderId: 'heisei_12_ooo', slot: 'activeSkill', label: 'OOO Active (RESOURCE_GAIN)' },
+      { id: 'skill_heisei_12_ooo_base_ultimate', riderId: 'heisei_12_ooo', slot: 'ultimateSkill', label: 'OOO Ult (RESOURCE_CONSUME)' },
+      { id: 'skill_heisei_15_gaim_base_ultimate', riderId: 'heisei_15_gaim', slot: 'ultimateSkill', label: 'Gaim Ult (RESOURCE_CONSUME)' },
+      { id: 'skill_heisei_16_drive_base_ultimate', riderId: 'heisei_16_drive', slot: 'ultimateSkill', label: 'Drive Ult (CONDITIONAL_EFFECT)' },
+      { id: 'skill_heisei_18_ex_aid_base_ultimate', riderId: 'heisei_18_ex_aid', slot: 'ultimateSkill', label: 'Ex-Aid Ult (MODIFY_COOLDOWN)' },
       { id: 'skill_heisei_14_wizard_base_passive', riderId: 'heisei_14_wizard', slot: 'passiveSkill', label: 'Wizard Passive (deferred to 04.4-E)' },
       { id: 'skill_heisei_17_ghost_base_passive', riderId: 'heisei_17_ghost', slot: 'passiveSkill', label: 'Ghost Passive (deferred to 04.4-E)' },
       { id: 'skill_heisei_04_faiz_base_passive', riderId: 'heisei_04_faiz', slot: 'passiveSkill', label: 'Faiz Passive (deferred)' },
@@ -366,18 +374,18 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
         skillSlot: item.slot,
         targetBattleUnitId: target.battleUnitId,
       });
-      assert(!res.ok, `${item.label} (${item.id}) MUST be rejected in Phase 04.4-C!`);
+      assert(!res.ok, `${item.label} (${item.id}) MUST be rejected in Phase 04.4-D!`);
       assert(res.session === session, `${item.label} mutated session!`);
       assert(getUnitCurrentHp(res.session.enemyUnits[0]) === hpBefore, `${item.label} dealt partial damage!`);
     }
 
     assert(allSkills.length === 80, `Expected 80 total skills, found ${allSkills.length}`);
     assert(
-      eligibleSkillIds.length === 27,
-      `Expected 27 eligible skills (22 offensive + Hibiki/Ex-Aid/Fourze Active + Ghost/Build Ult), found ${eligibleSkillIds.length}`
+      eligibleSkillIds.length === 49,
+      `Expected 49 eligible skills (22 offensive + 5 Phase 04.4-C + 22 Phase 04.4-D), found ${eligibleSkillIds.length}`
     );
 
-    return `80/80 audited: 27 eligible (22 offensive + 5 Phase 04.4-C support/mixed), 53 rejected honestly; 13/13 sentinel mixed/unsupported/passive skills blocked with 0 HP loss.`;
+    return `80/80 audited: 49 eligible (22 offensive + 5 Phase 04.4-C + 22 Phase 04.4-D), 31 rejected honestly; 14/14 sentinel deferred/unsupported/passive skills blocked with 0 HP loss.`;
   });
 
   // 5. Duplicate Execution Prevention

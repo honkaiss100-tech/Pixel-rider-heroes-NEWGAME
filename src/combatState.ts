@@ -68,6 +68,15 @@ import {
 import { resolveProgressionRiderId } from './progression/progressionConfig';
 import { calculateCharacterStats } from './progression/statCalculator';
 import { resolveEligibleAwakeningAbilitiesForBattle } from './progression/starEnhancement';
+import { getAwakeningAbilitiesForRider } from './progression/awakeningDatabase';
+import { resolveSkill } from './progression/skillResolver';
+import type { ResolvedSkillData } from './progression/skillResolver';
+import {
+  getRiderEquipmentLoadout,
+  resolveEquipmentLoadoutOwner,
+} from './progression/equipmentDatabase';
+import type { EquipmentSlot } from './progression/equipmentDatabase';
+import type { PlayerInventoryState } from './progression/itemDatabase';
 import type {
   BattleEntrySnapshot,
   DeployedBattleMember,
@@ -263,6 +272,53 @@ export interface CombatSkillReferences {
  * Compatible with existing Phase 03 StatusId schema and future Action Order modifiers:
  *  SPD Up, SPD Down, Action Advance, Action Delay, Stun, Extra Action, Revive.
  */
+export type StatusEffectDurationMode = 'SECONDS' | 'ACTIONS' | 'BATTLE_LONG';
+
+export type StatusEffectCategoryKind = 'BUFF' | 'DEBUFF';
+
+export type StatusEffectKind =
+  | 'STAT_MODIFIER'
+  | 'DAMAGE_OVER_TIME'
+  | 'CONTROL'
+  | 'SHIELD'
+  | 'UTILITY';
+
+export type StatusStackingRule = 'UNIQUE' | 'STACK' | 'INDEPENDENT' | 'HIGHEST_VALUE';
+
+export type StatusRefreshRule =
+  | 'REFRESH_DURATION'
+  | 'EXTEND_DURATION'
+  | 'KEEP_EXISTING'
+  | 'NONE';
+
+export type StatusModifierStatKey =
+  | 'ATK'
+  | 'DEF'
+  | 'SPD'
+  | 'CRIT_RATE'
+  | 'CRIT_DMG'
+  | 'BLOCK_RATE'
+  | 'EFFECT_HIT_RATE'
+  | 'EFFECT_RESISTANCE'
+  | 'HEALING_BONUS'
+  | 'HEALING_RECEIVED'
+  | 'DAMAGE_DEALT_INCREASE'
+  | 'DAMAGE_DEALT_REDUCTION'
+  | 'DAMAGE_TAKEN_INCREASE'
+  | 'DAMAGE_TAKEN_REDUCTION';
+
+export type StatusModifierUnit = 'PERCENT_POINTS' | 'FLAT' | 'FLAG';
+
+export interface StatusStackSourceEntry {
+  readonly stackId: string;
+  readonly sourceBattleUnitId: string;
+  readonly appliedAtMs: number;
+  readonly sourceAtkSnapshot: number;
+  readonly sourceAttribute?: RiderAttribute | null;
+  readonly damagePerTickFraction: number;
+  readonly remainingDurationMs: number | null;
+}
+
 export interface CombatStatusEffect {
   readonly instanceId: string;
   readonly statusId: StatusId | string;
@@ -270,6 +326,37 @@ export interface CombatStatusEffect {
   readonly remainingDurationSeconds: number | null;
   readonly stacks: number;
   readonly metadata?: Readonly<Record<string, number | string | boolean>>;
+  // Phase 04.4-D centralized battle-local status metadata (all optional for backward compatibility)
+  readonly targetBattleUnitId?: string;
+  readonly sourceSkillId?: string | null;
+  readonly sourceEffectKey?: string;
+  readonly displayName?: string;
+  readonly description?: string;
+  readonly category?: StatusEffectCategoryKind;
+  readonly effectKind?: StatusEffectKind;
+  readonly magnitude?: number;
+  readonly modifierStat?: StatusModifierStatKey | null;
+  readonly modifierUnit?: StatusModifierUnit;
+  readonly durationMode?: StatusEffectDurationMode;
+  readonly durationMs?: number | null;
+  readonly appliedAtMs?: number;
+  readonly expiresAtMs?: number | null;
+  readonly remainingActions?: number | null;
+  readonly maxStacks?: number;
+  readonly stackingRule?: StatusStackingRule;
+  readonly refreshRule?: StatusRefreshRule;
+  readonly tickIntervalMs?: number | null;
+  readonly nextTickAtMs?: number | null;
+  readonly lastTickAtMs?: number | null;
+  readonly replacesSourceOnRefresh?: boolean;
+  readonly preservePerStackSource?: boolean;
+  readonly sourceAtkSnapshot?: number;
+  readonly sourceAttribute?: RiderAttribute | null;
+  readonly stackEntries?: readonly StatusStackSourceEntry[];
+  readonly removable?: boolean;
+  readonly blocksDebuffs?: boolean;
+  readonly blocksCrowdControl?: boolean;
+  readonly applicationSequence?: number;
 }
 
 // =============================================================================
@@ -441,6 +528,19 @@ export interface CombatUnit {
   readonly skillLevels?: Readonly<Partial<Record<SkillSlotKey, number>>>;
   /** Future Phase 03.5.3-C hook: strictly empty unless abilities are IMPLEMENTED. */
   readonly awakeningAbilityIds?: readonly string[];
+  /** Phase 04.4-F: immutable unlocked Awakening IDs (requiredStar <= starLevel, ascending order). */
+  readonly unlockedAwakeningIds?: readonly string[];
+  /** Phase 04.4-F: battle-entry snapshot of equipped standard Equipment slot instance IDs. */
+  readonly equippedItemIds?: Readonly<Partial<Record<EquipmentSlot, string | null>>>;
+  /** Phase 04.4-F: active Equipment Set IDs resolved once at battle entry. */
+  readonly activeEquipmentSetIds?: readonly string[];
+  /** Phase 04.4-F: immutable resolved Penetration (defIgnore) and Immortal (lifesteal) ratios. */
+  readonly equipmentSetCombatModifiers?: Readonly<{
+    readonly defIgnore: number;
+    readonly lifesteal: number;
+  }>;
+  /** Phase 04.4-F: battle-entry pre-resolved Awakened + Skill-Level-Scaled skills (zero per-attack recompute). */
+  readonly resolvedSkillData?: Readonly<Partial<Record<SkillSlotKey, ResolvedSkillData>>>;
   /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
   readonly attribute?: RiderAttribute | null;
   /** Compatibility alias synchronized with `attribute`. */
@@ -500,11 +600,19 @@ export type SkillStepEffectType =
   | 'HEAL'
   | 'SHIELD'
   | 'DEATH_PREVENTION'
-  | 'SELF_REVIVE';
+  | 'SELF_REVIVE'
+  | 'APPLY_BUFF'
+  | 'APPLY_DEBUFF'
+  | 'MODIFY_STAT'
+  | 'CLEANSE'
+  | 'DISPEL'
+  | 'ACTION_ADVANCE'
+  | 'ACTION_DELAY';
 
 export type SkillStepTargetMode =
   | 'locked'
   | 'all_allies'
+  | 'all_enemies'
   | 'lowest_hp_ally'
   | 'self'
   | 'single_ally'
@@ -531,7 +639,7 @@ export interface ActiveCombatAction {
   readonly targetBattleUnitId: string;
   readonly skillId: string;
   readonly skillName: string;
-  readonly actionType: 'basic' | 'active' | 'ultimate';
+  readonly actionType: 'basic' | 'active' | 'ultimate' | 'passive';
   /** Authoritative Phase 04.4-A/B Skill Execution tracking metadata. */
   readonly executionId?: string;
   readonly skillSlot?: SkillSlotKey;
@@ -572,6 +680,16 @@ export type CombatEventType =
   | 'SHIELD_EXPIRED'
   | 'DEATH_PREVENTION_TRIGGERED'
   | 'UNIT_REVIVED'
+  | 'STATUS_APPLIED'
+  | 'STATUS_REFRESHED'
+  | 'STATUS_RESISTED'
+  | 'STATUS_IMMUNE'
+  | 'STATUS_EXPIRED'
+  | 'STATUS_CLEANSED'
+  | 'STATUS_DISPELLED'
+  | 'DOT_TICK_APPLIED'
+  | 'ACTION_MANIPULATED'
+  | 'ACTION_RESTRICTED'
   | 'ACTION_COMPLETED'
   | 'ACTION_CANCELLED'
   | 'SKILL_EXECUTION_REQUESTED'
@@ -583,7 +701,120 @@ export type CombatEventType =
   | 'BATTLE_PAUSED'
   | 'BATTLE_RESUMED'
   | 'BATTLE_SPEED_CHANGED'
-  | 'BATTLE_FINISHED';
+  | 'BATTLE_FINISHED'
+  | 'PASSIVE_TRIGGERED'
+  | 'PASSIVE_STACK_CHANGED'
+  | 'TEAM_AURA_APPLIED'
+  | 'TEAM_AURA_REMOVED'
+  | 'CONDITIONAL_EFFECT_APPLIED'
+  | 'COUNTERATTACK_SCHEDULED'
+  | 'PASSIVE_LOOP_GUARD_STOPPED'
+  | 'EQUIPMENT_LIFESTEAL_APPLIED'
+  | 'AWAKENING_EFFECT_ACTIVATED';
+
+// =============================================================================
+// PHASE 04.4-E: BATTLE-LOCAL PASSIVE & TRIGGER TYPES
+// =============================================================================
+
+export type PassiveCategory =
+  | 'PERMANENT_MODIFIER'
+  | 'CONDITIONAL_MODIFIER'
+  | 'REACTIVE_EFFECT'
+  | 'STACK_ACCUMULATION'
+  | 'TEAM_AURA'
+  | 'SURVIVAL_EFFECT'
+  | 'COUNTERATTACK'
+  | 'PERIODIC_EFFECT';
+
+export type PassiveTriggerType =
+  | 'ON_BATTLE_START'
+  | 'ON_BASIC_ATTACK'
+  | 'ON_SKILL_CAST'
+  | 'ON_HIT'
+  | 'ON_CRITICAL'
+  | 'ON_BLOCK'
+  | 'ON_DAMAGE_DEALT'
+  | 'ON_DAMAGE_RECEIVED'
+  | 'ON_HP_THRESHOLD'
+  | 'ON_KILL'
+  | 'ON_ALLY_DEFEATED'
+  | 'ON_LETHAL_DAMAGE'
+  | 'ON_STATUS_APPLIED'
+  | 'ON_ACTION_COMPLETED'
+  | 'WHILE_SOURCE_ALIVE'
+  | 'ON_CONDITIONAL_DAMAGE_EVAL'
+  | 'PERIODIC_TICK';
+
+export interface PassiveStackStatBonus {
+  readonly stat: StatusModifierStatKey;
+  readonly perStackValue: number;
+  readonly unit: StatusModifierUnit;
+}
+
+export interface PassiveStackEntry {
+  readonly stackId: string;
+  readonly ownerBattleUnitId: string;
+  readonly sourceSkillId: string;
+  readonly name: string;
+  readonly count: number;
+  readonly maxStacks: number;
+  readonly lastGainAtMs: number;
+  readonly lastGainExecutionId: string | null;
+  readonly expiresAtMs: number | null;
+  readonly resetOnConsume: boolean;
+  readonly statBonus?: PassiveStackStatBonus;
+}
+
+export interface PassiveSubscription {
+  readonly subscriptionId: string;
+  readonly ownerBattleUnitId: string;
+  readonly ownerSide: CombatSide;
+  readonly riderId: string;
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly iconAsset: string | null;
+  readonly category: PassiveCategory;
+  readonly triggerType: PassiveTriggerType;
+  readonly rawTrigger: string;
+  readonly maxActivations: number | null;
+  readonly internalCooldownMs: number;
+  readonly periodicIntervalMs: number | null;
+  readonly probabilityPercent: number | null;
+  readonly stackId: string | null;
+  readonly stackName: string | null;
+  readonly maxStacks: number;
+  readonly isTeamAura: boolean;
+  readonly isContinuous: boolean;
+  readonly allowsPassiveChain: boolean;
+  readonly oncePerExecution: boolean;
+  readonly excludesDamageOverTime: boolean;
+  readonly priority: number;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface PassiveRuntimeState {
+  readonly subscriptionId: string;
+  readonly activationCount: number;
+  readonly lastActivatedAtMs: number | null;
+  readonly cooldownUntilMs: number | null;
+  readonly nextPeriodicAtMs: number | null;
+  readonly conditionActive: boolean;
+  readonly thresholdCrossedOnce: boolean;
+  readonly consumedExecutionIds: readonly string[];
+  readonly stackCount: number;
+}
+
+export interface PendingCounterattackEntry {
+  readonly counterId: string;
+  readonly actorBattleUnitId: string;
+  readonly targetBattleUnitId: string;
+  readonly sourceSkillId: string;
+  readonly sourceSkillName: string;
+  readonly scalingMultiplier: number;
+  readonly rootActionId: string;
+  readonly triggerChainId: string;
+  readonly createdAtMs: number;
+}
 
 export interface CombatEventRecord {
   readonly eventId: string;
@@ -656,11 +887,39 @@ export interface CombatSession {
   readonly executedSkillExecutionIds?: readonly string[];
   /** Bounded FIFO list of consumed Phase 04.4-C support effect keys for duplicate prevention. */
   readonly consumedSupportEffectKeys?: readonly string[];
+  /** Bounded FIFO list of consumed Phase 04.4-D DoT tick keys for exact-once tick prevention. */
+  readonly consumedStatusTickKeys?: readonly string[];
   /** Battle-only Death Prevention charges (team-shared or unit-scoped). */
   readonly deathPreventionCharges?: readonly CombatDeathPreventionCharge[];
   /** Base seed and immutable state cursor for dedicated TARGET_SELECTION_RNG stream. */
   readonly targetingSeed: number;
   readonly targetingRngState: number;
+  /** Battle-local deterministic RNG state cursor & sequence for Phase 04.4-D status rolls. */
+  readonly statusRngState?: number;
+  readonly statusInstanceSequence?: number;
+  /** Phase 04.4-E battle-local passive registry, runtime counters, stacks, loop guards & counterattack queue. */
+  readonly passiveInitialized?: boolean;
+  readonly passiveSubscriptions?: readonly PassiveSubscription[];
+  readonly passiveStates?: Readonly<Record<string, PassiveRuntimeState>>;
+  readonly passiveStacks?: Readonly<Record<string, readonly PassiveStackEntry[]>>;
+  readonly passiveRngState?: number;
+  readonly consumedPassiveEventKeys?: readonly string[];
+  readonly pendingCounterattacks?: readonly PendingCounterattackEntry[];
+  readonly passiveChainMaxDepth?: number;
+  readonly passiveChainMaxEvents?: number;
+  /** Phase 04.4-F battle-local per-execution Immortal Set Lifesteal accumulators. */
+  readonly equipmentLifestealAccumulators?: Readonly<
+    Record<
+      string,
+      {
+        readonly attackerBattleUnitId: string;
+        readonly executionId: string;
+        readonly skillId: string | null;
+        readonly eligibleActualHpLoss: number;
+        readonly seenHitKeys: readonly string[];
+      }
+    >
+  >;
   readonly playerUnits: readonly CombatUnit[];
   readonly enemyUnits: readonly CombatUnit[];
   readonly events: readonly CombatEventRecord[];
@@ -1552,6 +1811,8 @@ export interface InitializeCombatSessionOptions {
   waveTotal?: number;
   /** Optional deterministic seed for the dedicated TARGET_SELECTION_RNG stream. */
   targetingSeed?: number;
+  /** Optional inventory snapshot for resolving standard Equipment stats & sets when snapshot omits resolvedStats. */
+  inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
 }
 
 const VALID_PLAYER_SLOTS = new Set<string>(TEAM_POSITIONS);
@@ -1775,17 +2036,32 @@ export function initializeCombatSessionFromSnapshot(
       resolvedStarLevel,
       resolvedForm?.formId ?? null
     ).map((a) => a.awakeningId);
-
-    const statSource =
-      member.resolvedStats ??
-      calculateCharacterStats(rider, {
-        form: resolvedForm,
-        level: resolvedLevel,
-        limitBreakStage: resolvedLimitBreakStage,
-        originalRarity: member.originalRarity ?? rider.rarity,
-        currentRarity: member.currentRarity ?? rosterRecord?.currentRarity ?? member.originalRarity ?? rider.rarity,
-        starLevel: resolvedStarLevel,
-      }).finalStats;
+    const equipmentOwner =
+      options?.inventory && options?.roster
+        ? resolveEquipmentLoadoutOwner(rider.id, resolvedForm?.formId ?? null)
+        : null;
+    const equipmentLoadout =
+      options?.inventory && options?.roster
+        ? getRiderEquipmentLoadout(options.roster, rider.id, resolvedForm?.formId ?? null)
+        : null;
+    const statCalcResult = member.resolvedStats
+      ? null
+      : calculateCharacterStats(rider, {
+          form: resolvedForm,
+          level: resolvedLevel,
+          limitBreakStage: resolvedLimitBreakStage,
+          originalRarity: member.originalRarity ?? rider.rarity,
+          currentRarity:
+            member.currentRarity ??
+            rosterRecord?.currentRarity ??
+            member.originalRarity ??
+            rider.rarity,
+          starLevel: resolvedStarLevel,
+          equipmentLoadout,
+          inventory: options?.inventory ?? null,
+          collectibleId: equipmentOwner?.collectibleId ?? progressionRiderId,
+        });
+    const statSource = member.resolvedStats ?? statCalcResult!.finalStats;
     const statDiagnostics = validateCombatStats(statSource, `${slotId} (${rider.name})`, slotId);
     diagnostics.push(...statDiagnostics);
     if (statDiagnostics.some((d) => d.severity === 'error')) {
@@ -1877,31 +2153,88 @@ export function initializeCombatSessionFromSnapshot(
       });
     }
 
+    const normalizeSlotLevel = (val: unknown): number =>
+      typeof val === 'number' && Number.isFinite(val) && val >= 1
+        ? Math.min(10, Math.floor(val))
+        : 1;
     const resolvedSkillLevels: Readonly<Partial<Record<SkillSlotKey, number>>> = Object.freeze({
+      basicAttack: normalizeSlotLevel(member.skillLevels?.basicAttack ?? rosterRecord?.skillLevels?.basicAttack),
+      activeSkill: normalizeSlotLevel(member.skillLevels?.activeSkill ?? rosterRecord?.skillLevels?.activeSkill),
+      ultimateSkill: normalizeSlotLevel(member.skillLevels?.ultimateSkill ?? rosterRecord?.skillLevels?.ultimateSkill),
+      passiveSkill: normalizeSlotLevel(member.skillLevels?.passiveSkill ?? rosterRecord?.skillLevels?.passiveSkill),
+    });
+    const unlockedAwakeningIds: readonly string[] =
+      member.unlockedAwakeningIds !== undefined
+        ? Object.freeze([...member.unlockedAwakeningIds])
+        : Object.freeze(
+            getAwakeningAbilitiesForRider(
+              equipmentOwner?.collectibleId ?? progressionRiderId,
+              undefined,
+              resolvedForm?.formId ?? null
+            )
+              .filter((def) => def.requiredStar <= resolvedStarLevel)
+              .slice()
+              .sort((a, b) => a.requiredStar - b.requiredStar || a.awakeningTier - b.awakeningTier)
+              .map((def) => def.awakeningId)
+          );
+    const equippedItemIds: Readonly<Partial<Record<EquipmentSlot, string | null>>> | undefined =
+      member.equippedItemIds !== undefined
+        ? Object.freeze({ ...member.equippedItemIds })
+        : equipmentLoadout
+          ? Object.freeze({
+              weapon: equipmentLoadout.weapon ?? null,
+              armor: equipmentLoadout.armor ?? null,
+              accessory: equipmentLoadout.accessory ?? null,
+              boots: equipmentLoadout.boots ?? null,
+            })
+          : undefined;
+    const activeEquipmentSetIds: readonly string[] | undefined =
+      member.activeEquipmentSetIds !== undefined
+        ? Object.freeze([...member.activeEquipmentSetIds])
+        : statCalcResult?.layers.equipmentSetResolution
+          ? Object.freeze(
+              statCalcResult.layers.equipmentSetResolution.activeSets.map((s) => s.setId)
+            )
+          : undefined;
+    const equipmentSetCombatModifiers = Object.freeze({
+      defIgnore:
+        member.equipmentSetCombatModifiers?.defIgnore ??
+        statCalcResult?.layers.equipmentSetCombatModifiers.defIgnore ??
+        0,
+      lifesteal:
+        member.equipmentSetCombatModifiers?.lifesteal ??
+        statCalcResult?.layers.equipmentSetCombatModifiers.lifesteal ??
+        0,
+    });
+    const resolvedSkillData: Readonly<Partial<Record<SkillSlotKey, ResolvedSkillData>>> = Object.freeze({
       basicAttack:
-        typeof rosterRecord?.skillLevels?.basicAttack === 'number' &&
-        Number.isFinite(rosterRecord.skillLevels.basicAttack) &&
-        rosterRecord.skillLevels.basicAttack >= 1
-          ? Math.floor(rosterRecord.skillLevels.basicAttack)
-          : 1,
+        resolveSkill(rider.id, 'basicAttack', {
+          formId: resolvedForm?.formId ?? null,
+          starLevel: resolvedStarLevel,
+          skillLevel: resolvedSkillLevels.basicAttack ?? 1,
+          gameMode: 'pve',
+        }) ?? undefined,
       activeSkill:
-        typeof rosterRecord?.skillLevels?.activeSkill === 'number' &&
-        Number.isFinite(rosterRecord.skillLevels.activeSkill) &&
-        rosterRecord.skillLevels.activeSkill >= 1
-          ? Math.floor(rosterRecord.skillLevels.activeSkill)
-          : 1,
+        resolveSkill(rider.id, 'activeSkill', {
+          formId: resolvedForm?.formId ?? null,
+          starLevel: resolvedStarLevel,
+          skillLevel: resolvedSkillLevels.activeSkill ?? 1,
+          gameMode: 'pve',
+        }) ?? undefined,
       ultimateSkill:
-        typeof rosterRecord?.skillLevels?.ultimateSkill === 'number' &&
-        Number.isFinite(rosterRecord.skillLevels.ultimateSkill) &&
-        rosterRecord.skillLevels.ultimateSkill >= 1
-          ? Math.floor(rosterRecord.skillLevels.ultimateSkill)
-          : 1,
+        resolveSkill(rider.id, 'ultimateSkill', {
+          formId: resolvedForm?.formId ?? null,
+          starLevel: resolvedStarLevel,
+          skillLevel: resolvedSkillLevels.ultimateSkill ?? 1,
+          gameMode: 'pve',
+        }) ?? undefined,
       passiveSkill:
-        typeof rosterRecord?.skillLevels?.passiveSkill === 'number' &&
-        Number.isFinite(rosterRecord.skillLevels.passiveSkill) &&
-        rosterRecord.skillLevels.passiveSkill >= 1
-          ? Math.floor(rosterRecord.skillLevels.passiveSkill)
-          : 1,
+        resolveSkill(rider.id, 'passiveSkill', {
+          formId: resolvedForm?.formId ?? null,
+          starLevel: resolvedStarLevel,
+          skillLevel: resolvedSkillLevels.passiveSkill ?? 1,
+          gameMode: 'pve',
+        }) ?? undefined,
     });
 
     playerUnits.push({
@@ -1919,6 +2252,11 @@ export function initializeCombatSessionFromSnapshot(
       starLevel: resolvedStarLevel,
       skillLevels: resolvedSkillLevels,
       awakeningAbilityIds,
+      unlockedAwakeningIds,
+      equippedItemIds,
+      activeEquipmentSetIds,
+      equipmentSetCombatModifiers,
+      resolvedSkillData,
       attribute: effectiveTraits.attribute,
       element: effectiveTraits.attribute,
       classId: effectiveTraits.riderClass,
@@ -2134,6 +2472,19 @@ export function initializeCombatSessionFromSnapshot(
     eventSequence: 0,
     targetingSeed: resolvedTargetingSeed,
     targetingRngState: deriveTargetingStreamSeed(resolvedTargetingSeed),
+    statusRngState: ((resolvedTargetingSeed ^ 0x51a7b3cd) >>> 0) || 1,
+    statusInstanceSequence: 0,
+    consumedStatusTickKeys: [],
+    passiveInitialized: false,
+    passiveSubscriptions: [],
+    passiveStates: {},
+    passiveStacks: {},
+    passiveRngState: ((resolvedTargetingSeed ^ 0x2c9f1a77) >>> 0) || 1,
+    consumedPassiveEventKeys: [],
+    pendingCounterattacks: [],
+    passiveChainMaxDepth: 8,
+    passiveChainMaxEvents: 32,
+    equipmentLifestealAccumulators: {},
     playerUnits,
     enemyUnits,
     events: [],
