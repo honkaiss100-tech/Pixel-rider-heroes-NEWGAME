@@ -46,6 +46,9 @@ import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import { resolveDisplayRarity } from './HeroesScreen';
 import { RiderProgressionPanel } from './RiderProgressionPanel';
+import { BURNING_CHURCH_STAGE } from './battleData';
+import { getRiderSkillAnimationConfig, getSkillPreviewSequenceForSlot, useSkillCutsceneController, useSkillPreviewAssetValidation } from './skillAnimation';
+import { SkillCutsceneStage } from './UltimateCutIn';
 import { createEmptyInventory } from './progression/itemDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
 import { getLimitBreakRomanLabel } from './progression/progressionConfig';
@@ -609,6 +612,72 @@ export default function RiderDetailsScreen({
 
   const isPreviewingAlternate = Boolean(activePreviewForm);
   const displayedFormName = activePreviewForm ? activePreviewForm.formName : rider.baseForm;
+
+  // Phase 04.9-P0.5: Read-only Skill Preview (strictly enabled for Kuuga Mighty Form only)
+  const skillPreviewConfig = useMemo(
+    () => getRiderSkillAnimationConfig(rider.id),
+    [rider.id]
+  );
+  const skillPreviewSequence = useMemo(
+    () => getSkillPreviewSequenceForSlot(rider.id, selectedSkillSlot),
+    [rider.id, selectedSkillSlot]
+  );
+  const canPreviewSelectedSkill = Boolean(
+    !activePreviewForm && skillPreviewConfig && skillPreviewSequence
+  );
+
+  const skillPreviewCtrl = useSkillCutsceneController();
+  const isSkillPreviewOpen = Boolean(skillPreviewCtrl.active);
+  const skillPreviewAssetValidation = useSkillPreviewAssetValidation(isSkillPreviewOpen, {
+    skillSheetPath: skillPreviewConfig?.sheet.assetPath ?? null,
+    fullArtPath: fullArtSrc ?? null,
+    backgroundPath: BURNING_CHURCH_STAGE.backgroundAsset,
+  });
+
+  // Automatically close & clean up preview if rider changes or selected form leaves preview scope
+  useEffect(() => {
+    skillPreviewCtrl.clear();
+  }, [rider.id, activePreviewForm?.formId, skillPreviewCtrl.clear]);
+
+  // Keyboard controls while Skill Preview overlay is open (Escape = close, Space = pause/resume or replay)
+  useEffect(() => {
+    if (!isSkillPreviewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        skillPreviewCtrl.cancel();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        const cur = skillPreviewCtrl.active;
+        if (cur && !cur.isPlaying && cur.elapsedMs >= cur.sequence.previewDurationMs) {
+          skillPreviewCtrl.replay();
+        } else {
+          skillPreviewCtrl.togglePause();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    isSkillPreviewOpen,
+    skillPreviewCtrl.active?.isPlaying,
+    skillPreviewCtrl.active?.elapsedMs,
+    skillPreviewCtrl.active?.sequence.previewDurationMs,
+    skillPreviewCtrl.cancel,
+    skillPreviewCtrl.replay,
+    skillPreviewCtrl.togglePause,
+  ]);
+
+  const handleOpenSkillPreview = () => {
+    if (!skillPreviewSequence || !canPreviewSelectedSkill) return;
+    skillPreviewCtrl.start({
+      sequence: skillPreviewSequence,
+      targetLabel: 'Enemy',
+      targetAccentColor: '#D74444',
+      targetVariant: 'front',
+    });
+  };
 
   return (
     <section
@@ -2212,8 +2281,20 @@ export default function RiderDetailsScreen({
                 )}
               </div>
 
-              {/* Skill Upgrade Launcher (replaces Skill Reservation entry point in Character Details only) */}
-              <div className="mt-auto pt-1">
+              {/* Skill Preview (Kuuga only) & Skill Upgrade Launchers */}
+              <div className="mt-auto flex flex-col gap-1.5 pt-1">
+                {canPreviewSelectedSkill && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSkillPreview}
+                    className="skill-preview-launch-btn"
+                    aria-label={`${t.skillPreviewLaunch} ${selectedSkill?.skillName ?? ''}`.trim()}
+                  >
+                    <span className="font-pixel text-[9px] tracking-[0.06em] text-[#FFC857]">
+                      {t.skillPreviewLaunch} ▶
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSkillUpgradeOpen(true)}
@@ -2539,6 +2620,39 @@ export default function RiderDetailsScreen({
           inventory={effectiveInventory}
           onCommitProgression={effectiveCommitProgression}
           onClose={() => setStarEnhancementOpen(false)}
+        />
+      )}
+
+      {/* 7. READ-ONLY FULL-SCREEN SKILL PREVIEW (Phase 04.9-P0.5 — Kuuga only) */}
+      {skillPreviewCtrl.active && (
+        <SkillCutsceneStage
+          cutscene={skillPreviewCtrl.active}
+          backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
+          canvasPx={248}
+          facing="right"
+          forceFullscreen={true}
+          holdFinalFrame={true}
+          showMinimalControls={true}
+          layout="overlay"
+          assetValidation={skillPreviewAssetValidation}
+          labels={{
+            replay: t.skillPreviewReplay,
+            pause: t.skillPreviewPause,
+            resume: t.skillPreviewResume,
+            close: t.skillPreviewClose,
+            skip: t.skillPreviewSkip,
+            ultimateKicker: t.skillPreviewUltimateKicker,
+            passiveKicker: t.skillPreviewPassiveKicker,
+            stackLabel: t.skillPreviewStackLabel,
+            fallbackNotice: t.skillPreviewFallbackNotice,
+            previewTag: t.skillPreviewReadOnlyLabel,
+          }}
+          onReplay={() => skillPreviewCtrl.replay()}
+          onTogglePause={() => skillPreviewCtrl.togglePause()}
+          onToggleSpeed={() =>
+            skillPreviewCtrl.setSpeed(skillPreviewCtrl.active?.speed === 1 ? 2 : 1)
+          }
+          onCancel={() => skillPreviewCtrl.cancel()}
         />
       )}
     </section>

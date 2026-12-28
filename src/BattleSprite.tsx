@@ -15,6 +15,7 @@ import type {
   BattleFacingDirection,
   BattleSpriteMetadata,
 } from './riderDatabase';
+import type { SpriteSheetFrameOverride } from './skillAnimation';
 
 export type BattleSpriteLoadStatus = 'loading' | 'loaded' | 'missing' | 'error';
 
@@ -71,6 +72,8 @@ export interface BattleSpriteProps {
   showAnchorMarker?: boolean;
   /** Optional className applied to outer wrapper */
   className?: string;
+  /** Optional developer-only 4x4 sprite sheet frame override (Kuuga Phase 04.9-P0 prototype) */
+  spriteSheetOverride?: SpriteSheetFrameOverride | null;
   /** Optional asset load telemetry callback for developer preview */
   onAssetReport?: (report: BattleSpriteAssetReport) => void;
 }
@@ -140,13 +143,14 @@ function BattleSpriteBase({
   showContentBounds = true,
   showAnchorMarker = true,
   className = '',
+  spriteSheetOverride = null,
   onAssetReport,
 }: BattleSpriteProps) {
   const rider = getRiderById(riderId);
   const metadata = resolveRiderBattleSprite(riderId, formId, animationState, {
     allowIdleFallback,
   });
-  const assetPath = metadata?.assetPath ?? null;
+  const assetPath = spriteSheetOverride?.assetPath ?? metadata?.assetPath ?? null;
 
   const [loadState, setLoadState] = useState<{
     path: string | null;
@@ -233,7 +237,84 @@ function BattleSpriteBase({
         className="h-full w-full"
         style={shouldMirror ? { transform: 'scaleX(-1)' } : undefined}
       >
-        {!isUnavailable && assetPath ? (
+        {!isUnavailable && assetPath && spriteSheetOverride ? (
+          (() => {
+            const totalCells = spriteSheetOverride.columns * spriteSheetOverride.rows;
+            const frameIdx = Math.max(1, Math.min(totalCells, Math.round(spriteSheetOverride.frameIndex))) - 1;
+            const col = frameIdx % spriteSheetOverride.columns;
+            const row = Math.floor(frameIdx / spriteSheetOverride.columns);
+            const cellPx = canvasPx * spriteSheetOverride.renderScale;
+            const footOffsetFromTopPx =
+              (spriteSheetOverride.baselineY / spriteSheetOverride.frameHeight) * cellPx;
+            const targetFootY = canvasPx * spriteSheetOverride.targetAnchorY;
+            const targetMidX = canvasPx * anchorX;
+            const leftPx = targetMidX - spriteSheetOverride.anchorX * cellPx;
+            const topPx = targetFootY - footOffsetFromTopPx;
+
+            return (
+              <div
+                className="pointer-events-none relative h-full w-full overflow-visible"
+                data-sheet-frame={frameIdx + 1}
+              >
+                <div
+                  className="pixel-art absolute overflow-hidden"
+                  style={{
+                    left: `${leftPx}px`,
+                    top: `${topPx}px`,
+                    width: `${cellPx}px`,
+                    height: `${cellPx}px`,
+                  }}
+                >
+                  <img
+                    src={assetPath}
+                    alt={rider ? `${rider.fullName} Frame ${frameIdx + 1}` : `${riderId} Frame ${frameIdx + 1}`}
+                    draggable={false}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      setLoadState({
+                        path: assetPath,
+                        status: 'loaded',
+                        naturalWidth: img.naturalWidth,
+                        naturalHeight: img.naturalHeight,
+                      });
+                      onAssetReport?.({
+                        status: 'loaded',
+                        assetPath,
+                        naturalWidth: img.naturalWidth,
+                        naturalHeight: img.naturalHeight,
+                        metadata,
+                      });
+                    }}
+                    onError={() => {
+                      setLoadState({
+                        path: assetPath,
+                        status: 'error',
+                        naturalWidth: null,
+                        naturalHeight: null,
+                      });
+                      warnBattleSpriteAsset(riderId, formId, animationState, assetPath, 'Failed to Load');
+                      onAssetReport?.({
+                        status: 'error',
+                        assetPath,
+                        naturalWidth: null,
+                        naturalHeight: null,
+                        metadata,
+                      });
+                    }}
+                    className="pixel-art block max-w-none select-none"
+                    style={{
+                      width: `${spriteSheetOverride.columns * 100}%`,
+                      height: `${spriteSheetOverride.rows * 100}%`,
+                      transform: `translate3d(-${(col / spriteSheetOverride.columns) * 100}%, -${(row / spriteSheetOverride.rows) * 100}%, 0)`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })()
+        ) : !isUnavailable && assetPath ? (
           <img
             src={assetPath}
             alt={rider ? `${rider.fullName} — ${rider.baseForm} Battle Sprite` : riderId}

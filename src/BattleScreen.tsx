@@ -39,6 +39,14 @@ import {
 } from './BattleControls';
 import { CombatStateInspector } from './CombatStateInspector';
 import ActionOrderPanel from './ActionOrderPanel';
+import { SkillCutsceneStage } from './UltimateCutIn';
+import {
+  KUUGA_SKILL_ANIMATION_CONFIG,
+  getSkillAnimationSequenceBySkillId,
+  resolveBattleFrameForPhase,
+  useSkillCutsceneController,
+} from './skillAnimation';
+import type { CameraShakeStrength } from './skillAnimation';
 
 export interface BattleScreenProps {
   battleSnapshot?: BattleEntrySnapshot | null;
@@ -150,13 +158,34 @@ export default function BattleScreen({
     const params = new URLSearchParams(window.location.search);
     return params.get('debug') === '1';
   });
+  const [kuugaProtoEnabled, setKuugaProtoEnabled] = useState<boolean>(import.meta.env.DEV);
+  const [unitPassiveAuras, setUnitPassiveAuras] = useState<
+    Record<string, { key: string; label: string; stacks: number; maxStacks: number }>
+  >({});
 
   const driverRef = useRef<CombatSimulationDriver | null>(null);
   const [activeDriver, setActiveDriver] = useState<CombatSimulationDriver | null>(null);
   const [floatingTexts, setFloatingTexts] = useState<FloatingCombatTextItem[]>([]);
   const seenDamageEventIdsRef = useRef<Set<string>>(new Set());
+  const seenCutsceneActionIdsRef = useRef<Set<string>>(new Set());
+  const kuugaProtoEnabledRef = useRef<boolean>(kuugaProtoEnabled);
+  kuugaProtoEnabledRef.current = kuugaProtoEnabled;
   const fctOffsetCounterRef = useRef<number>(0);
   const finishCleanupTimerRef = useRef<number | null>(null);
+  const passiveAuraTimersRef = useRef<Map<string, number>>(new Map());
+
+  const cutsceneCtrl = useSkillCutsceneController({
+    externalPaused: combatSession.isPaused,
+    externalSpeed: combatSession.battleSpeed,
+    onCutsceneComplete: () => {
+      driverRef.current?.setPresentationHold(false);
+    },
+    onCutsceneCancel: () => {
+      driverRef.current?.setPresentationHold(false);
+    },
+  });
+  const cutsceneCtrlRef = useRef(cutsceneCtrl);
+  cutsceneCtrlRef.current = cutsceneCtrl;
 
   // Create, subscribe to, start, and cleanly dispose ONE simulation driver per session
   useEffect(() => {
@@ -167,12 +196,17 @@ export default function BattleScreen({
     setInspectedSkill(null);
     setNotice(null);
     setFloatingTexts([]);
+    setUnitPassiveAuras({});
+    cutsceneCtrlRef.current.clear();
     seenDamageEventIdsRef.current = new Set();
+    seenCutsceneActionIdsRef.current = new Set();
     fctOffsetCounterRef.current = 0;
     if (finishCleanupTimerRef.current !== null) {
       window.clearTimeout(finishCleanupTimerRef.current);
       finishCleanupTimerRef.current = null;
     }
+    passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    passiveAuraTimersRef.current.clear();
 
     if (freshSession.status === 'ERROR') {
       driverRef.current = null;
@@ -192,6 +226,47 @@ export default function BattleScreen({
 
       if (reason === 'meaningful' || reason === 'lifecycle' || reason === 'control') {
         setCombatSession(nextSession);
+      }
+
+      // Phase 04.9-P0.4: Automatically trigger Kuuga mini/fullscreen cutscene on authorized
+      // Battle Test Active/Ultimate execution while holding presentation clock safely.
+      if (
+        import.meta.env.DEV &&
+        kuugaProtoEnabledRef.current &&
+        reason === 'meaningful' &&
+        nextSession.phase === 'running' &&
+        nextSession.activeAction &&
+        nextSession.activeAction.phase === 'windup'
+      ) {
+        const act = nextSession.activeAction;
+        if (!seenCutsceneActionIdsRef.current.has(act.actionId)) {
+          const actor = nextSession.playerUnits.find(
+            (u) => u.battleUnitId === act.actorBattleUnitId
+          );
+          if (actor && actor.riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId) {
+            const seq = getSkillAnimationSequenceBySkillId(actor.riderId, act.skillId);
+            if (seq && (seq.cutsceneMode === 'mini' || seq.cutsceneMode === 'fullscreen')) {
+              seenCutsceneActionIdsRef.current.add(act.actionId);
+              const target = nextSession.enemyUnits.find(
+                (u) => u.battleUnitId === act.targetBattleUnitId
+              );
+              const enemyMeta = target
+                ? PROTOTYPE_ENEMY_PLACEHOLDERS.find((e) => e.slotId === target.slotId)
+                : undefined;
+              driver.setPresentationHold(true);
+              cutsceneCtrlRef.current.start({
+                sequence: seq,
+                actionId: act.actionId,
+                targetLabel: target?.displayName ?? enemyMeta?.displayLabel ?? 'Enemy',
+                targetAccentColor:
+                  target?.assets.accentColor ?? enemyMeta?.accentColor ?? '#D74444',
+                targetVariant:
+                  target?.assets.silhouetteVariant ?? enemyMeta?.silhouetteVariant ?? 'front',
+                initialSpeed: nextSession.battleSpeed,
+              });
+            }
+          }
+        }
       }
 
       if (reason === 'meaningful' || reason === 'tick' || reason === 'lifecycle') {
@@ -459,6 +534,44 @@ export default function BattleScreen({
                 expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
                 offsetIndex: fctOffsetCounterRef.current++,
               });
+
+              // Phase 04.9-P0: Trigger Kuuga Ancient Warrior golden aura strictly from authoritative passive event
+              const gained =
+                typeof evt.payload?.gained === 'number' ? evt.payload.gained : 0;
+              if (
+                import.meta.env.DEV &&
+                evt.skillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId &&
+                gained > 0
+              ) {
+                const targetId = evt.targetBattleUnitId;
+                const prevTimer = passiveAuraTimersRef.current.get(targetId);
+                if (prevTimer !== undefined) {
+                  window.clearTimeout(prevTimer);
+                }
+                setUnitPassiveAuras((prev) => ({
+                  ...prev,
+                  [targetId]: {
+                    key: evt.eventId,
+                    label: 'ANCIENT WARRIOR',
+                    stacks: count,
+                    maxStacks,
+                  },
+                }));
+                const clearMs = Math.round(
+                  KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs /
+                    Math.max(1, nextSession.battleSpeed)
+                );
+                const timerId = window.setTimeout(() => {
+                  passiveAuraTimersRef.current.delete(targetId);
+                  setUnitPassiveAuras((prev) => {
+                    if (prev[targetId]?.key !== evt.eventId) return prev;
+                    const copy = { ...prev };
+                    delete copy[targetId];
+                    return copy;
+                  });
+                }, clearMs);
+                passiveAuraTimersRef.current.set(targetId, timerId);
+              }
             } else if (evt.type === 'TEAM_AURA_APPLIED') {
               seen.add(evt.eventId);
               const skillName =
@@ -598,6 +711,10 @@ export default function BattleScreen({
         window.clearTimeout(finishCleanupTimerRef.current);
         finishCleanupTimerRef.current = null;
       }
+      passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      passiveAuraTimersRef.current.clear();
+      cutsceneCtrlRef.current.clear();
+      driver.setPresentationHold(false);
       if (driverRef.current === driver) {
         driverRef.current = null;
       }
@@ -641,7 +758,9 @@ export default function BattleScreen({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (inspectedSkill) {
+      if (cutsceneCtrlRef.current.active && !combatSession.isPaused) {
+        cutsceneCtrlRef.current.cancel();
+      } else if (inspectedSkill) {
         setInspectedSkill(null);
       } else if (
         combatSession.status !== 'ERROR' &&
@@ -729,18 +848,36 @@ export default function BattleScreen({
     setRestartToken((prev) => prev + 1);
   }, []);
 
+  const handlePreviewKuugaCutIn = useCallback(() => {
+    if (!import.meta.env.DEV) return;
+    driverRef.current?.setPresentationHold(true);
+    cutsceneCtrlRef.current.start({
+      sequence: KUUGA_SKILL_ANIMATION_CONFIG.sequences.ultimateSkill,
+      targetLabel: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy',
+      targetAccentColor: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.accentColor ?? '#D74444',
+      targetVariant: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.silhouetteVariant ?? 'front',
+      initialSpeed: combatSession.battleSpeed,
+    });
+  }, [combatSession.battleSpeed]);
+
   const handleExitBattle = useCallback(() => {
     if (finishCleanupTimerRef.current !== null) {
       window.clearTimeout(finishCleanupTimerRef.current);
       finishCleanupTimerRef.current = null;
     }
+    passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    passiveAuraTimersRef.current.clear();
+    cutsceneCtrlRef.current.clear();
     const driver = driverRef.current;
     if (driver) {
+      driver.setPresentationHold(false);
       driverRef.current = null;
       driver.dispose();
     }
     setFloatingTexts([]);
+    setUnitPassiveAuras({});
     seenDamageEventIdsRef.current.clear();
+    seenCutsceneActionIdsRef.current.clear();
     setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
@@ -785,6 +922,21 @@ export default function BattleScreen({
   }
 
   const showOpeningBanner = combatSession.phase === 'opening' && !combatSession.openingCompleted;
+  const activeCutscene = cutsceneCtrl.active;
+  const isFullscreenCutscene = activeCutscene?.sequence.cutsceneMode === 'fullscreen';
+  const hideHudForCutscene = Boolean(activeCutscene);
+  const activeKuugaShake = useMemo<CameraShakeStrength>(() => {
+    if (!import.meta.env.DEV || !kuugaProtoEnabled || !combatSession.activeAction) {
+      return 'none';
+    }
+    const act = combatSession.activeAction;
+    if (act.phase !== 'hit') return 'none';
+    const actor = combatSession.playerUnits.find((u) => u.battleUnitId === act.actorBattleUnitId);
+    if (!actor || actor.riderId !== KUUGA_SKILL_ANIMATION_CONFIG.riderId) return 'none';
+    const seq = getSkillAnimationSequenceBySkillId(actor.riderId, act.skillId);
+    if (!seq) return 'none';
+    return resolveBattleFrameForPhase(seq, 'hit').cameraShake;
+  }, [combatSession.activeAction, combatSession.playerUnits, kuugaProtoEnabled]);
 
   return (
     <section
@@ -800,34 +952,46 @@ export default function BattleScreen({
       data-debug-mode={debugMode ? 'ON' : 'OFF'}
     >
       {/* Battlefield Camera, Floor-Locked Dedicated Background & Formation */}
-      <BattleCamera mode={BURNING_CHURCH_STAGE.activeCameraMode}>
-        <BattleBackground
-          backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
-          stageName={combatSession.stageName}
-          bgRect={bgRect}
-        />
-
-        <BattleFormation
-          teamSlots={deployedTeamSlots}
-          enemies={PROTOTYPE_ENEMY_PLACEHOLDERS}
-          playerUnits={combatSession.playerUnits}
-          enemyUnits={combatSession.enemyUnits}
-          activeAction={combatSession.activeAction}
+      <div
+        className={isFullscreenCutscene ? 'pointer-events-none invisible' : undefined}
+        aria-hidden={isFullscreenCutscene || undefined}
+      >
+        <BattleCamera
+          mode={BURNING_CHURCH_STAGE.activeCameraMode}
+          shakeStrength={activeKuugaShake}
+          shakeKey={combatSession.activeAction?.actionId}
           isPaused={combatSession.isPaused}
-          battleSpeed={combatSession.battleSpeed}
-          floatingTexts={floatingTexts}
-          baseCanvasSize={baseCanvasSize}
-          bgRect={bgRect}
-          floorRegion={BURNING_CHURCH_STAGE.floorRegion}
-          debugMode={debugMode}
-        />
-      </BattleCamera>
+        >
+          <BattleBackground
+            backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
+            stageName={combatSession.stageName}
+            bgRect={bgRect}
+          />
+
+          <BattleFormation
+            teamSlots={deployedTeamSlots}
+            enemies={PROTOTYPE_ENEMY_PLACEHOLDERS}
+            playerUnits={combatSession.playerUnits}
+            enemyUnits={combatSession.enemyUnits}
+            activeAction={combatSession.activeAction}
+            isPaused={combatSession.isPaused}
+            battleSpeed={combatSession.battleSpeed}
+            floatingTexts={floatingTexts}
+            baseCanvasSize={baseCanvasSize}
+            bgRect={bgRect}
+            floorRegion={BURNING_CHURCH_STAGE.floorRegion}
+            debugMode={debugMode && !hideHudForCutscene}
+            kuugaPrototypeEnabled={import.meta.env.DEV && debugMode && kuugaProtoEnabled}
+            unitPassiveAuras={import.meta.env.DEV && debugMode && kuugaProtoEnabled ? unitPassiveAuras : undefined}
+          />
+        </BattleCamera>
+      </div>
 
       {/* Lightweight Premium Metallic Pixel "BATTLE START" Opening Banner (1.00s unscaled) */}
-      {showOpeningBanner && <BattleOpeningBanner />}
+      {showOpeningBanner && !hideHudForCutscene && <BattleOpeningBanner />}
 
       {/* Minimal Terminal Outcome Indicator (Victory / Defeat / Draw — no rewards yet) */}
-      {combatSession.phase === 'finished' && combatSession.battleOutcome && (
+      {combatSession.phase === 'finished' && combatSession.battleOutcome && !hideHudForCutscene && (
         <BattleOutcomeIndicator
           outcome={combatSession.battleOutcome}
           onRestart={handleReinitializeSession}
@@ -835,53 +999,79 @@ export default function BattleScreen({
         />
       )}
 
-      {/* Top Floating Battle HUD */}
-      <BattleTopHUD
-        stageCode={combatSession.stageCode}
-        stageName={combatSession.stageName}
-        waveCurrent={combatSession.waveCurrent}
-        waveTotal={combatSession.waveTotal}
-        onPause={() => handleSetPaused(true)}
-      />
-
-      {/* Left-Side Compact HSR-Inspired Dynamic Action Order Panel (Display Only) */}
-      <ActionOrderPanel session={combatSession} driver={activeDriver} />
-
-      {/* Bottom-Left Compact Utility Controls (stored in CombatSession) */}
-      <div className="battle-bottom-left" aria-label="Battle utility toggles">
-        <AutoBattleControl enabled={autoBattle} onToggle={handleToggleAuto} />
-        <BattleSpeedControl
-          speed={combatSession.battleSpeed}
-          onToggle={handleToggleSpeed}
+      {/* Top Floating Battle HUD (hidden visually during cinematics) */}
+      {!hideHudForCutscene && (
+        <BattleTopHUD
+          stageCode={combatSession.stageCode}
+          stageName={combatSession.stageName}
+          waveCurrent={combatSession.waveCurrent}
+          waveTotal={combatSession.waveTotal}
+          onPause={() => handleSetPaused(true)}
         />
-      </div>
+      )}
 
-      {/* Bottom-Right Approved Compact 7K Battle Control */}
-      <BattleControl
-        teamSlots={deployedTeamSlots}
-        playerUnits={combatSession.playerUnits}
-        reservations={reservations}
-        maxReservations={BURNING_CHURCH_STAGE.maxReservations}
-        selectedSkillKey={selectedSkillKey}
-        notice={notice}
-        isBattleFinished={combatSession.phase === 'finished'}
-        onToggleReserve={handleToggleReserve}
-        onResetReservations={handleResetReservations}
-        onInspectSkill={handleInspectSkill}
-      />
+      {/* Left-Side Compact HSR-Inspired Dynamic Action Order Panel (hidden during cinematics) */}
+      {!hideHudForCutscene && (
+        <ActionOrderPanel session={combatSession} driver={activeDriver} />
+      )}
 
-      {/* Developer-ONLY Combat State Inspector (hidden in normal gameplay & prod builds) */}
-      {import.meta.env.DEV && debugMode && (
+      {/* Bottom-Left Compact Utility Controls (hidden during cinematics) */}
+      {!hideHudForCutscene && (
+        <div className="battle-bottom-left" aria-label="Battle utility toggles">
+          <AutoBattleControl enabled={autoBattle} onToggle={handleToggleAuto} />
+          <BattleSpeedControl
+            speed={combatSession.battleSpeed}
+            onToggle={handleToggleSpeed}
+          />
+        </div>
+      )}
+
+      {/* Bottom-Right Approved Compact 7K Battle Control (hidden during cinematics) */}
+      {!hideHudForCutscene && (
+        <BattleControl
+          teamSlots={deployedTeamSlots}
+          playerUnits={combatSession.playerUnits}
+          reservations={reservations}
+          maxReservations={BURNING_CHURCH_STAGE.maxReservations}
+          selectedSkillKey={selectedSkillKey}
+          notice={notice}
+          isBattleFinished={combatSession.phase === 'finished'}
+          onToggleReserve={handleToggleReserve}
+          onResetReservations={handleResetReservations}
+          onInspectSkill={handleInspectSkill}
+        />
+      )}
+
+      {/* Developer-ONLY Combat State Inspector (hidden during cinematics & prod builds) */}
+      {import.meta.env.DEV && debugMode && !hideHudForCutscene && (
         <CombatStateInspector
           session={combatSession}
           driver={activeDriver}
           onSetUnitHpRatio={handleSetUnitHpRatio}
           onReinitialize={handleReinitializeSession}
+          kuugaProtoEnabled={kuugaProtoEnabled}
+          onToggleKuugaProto={() => setKuugaProtoEnabled((prev) => !prev)}
+          onPreviewKuugaCutIn={handlePreviewKuugaCutIn}
+        />
+      )}
+
+      {/* Shared Immersive Skill Cutscene Stage (Mini for Active, Fullscreen for Ultimate) */}
+      {import.meta.env.DEV && activeCutscene && (
+        <SkillCutsceneStage
+          cutscene={activeCutscene}
+          backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
+          canvasPx={Math.round(baseCanvasSize * (activeCutscene.sequence.cutsceneMode === 'fullscreen' ? 1.18 : 1.04))}
+          externalPaused={combatSession.isPaused}
+          showMinimalControls={true}
+          layout="overlay"
+          onTogglePause={() => cutsceneCtrl.togglePause()}
+          onToggleSpeed={handleToggleSpeed}
+          onCancel={() => cutsceneCtrl.cancel()}
         />
       )}
 
       {/* Skill Information Overlay (long-press / right-click / i button) */}
-      {inspectedSkill && (
+      {inspectedSkill && !hideHudForCutscene && (
         <SkillInformationOverlay
           skill={inspectedSkill}
           onClose={() => setInspectedSkill(null)}

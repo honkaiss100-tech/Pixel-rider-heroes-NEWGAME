@@ -75,6 +75,7 @@ export class CombatSimulationDriver {
   private lastTickNotifyMs = 0;
   private disposed = false;
   private suspendedByVisibility = false;
+  private suspendedByCutscene = false;
   private visibilityListenerAttached = false;
 
   constructor(
@@ -159,6 +160,22 @@ export class CombatSimulationDriver {
       this.session = res.session;
       this.emit('control');
     }
+  }
+
+  /**
+   * Presentation-only simulation hold for authorized skill cutscenes (Phase 04.9-P0.4).
+   * Identical in spirit to visibility suspension: never mutates session.isPaused,
+   * combat formulas, damage, or action ordering, and resets accumulator on hold/release.
+   */
+  public setPresentationHold(hold: boolean): void {
+    if (this.disposed || this.suspendedByCutscene === hold) return;
+    this.suspendedByCutscene = hold;
+    this.lastFrameTimeMs = nowMs();
+    this.simAccumulatorMs = 0;
+  }
+
+  public isPresentationHeld(): boolean {
+    return this.suspendedByCutscene;
   }
 
   /**
@@ -476,7 +493,7 @@ export class CombatSimulationDriver {
     const maxRealDeltaMs = stepMs * COMBAT_TIMING_CONFIG.maxCatchUpStepsPerTick;
     const clampedRealDeltaMs = Math.min(rawDeltaMs, maxRealDeltaMs);
 
-    if (this.session.isPaused) {
+    if (this.session.isPaused || this.suspendedByCutscene) {
       this.scheduleFrame();
       return;
     }

@@ -14,6 +14,24 @@ import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatSt
 import type { ActiveCombatAction, CombatLifeState, CombatUnit } from './combatState';
 import type { AttributeRelationship } from './combat/damage';
 import {
+  buildSpriteSheetFrameOverride,
+  getRiderSkillAnimationConfig,
+  getSkillAnimationSequenceBySkillId,
+  resolveBattleFrameForPhase,
+} from './skillAnimation';
+import type {
+  CameraShakeStrength,
+  SkillAuraVfxKind,
+  SkillImpactVfxKind,
+} from './skillAnimation';
+import {
+  AncientWarriorAura,
+  CinematicCharacterFocusFx,
+  CinematicGroundRing,
+  CinematicImpactBurst,
+  PixelVfxCanvas,
+} from './UltimateCutIn';
+import {
   BATTLE_LAYER_Z_INDEX,
   DEFAULT_FORMATION_SLOTS,
   ENEMY_SLOT_ORDER,
@@ -136,18 +154,41 @@ export const BattleBackground = memo(function BattleBackground({
 export interface BattleCameraProps {
   /** Only 'DEFAULT' is active in Phase 04.1.1; future modes remain inactive. */
   mode?: BattleCameraMode;
+  /** Optional developer-only impact shake strength (Phase 04.9-P0.3 prototype). */
+  shakeStrength?: CameraShakeStrength;
+  /** Key incremented to retrigger shake on each impact cleanly. */
+  shakeKey?: string;
+  /** Pause freezes shake animation cleanly. */
+  isPaused?: boolean;
   children: ReactNode;
 }
 
 /**
  * Fixed cinematic side-facing battle camera wrapper (CZN-inspired).
  */
-export function BattleCamera({ mode = 'DEFAULT', children }: BattleCameraProps) {
+export function BattleCamera({
+  mode = 'DEFAULT',
+  shakeStrength = 'none',
+  shakeKey,
+  isPaused = false,
+  children,
+}: BattleCameraProps) {
+  const shakeClass =
+    shakeStrength === 'heavy'
+      ? 'battle-camera-shake-heavy'
+      : shakeStrength === 'light'
+        ? 'battle-camera-shake-light'
+        : shakeStrength === 'micro'
+          ? 'battle-camera-shake-micro'
+          : '';
+
   return (
     <div
-      className="battle-camera"
+      key={shakeStrength !== 'none' ? shakeKey : undefined}
+      className={`battle-camera ${shakeClass} ${isPaused ? 'battle-anim-paused' : ''}`}
       data-camera-mode={mode}
       data-camera-active="DEFAULT"
+      data-camera-shake={shakeStrength}
     >
       {children}
     </div>
@@ -481,6 +522,20 @@ export interface BattleFormationProps {
   floorRegion: BattleFloorRegion;
   selectedSlotId?: BattleSlotId | null;
   debugMode?: boolean;
+  /** Developer-only toggle enabling Phase 04.9-P0 Kuuga sprite sheet prototype inside BattleScreen. */
+  kuugaPrototypeEnabled?: boolean;
+  /** Active passive aura/stack indicators keyed by battleUnitId (strictly event-driven). */
+  unitPassiveAuras?: Readonly<
+    Record<
+      string,
+      {
+        readonly key: string;
+        readonly label: string;
+        readonly stacks: number;
+        readonly maxStacks: number;
+      }
+    >
+  >;
 }
 
 /**
@@ -502,6 +557,8 @@ export const BattleFormation = memo(function BattleFormation({
   floorRegion,
   selectedSlotId = null,
   debugMode = false,
+  kuugaPrototypeEnabled = false,
+  unitPassiveAuras,
 }: BattleFormationProps) {
   const units = useMemo<RenderUnitEntry[]>(() => {
     const playerBySlot = new Map<string, TeamFormationSlot>();
@@ -655,6 +712,23 @@ export const BattleFormation = memo(function BattleFormation({
   const floorTopLeft = projectFloorPoint(floorRegion.leftX, floorRegion.topY, bgRect);
   const floorBottomRight = projectFloorPoint(floorRegion.rightX, floorRegion.bottomY, bgRect);
 
+  const kuugaHitFlashKey = useMemo(() => {
+    if (!kuugaPrototypeEnabled || !activeAction || activeAction.phase !== 'hit') {
+      return null;
+    }
+    const actor = units.find(
+      (u) => u.key === activeAction.actorBattleUnitId && u.side === 'PLAYER'
+    );
+    if (!actor?.riderId) return null;
+    const cfg = getRiderSkillAnimationConfig(actor.riderId);
+    if (!cfg) return null;
+    const seq =
+      getSkillAnimationSequenceBySkillId(actor.riderId, activeAction.skillId) ??
+      cfg.sequences.basicAttack;
+    const sample = resolveBattleFrameForPhase(seq, 'hit');
+    return sample.impactFlash ? activeAction.actionId : null;
+  }, [activeAction, kuugaPrototypeEnabled, units]);
+
   return (
     <>
       {/* Layer 3: Reusable Static Contact Shadows anchored directly under feet */}
@@ -721,6 +795,34 @@ export const BattleFormation = memo(function BattleFormation({
                   : 300) / battleSpeed
             : undefined;
 
+          // Developer-only Kuuga Phase 04.9-P0 sprite sheet frame override (synchronized strictly to authoritative phase)
+          const kuugaCfg =
+            kuugaPrototypeEnabled && unit.side === 'PLAYER' && unit.riderId
+              ? getRiderSkillAnimationConfig(unit.riderId)
+              : null;
+          const activeKuugaSeq =
+            isAttacker && kuugaCfg && activeAction
+              ? getSkillAnimationSequenceBySkillId(unit.riderId, activeAction.skillId) ??
+                kuugaCfg.sequences.basicAttack
+              : null;
+          const kuugaBattleSample =
+            activeKuugaSeq &&
+            activeAction &&
+            (activeAction.phase === 'windup' ||
+              activeAction.phase === 'hit' ||
+              activeAction.phase === 'recovery')
+              ? resolveBattleFrameForPhase(activeKuugaSeq, activeAction.phase)
+              : null;
+          const kuugaSpriteOverride =
+            kuugaCfg && kuugaBattleSample
+              ? buildSpriteSheetFrameOverride(kuugaCfg.sheet, kuugaBattleSample.frameIndex)
+              : null;
+          const passiveAura = unitPassiveAuras?.[unit.key] ?? null;
+          const activeAura: SkillAuraVfxKind = passiveAura
+            ? 'ancient_warrior_gold'
+            : kuugaBattleSample?.aura ?? 'none';
+          const activeImpact: SkillImpactVfxKind = kuugaBattleSample?.impact ?? 'none';
+
           return (
             <div
               key={unit.key}
@@ -752,6 +854,58 @@ export const BattleFormation = memo(function BattleFormation({
                       : undefined
                 }
               >
+                {passiveAura ? (
+                  <AncientWarriorAura mode="absorption" paused={isPaused} />
+                ) : activeAura !== 'none' ? (
+                  <div className="vfx-ancient-warrior-aura" aria-hidden="true">
+                    <PixelVfxCanvas
+                      kind="golden_aura"
+                      durationMs={420}
+                      loop={true}
+                      paused={isPaused}
+                      tone={activeAura === 'red_gold_charge' ? 'crimson' : 'gold'}
+                      intensity={activeAura === 'red_gold_charge' ? 1.0 : 0.82}
+                      className="h-full w-full"
+                    />
+                  </div>
+                ) : null}
+
+                {kuugaBattleSample && kuugaBattleSample.groundRing !== 'none' && (
+                  <CinematicGroundRing
+                    key={`gring_${activeAction?.actionId ?? unit.key}_${kuugaBattleSample.groundRing}`}
+                    kind={kuugaBattleSample.groundRing}
+                    paused={isPaused}
+                  />
+                )}
+
+                {kuugaCfg &&
+                  kuugaBattleSample &&
+                  activeAction?.phase === 'hit' &&
+                  unit.side === 'PLAYER' &&
+                  unit.riderId && (
+                    <div
+                      className="pointer-events-none absolute inset-0 z-0 opacity-40"
+                      style={{
+                        transform: `translate3d(${unit.facing === 'left' ? 14 : -14}px, 0, 0)`,
+                        filter: 'drop-shadow(0 0 6px #FFC857) saturate(1.4)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      <BattleSprite
+                        riderId={unit.riderId}
+                        formId={unit.formId ?? null}
+                        animationState="idle"
+                        facing={unit.facing}
+                        baseSize={unit.canvasPx}
+                        scale={1}
+                        spriteSheetOverride={buildSpriteSheetFrameOverride(
+                          kuugaCfg.sheet,
+                          Math.max(1, kuugaBattleSample.frameIndex - 1)
+                        )}
+                      />
+                    </div>
+                  )}
+
                 {unit.side === 'PLAYER' && unit.riderId ? (
                   <BattleSprite
                     riderId={unit.riderId}
@@ -760,11 +914,49 @@ export const BattleFormation = memo(function BattleFormation({
                     facing={unit.facing}
                     baseSize={unit.canvasPx}
                     scale={1}
+                    spriteSheetOverride={kuugaSpriteOverride}
                     className="battle-unit-sprite"
                   />
                 ) : unit.enemy ? (
                   <EnemyRiderSilhouette enemy={unit.enemy} canvasPx={unit.canvasPx} />
                 ) : null}
+
+                {kuugaBattleSample &&
+                  (kuugaBattleSample.beltGlow ||
+                    kuugaBattleSample.fistFlame ||
+                    kuugaBattleSample.kickLegTrail) && (
+                    <CinematicCharacterFocusFx
+                      beltGlow={kuugaBattleSample.beltGlow}
+                      fistFlame={kuugaBattleSample.fistFlame}
+                      kickLegTrail={kuugaBattleSample.kickLegTrail}
+                      facing={unit.facing}
+                    />
+                  )}
+
+                {kuugaBattleSample?.landingDust && kuugaBattleSample.groundRing !== 'blast' && (
+                  <CinematicGroundRing
+                    key={`dust_${activeAction?.actionId ?? unit.key}`}
+                    kind="blast"
+                  />
+                )}
+
+                {activeImpact !== 'none' && activeAction && (
+                  <CinematicImpactBurst
+                    key={`kvfx_${activeAction.actionId}_${activeImpact}`}
+                    kind={activeImpact}
+                    facing={unit.facing}
+                  />
+                )}
+
+                {passiveAura && (
+                  <div
+                    key={passiveAura.key}
+                    className="kuuga-passive-stack-badge"
+                    data-passive-stacks={passiveAura.stacks}
+                  >
+                    {passiveAura.label} {passiveAura.stacks}/{passiveAura.maxStacks}
+                  </div>
+                )}
 
                 {isTargetHit && (
                   <svg
@@ -796,6 +988,14 @@ export const BattleFormation = memo(function BattleFormation({
           );
         })}
       </div>
+
+      {kuugaHitFlashKey && (
+        <div
+          key={`kflash_${kuugaHitFlashKey}`}
+          className="cinematic-impact-flash"
+          aria-hidden="true"
+        />
+      )}
 
       {/* Layer 5: Overhead HP Bars & Element Icons (always readable above sprites) */}
       <div

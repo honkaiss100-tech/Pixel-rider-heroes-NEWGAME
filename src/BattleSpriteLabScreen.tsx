@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ATTRIBUTES,
   BATTLE_ANIMATION_STATES,
@@ -18,8 +18,27 @@ import type {
   BattleAnimationState,
   BattleFacingDirection,
 } from './riderDatabase';
+import { BURNING_CHURCH_STAGE } from './battleData';
+import type { BattleSpeedMode } from './battleData';
 import { BattleSprite } from './BattleSprite';
 import type { BattleSpriteAssetReport } from './BattleSprite';
+import UltimateCutIn, {
+  AncientWarriorAura,
+  CinematicCharacterFocusFx,
+  CinematicGroundRing,
+  CinematicImpactBurst,
+  CinematicSpeedLines,
+  PixelVfxCanvas,
+  SkillCutsceneStage,
+} from './UltimateCutIn';
+import {
+  KUUGA_SKILL_ANIMATION_CONFIG,
+  buildSpriteSheetFrameOverride,
+  clampCameraPanToBounds,
+  sampleSkillAnimation,
+  useSkillCutsceneController,
+} from './skillAnimation';
+import type { SkillAnimationSequence } from './skillAnimation';
 
 export interface BattleSpriteLabScreenProps {
   onClose: () => void;
@@ -49,6 +68,128 @@ export default function BattleSpriteLabScreen({
   const [facing, setFacing] = useState<BattleFacingDirection>('right');
   const [selectedState, setSelectedState] = useState<BattleAnimationState>('idle');
   const [reports, setReports] = useState<Record<string, BattleSpriteAssetReport>>({});
+
+  // Phase 04.9-P0.4: Shared Cutscene Controller reused identically with BattleScreen
+  const [labMode, setLabMode] = useState<'batch01' | 'kuugaAnim'>('batch01');
+  const [animSeqKey, setAnimSeqKey] = useState<'basicAttack' | 'activeSkill' | 'ultimateSkill'>('basicAttack');
+  const [animSpeed, setAnimSpeed] = useState<BattleSpeedMode>(1);
+  const [showIdleCompare, setShowIdleCompare] = useState(true);
+  const [passivePreviewActive, setPassivePreviewActive] = useState(false);
+  const [passiveStackCount, setPassiveStackCount] = useState(0);
+  const [passiveTriggerToken, setPassiveTriggerToken] = useState(0);
+  const [simulateBurnApplied, setSimulateBurnApplied] = useState(false);
+  const passiveTimerRef = useRef<number | null>(null);
+
+  const activeSequence: SkillAnimationSequence =
+    KUUGA_SKILL_ANIMATION_CONFIG.sequences[animSeqKey];
+
+  const cutsceneCtrl = useSkillCutsceneController({
+    externalSpeed: animSpeed,
+  });
+
+  const activeCutscene = cutsceneCtrl.active;
+  const animElapsedMs =
+    activeCutscene && activeCutscene.sequence.id === activeSequence.id
+      ? activeCutscene.elapsedMs
+      : 0;
+  const animPlaying = Boolean(
+    activeCutscene && activeCutscene.sequence.id === activeSequence.id && activeCutscene.isPlaying
+  );
+  const animPaused = Boolean(
+    activeCutscene && activeCutscene.sequence.id === activeSequence.id && activeCutscene.isPaused
+  );
+  const showCutsceneOverlay = Boolean(
+    activeCutscene &&
+      activeCutscene.sequence.id === activeSequence.id &&
+      (activeSequence.cutsceneMode === 'mini' || activeSequence.cutsceneMode === 'fullscreen')
+  );
+
+  const cancelAnimationLoop = useCallback(() => {
+    cutsceneCtrl.clear();
+  }, [cutsceneCtrl]);
+
+  const clearPassivePreview = useCallback(() => {
+    if (passiveTimerRef.current !== null) {
+      window.clearTimeout(passiveTimerRef.current);
+      passiveTimerRef.current = null;
+    }
+    setPassivePreviewActive(false);
+  }, []);
+
+  // Cleanup passive timer on unmount
+  useEffect(() => {
+    return () => {
+      clearPassivePreview();
+    };
+  }, [clearPassivePreview]);
+
+  const handleSelectSequence = useCallback(
+    (key: 'basicAttack' | 'activeSkill' | 'ultimateSkill') => {
+      cutsceneCtrl.clear();
+      setAnimSeqKey(key);
+    },
+    [cutsceneCtrl]
+  );
+
+  const handlePlaySequence = useCallback(() => {
+    if (
+      activeCutscene &&
+      activeCutscene.sequence.id === activeSequence.id &&
+      activeCutscene.elapsedMs < activeSequence.previewDurationMs
+    ) {
+      if (activeCutscene.isPaused) {
+        cutsceneCtrl.setPaused(false);
+        return;
+      }
+      if (!activeCutscene.isPlaying) {
+        cutsceneCtrl.start({
+          sequence: activeSequence,
+          targetLabel: 'Target',
+          initialSpeed: animSpeed,
+        });
+        return;
+      }
+    }
+    cutsceneCtrl.start({
+      sequence: activeSequence,
+      targetLabel: 'Target',
+      initialSpeed: animSpeed,
+    });
+  }, [activeCutscene, activeSequence, animSpeed, cutsceneCtrl]);
+
+  const handleCancelSequence = useCallback(() => {
+    cutsceneCtrl.cancel();
+  }, [cutsceneCtrl]);
+
+  const handleTriggerPassivePreview = useCallback(() => {
+    clearPassivePreview();
+    const nextStack =
+      passiveStackCount >= KUUGA_SKILL_ANIMATION_CONFIG.passive.maxStacks
+        ? 1
+        : passiveStackCount + 1;
+    setPassiveStackCount(nextStack);
+    setPassiveTriggerToken((t) => t + 1);
+    setPassivePreviewActive(true);
+    const durMs = Math.round(KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs / animSpeed);
+    passiveTimerRef.current = window.setTimeout(() => {
+      passiveTimerRef.current = null;
+      setPassivePreviewActive(false);
+    }, durMs);
+  }, [animSpeed, clearPassivePreview, passiveStackCount]);
+
+  const sampledKuuga = useMemo(
+    () => sampleSkillAnimation(activeSequence, animElapsedMs),
+    [activeSequence, animElapsedMs]
+  );
+
+  const kuugaSheetOverride = useMemo(
+    () =>
+      buildSpriteSheetFrameOverride(
+        KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+        sampledKuuga.frameIndex
+      ),
+    [sampledKuuga.frameIndex]
+  );
 
   const batchRiders = useMemo(
     () =>
@@ -115,13 +256,43 @@ export default function BattleSpriteLabScreen({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="cursor-pointer border border-[#303642] bg-[#0C0E12] px-3 py-1.5 font-pixel text-[9px] text-[#E8E9ED] hover:border-[#D4B477] hover:text-[#D4B477]"
-        >
-          EXIT LAB
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              cancelAnimationLoop();
+              clearPassivePreview();
+              setLabMode('batch01');
+            }}
+            aria-pressed={labMode === 'batch01'}
+            className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+              labMode === 'batch01'
+                ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
+                : 'border-[#303642] bg-[#0C0E12] text-[#9299A6] hover:text-[#E8E9ED]'
+            }`}
+          >
+            BATCH 01 IDLE
+          </button>
+          <button
+            type="button"
+            onClick={() => setLabMode('kuugaAnim')}
+            aria-pressed={labMode === 'kuugaAnim'}
+            className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+              labMode === 'kuugaAnim'
+                ? 'border-[#EF4444] bg-[#EF4444] text-[#0C0E12]'
+                : 'border-[#303642] bg-[#0C0E12] text-[#FCA5A5] hover:border-[#EF4444]'
+            }`}
+          >
+            KUUGA ANIM LAB
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="cursor-pointer border border-[#303642] bg-[#0C0E12] px-3 py-1.5 font-pixel text-[9px] text-[#E8E9ED] hover:border-[#D4B477] hover:text-[#D4B477]"
+          >
+            EXIT LAB
+          </button>
+        </div>
       </header>
 
       {/* Compact Controls Strip */}
@@ -189,24 +360,534 @@ export default function BattleSpriteLabScreen({
             Facing: {facing === 'right' ? 'Right' : 'Mirror L'}
           </button>
 
-          <label className="inline-flex items-center gap-1.5 border border-[#303642] bg-[#181C24] px-2 py-0.5 text-[10px]">
-            <span className="text-[#9299A6]">State</span>
-            <select
-              value={selectedState}
-              onChange={(e) => setSelectedState(e.target.value as BattleAnimationState)}
-              className="cursor-pointer bg-[#181C24] text-[10px] font-semibold text-[#E8E9ED] focus:outline-none"
+          {labMode === 'batch01' && (
+            <label className="inline-flex items-center gap-1.5 border border-[#303642] bg-[#181C24] px-2 py-0.5 text-[10px]">
+              <span className="text-[#9299A6]">State</span>
+              <select
+                value={selectedState}
+                onChange={(e) => setSelectedState(e.target.value as BattleAnimationState)}
+                className="cursor-pointer bg-[#181C24] text-[10px] font-semibold text-[#E8E9ED] focus:outline-none"
+              >
+                {BATTLE_ANIMATION_STATES.map((st) => (
+                  <option key={st} value={st} className="bg-[#181C24] text-[#E8E9ED]">
+                    {st === 'idle' ? 'idle (Ready)' : `${st} (Reserved)`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {labMode === 'kuugaAnim' && (
+            <button
+              type="button"
+              onClick={() => setShowIdleCompare((v) => !v)}
+              aria-pressed={showIdleCompare}
+              className={`cursor-pointer border px-2 py-1 text-[10px] font-semibold ${
+                showIdleCompare
+                  ? 'border-[#22C55E] bg-[#222731] text-[#22C55E]'
+                  : 'border-[#303642] bg-[#181C24] text-[#9299A6]'
+              }`}
             >
-              {BATTLE_ANIMATION_STATES.map((st) => (
-                <option key={st} value={st} className="bg-[#181C24] text-[#E8E9ED]">
-                  {st === 'idle' ? 'idle (Ready)' : `${st} (Reserved)`}
-                </option>
-              ))}
-            </select>
-          </label>
+              Idle Compare
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Scrollable Comparison Stage */}
+      {/* Scrollable Stage */}
+      {labMode === 'kuugaAnim' ? (
+        <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+          {/* Sequence & Playback Controls */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border border-[#303642] bg-[#181C24] p-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { key: 'basicAttack', label: 'MIGHTY PUNCH (0.8s)' },
+                  { key: 'activeSkill', label: 'MIGHTY ASSAULT (1.5s)' },
+                  { key: 'ultimateSkill', label: 'MIGHTY KICK (3.5s)' },
+                ] as const
+              ).map((item) => {
+                const active = animSeqKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelectSequence(item.key)}
+                    aria-pressed={active}
+                    className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+                      active
+                        ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
+                        : 'border-[#303642] bg-[#0C0E12] text-[#E8E9ED] hover:border-[#D4B477]/70'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleTriggerPassivePreview}
+                className="cursor-pointer border border-[#FFC857] bg-[#222731] px-2.5 py-1.5 font-pixel text-[8px] text-[#FFE8A3] hover:bg-[#FFC857] hover:text-[#0C0E12]"
+              >
+                ANCIENT WARRIOR ({passiveStackCount}/5)
+              </button>
+
+              {animSeqKey === 'activeSkill' && (
+                <button
+                  type="button"
+                  onClick={() => setSimulateBurnApplied((v) => !v)}
+                  aria-pressed={simulateBurnApplied}
+                  className={`cursor-pointer border px-2 py-1.5 font-pixel text-[7px] ${
+                    simulateBurnApplied
+                      ? 'border-[#F97316] bg-[#F97316] text-[#0C0E12]'
+                      : 'border-[#303642] bg-[#0C0E12] text-[#9299A6] hover:border-[#F97316]/70'
+                  }`}
+                  title="Preview Burn indicator strictly when Burn is actually applied"
+                >
+                  BURN APPLIED: {simulateBurnApplied ? 'ON' : 'OFF'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handlePlaySequence}
+                className="cursor-pointer border border-[#22C55E] bg-[#22C55E]/15 px-2.5 py-1.5 font-pixel text-[8px] text-[#86EFAC] hover:bg-[#22C55E] hover:text-[#0C0E12]"
+              >
+                PLAY
+              </button>
+              <button
+                type="button"
+                onClick={() => cutsceneCtrl.togglePause()}
+                disabled={!animPlaying && animElapsedMs === 0}
+                className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] disabled:opacity-40 ${
+                  animPaused
+                    ? 'border-[#EAB308] bg-[#EAB308] text-[#0C0E12]'
+                    : 'border-[#303642] bg-[#0C0E12] text-[#E8E9ED]'
+                }`}
+              >
+                {animPaused ? 'RESUME' : 'PAUSE'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelSequence}
+                className="cursor-pointer border border-[#EF4444]/70 bg-[#0C0E12] px-2.5 py-1.5 font-pixel text-[8px] text-[#FCA5A5] hover:bg-[#EF4444] hover:text-[#0C0E12]"
+              >
+                CANCEL
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
+                aria-pressed={animSpeed === 2}
+                className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+                  animSpeed === 2
+                    ? 'border-[#45D9FF] bg-[#45D9FF] text-[#0C0E12]'
+                    : 'border-[#303642] bg-[#0C0E12] text-[#45D9FF]'
+                }`}
+              >
+                SPEED ×{animSpeed}
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive Stage: Uses Shared Immersive SkillCutsceneStage for Active/Ultimate */}
+          {showCutsceneOverlay && activeCutscene ? (
+            <div className="mx-auto h-[380px] w-full overflow-hidden border border-[#303642]">
+              <SkillCutsceneStage
+                cutscene={activeCutscene}
+                backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
+                canvasPx={Math.max(160, Math.min(256, canvasPx))}
+                facing={facing}
+                showBurnApplied={animSeqKey === 'activeSkill' && simulateBurnApplied}
+                showMinimalControls={true}
+                layout="contained"
+                onTogglePause={() => cutsceneCtrl.togglePause()}
+                onToggleSpeed={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
+                onCancel={handleCancelSequence}
+              />
+            </div>
+          ) : (() => {
+            const dirSign = facing === 'left' ? -1 : 1;
+            const shakeClass =
+              sampledKuuga.camera.shake === 'heavy'
+                ? 'battle-camera-shake-heavy'
+                : sampledKuuga.camera.shake === 'light'
+                  ? 'battle-camera-shake-light'
+                  : sampledKuuga.camera.shake === 'micro'
+                    ? 'battle-camera-shake-micro'
+                    : '';
+            const safeZoom = Math.max(1.0, sampledKuuga.camera.zoom);
+            const clampedCam = clampCameraPanToBounds(
+              safeZoom,
+              -sampledKuuga.camera.panXRatio * 0.42 * dirSign,
+              sampledKuuga.camera.panYRatio * 0.36
+            );
+            const kuugaTx = Math.round(sampledKuuga.dxRatio * canvasPx * dirSign);
+            const kuugaTy = Math.round(sampledKuuga.dyRatio * canvasPx);
+            const recoilClass =
+              sampledKuuga.enemyRecoil === 'heavy'
+                ? 'cinematic-target-recoil-heavy'
+                : sampledKuuga.enemyRecoil === 'medium'
+                  ? 'cinematic-target-recoil-medium'
+                  : sampledKuuga.enemyRecoil === 'light'
+                    ? 'cinematic-target-recoil-light'
+                    : '';
+            const showBurnTag =
+              animSeqKey === 'activeSkill' &&
+              simulateBurnApplied &&
+              sampledKuuga.impact === 'fiery_punch';
+
+            return (
+              <div
+                className={`relative mx-auto flex min-h-[320px] w-full items-end justify-center overflow-hidden border border-[#303642] px-6 pt-16 pb-10 ${
+                  showChecker ? 'sprite-lab-checker' : 'bg-[#0C0E12]'
+                } ${shakeClass} ${animPaused ? 'battle-anim-paused' : ''}`}
+              >
+                {sampledKuuga.camera.dimOpacity > 0.01 && (
+                  <div
+                    className="cinematic-stage-dim"
+                    style={{ opacity: sampledKuuga.camera.dimOpacity }}
+                    aria-hidden="true"
+                  />
+                )}
+
+                {sampledKuuga.speedLines !== 'none' && (
+                  <CinematicSpeedLines mode={sampledKuuga.speedLines} facing={facing} />
+                )}
+
+                <div
+                  className="relative z-10 flex w-full items-end justify-center"
+                  style={{
+                    transform: `scale(${safeZoom.toFixed(4)}) translate3d(${(clampedCam.x * 100).toFixed(2)}%, ${(clampedCam.y * 100).toFixed(2)}%, 0)`,
+                    transformOrigin: '50% 68%',
+                    willChange: 'transform',
+                  }}
+                >
+                  {showBaseline && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 z-0 border-t border-[#D4B477]/80"
+                      style={{
+                        bottom: `${Math.round(canvasPx * (1 - BATTLE_SPRITE_SCALE_POLICY.anchorY)) + 20}px`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span className="absolute -top-4 left-2 bg-[#0C0E12]/90 px-1 text-[9px] font-semibold text-[#D4B477] tabular-nums">
+                        SHARED GROUND BASELINE Y={BATTLE_SPRITE_SCALE_POLICY.anchorY}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="relative z-10 flex items-end gap-14">
+                    {showIdleCompare && (
+                      <div className="flex flex-col items-center opacity-75">
+                        <BattleSprite
+                          riderId="heisei_01_kuuga"
+                          formId="form_heisei_01_kuuga_base"
+                          animationState="idle"
+                          facing={facing}
+                          scale={scale}
+                          debug={true}
+                          showCanvasBounds={showBounds}
+                          showContentBounds={showBounds}
+                          showAnchorMarker={showAnchor}
+                        />
+                        <span className="mt-1 bg-[#0C0E12]/90 px-1.5 py-0.5 text-[9px] text-[#9299A6]">
+                          idle.png (ref)
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="relative flex flex-col items-center">
+                      {sampledKuuga.launchBurst && (
+                        <CinematicGroundRing
+                          key={`launch_${sampledKuuga.sequenceId}_${sampledKuuga.stepIndex}`}
+                          kind="blast"
+                          progress={sampledKuuga.localProgress}
+                        />
+                      )}
+
+                      {sampledKuuga.afterimages.map((ghost, gi) => (
+                        <div
+                          key={`ghost_${sampledKuuga.sequenceId}_${gi}`}
+                          className="pointer-events-none absolute top-0 left-0 z-0"
+                          style={{
+                            transform: `translate3d(${Math.round(ghost.dxRatio * canvasPx * dirSign)}px, ${Math.round(ghost.dyRatio * canvasPx)}px, 0)`,
+                            opacity: ghost.opacity,
+                            filter: `drop-shadow(0 0 6px ${ghost.tint}) saturate(1.45) brightness(1.18)`,
+                          }}
+                          aria-hidden="true"
+                        >
+                          <BattleSprite
+                            riderId="heisei_01_kuuga"
+                            formId="form_heisei_01_kuuga_base"
+                            animationState="idle"
+                            facing={facing}
+                            scale={scale}
+                            spriteSheetOverride={buildSpriteSheetFrameOverride(
+                              KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+                              ghost.frameIndex
+                            )}
+                          />
+                        </div>
+                      ))}
+
+                      <div
+                        className="relative z-10"
+                        style={{
+                          transform: `translate3d(${kuugaTx}px, ${kuugaTy}px, 0)`,
+                          willChange: 'transform',
+                        }}
+                      >
+                        {passivePreviewActive ? (
+                          <AncientWarriorAura mode="absorption" />
+                        ) : sampledKuuga.aura !== 'none' ? (
+                          <div className="vfx-ancient-warrior-aura" aria-hidden="true">
+                            <PixelVfxCanvas
+                              kind="golden_aura"
+                              progress={sampledKuuga.vfxLoopProgress}
+                              tone={sampledKuuga.aura === 'red_gold_charge' ? 'crimson' : 'gold'}
+                              intensity={sampledKuuga.aura === 'red_gold_charge' ? 1.05 : 0.85}
+                              className="h-full w-full"
+                            />
+                          </div>
+                        ) : null}
+
+                        {sampledKuuga.groundRing !== 'none' && (
+                          <CinematicGroundRing
+                            kind={sampledKuuga.groundRing}
+                            progress={sampledKuuga.localProgress}
+                          />
+                        )}
+
+                        <BattleSprite
+                          riderId="heisei_01_kuuga"
+                          formId="form_heisei_01_kuuga_base"
+                          animationState="idle"
+                          facing={facing}
+                          scale={scale}
+                          spriteSheetOverride={kuugaSheetOverride}
+                          debug={true}
+                          showCanvasBounds={showBounds}
+                          showContentBounds={false}
+                          showAnchorMarker={showAnchor}
+                        />
+
+                        {(sampledKuuga.beltGlow ||
+                          sampledKuuga.fistFlame ||
+                          sampledKuuga.kickLegTrail) && (
+                          <CinematicCharacterFocusFx
+                            beltGlow={sampledKuuga.beltGlow}
+                            fistFlame={sampledKuuga.fistFlame}
+                            kickLegTrail={sampledKuuga.kickLegTrail}
+                            facing={facing}
+                            progress={sampledKuuga.localProgress}
+                          />
+                        )}
+
+                        {sampledKuuga.landingDust && sampledKuuga.groundRing !== 'blast' && (
+                          <CinematicGroundRing
+                            kind="blast"
+                            progress={sampledKuuga.localProgress}
+                          />
+                        )}
+
+                        {sampledKuuga.impact !== 'none' && (
+                          <CinematicImpactBurst
+                            kind={sampledKuuga.impact}
+                            facing={facing}
+                            progress={sampledKuuga.impactLocalProgress}
+                          />
+                        )}
+
+                        {passivePreviewActive && (
+                          <div
+                            key={`passive_${passiveTriggerToken}`}
+                            className="kuuga-passive-stack-badge"
+                            data-passive-stacks={passiveStackCount}
+                          >
+                            ANCIENT WARRIOR {passiveStackCount}/{KUUGA_SKILL_ANIMATION_CONFIG.passive.maxStacks}
+                          </div>
+                        )}
+                      </div>
+
+                      <span className="mt-1 bg-[#0C0E12]/90 px-1.5 py-0.5 text-[9px] text-[#D4B477] tabular-nums">
+                        skill_sheet.png · Frame {sampledKuuga.frameIndex} ({sampledKuuga.phaseLabel})
+                      </span>
+                    </div>
+
+                    <div
+                      className="relative flex flex-col items-center justify-end pb-2"
+                      style={{ height: `${canvasPx}px` }}
+                      aria-hidden="true"
+                    >
+                      {showBurnTag && (
+                        <div className="absolute -top-2 whitespace-nowrap border border-[#F97316] bg-[#1C0F08]/95 px-1.5 py-0.5 font-pixel text-[7px] text-[#FDBA74]">
+                          BURN
+                        </div>
+                      )}
+                      <div
+                        key={recoilClass ? `tgt_${sampledKuuga.sequenceId}_${sampledKuuga.stepIndex}` : 'tgt_idle'}
+                        className={`flex h-20 w-10 items-center justify-center border border-dashed border-[#EF4444] bg-[#EF4444]/15 text-[8px] font-bold text-[#FCA5A5] ${recoilClass}`}
+                      >
+                        TGT
+                      </div>
+                      <span className="mt-1 text-[8px] text-[#9299A6]">Target</span>
+                    </div>
+                  </div>
+                </div>
+
+                {sampledKuuga.impactFlash && (
+                  <div
+                    key={`flash_${sampledKuuga.sequenceId}_${sampledKuuga.stepIndex}`}
+                    className="cinematic-impact-flash"
+                    aria-hidden="true"
+                  />
+                )}
+
+                {activeSequence.cutIn && sampledKuuga.cutInActive && (
+                  <UltimateCutIn
+                    riderId={activeSequence.riderId}
+                    skillName={activeSequence.cutIn.skillName}
+                    subtitle={activeSequence.cutIn.subtitle}
+                    accentColor={activeSequence.cutIn.accentColor}
+                    secondaryColor={activeSequence.cutIn.secondaryColor}
+                    visible={true}
+                    progress={sampledKuuga.cutInProgress}
+                    isPaused={animPaused}
+                    speed={animSpeed}
+                    onCancel={handleCancelSequence}
+                  />
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Timeline Scrubber & Frame Order Readout */}
+          <div className="mt-3 border border-[#303642] bg-[#181C24] p-3 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-pixel text-[8px] text-[#D4B477]">
+                  {activeSequence.skillName.toUpperCase()}
+                </span>
+                <span className="tabular-nums text-[#E8E9ED]">
+                  {Math.round(animElapsedMs)}ms / {activeSequence.previewDurationMs}ms ({(activeSequence.previewDurationMs / 1000).toFixed(1)}s)
+                </span>
+                <span className="text-[#9299A6]">·</span>
+                <span className="tabular-nums text-[#45D9FF]">
+                  Frame {sampledKuuga.frameIndex} (r{Math.floor((sampledKuuga.frameIndex - 1) / 4)} c{(sampledKuuga.frameIndex - 1) % 4})
+                </span>
+                <span className="text-[#9299A6]">·</span>
+                <span className="text-[#EAB308]">{sampledKuuga.phaseLabel}</span>
+                <span className="text-[#9299A6]">·</span>
+                <span className="tabular-nums text-[#9299A6]">
+                  Cam {Math.round(sampledKuuga.camera.zoom * 100)}%
+                </span>
+                <span className="tabular-nums text-[#9299A6]">
+                  Dim {Math.round(sampledKuuga.camera.dimOpacity * 100)}%
+                </span>
+                {sampledKuuga.isHitStopActive && (
+                  <span className="border border-[#EF4444] bg-[#EF4444]/20 px-1.5 py-0.5 font-pixel text-[7px] text-[#FCA5A5]">
+                    HIT STOP
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 tabular-nums">
+                {(() => {
+                  const activeOrderIdx =
+                    activeSequence.frameOrder.length === activeSequence.steps.length
+                      ? sampledKuuga.stepIndex
+                      : activeSequence.frameOrder.indexOf(sampledKuuga.frameIndex);
+                  return activeSequence.frameOrder.map((frameNum, idx) => (
+                    <span
+                      key={`${activeSequence.id}_f_${idx}`}
+                      className={`border px-1.5 py-0.5 text-[9px] font-semibold ${
+                        idx === activeOrderIdx && !sampledKuuga.cutInActive
+                          ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
+                          : 'border-[#303642] bg-[#0C0E12] text-[#9299A6]'
+                      }`}
+                    >
+                      F{frameNum}
+                    </span>
+                  ));
+                })()}
+              </div>
+            </div>
+
+            {animSeqKey === 'ultimateSkill' && (
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[9px] tabular-nums">
+                {(
+                  [
+                    { label: '0.0–0.7s Cut-In', min: 0, max: 700 },
+                    { label: '0.7–1.2s Charge', min: 700, max: 1200 },
+                    { label: '1.2–1.8s Leap', min: 1200, max: 1800 },
+                    { label: '1.8–2.2s Flying Kick', min: 1800, max: 2200 },
+                    { label: '2.2–2.8s Impact', min: 2200, max: 2800 },
+                    { label: '2.8–3.5s Land', min: 2800, max: 3501 },
+                  ] as const
+                ).map((m) => {
+                  const active = animElapsedMs >= m.min && animElapsedMs < m.max;
+                  return (
+                    <button
+                      key={m.label}
+                      type="button"
+                      onClick={() => {
+                        if (activeCutscene && activeCutscene.sequence.id === activeSequence.id) {
+                          cutsceneCtrl.seek(m.min);
+                        } else {
+                          cutsceneCtrl.start({
+                            sequence: activeSequence,
+                            targetLabel: 'Target',
+                            startPaused: true,
+                            initialSpeed: animSpeed,
+                          });
+                          cutsceneCtrl.seek(m.min);
+                        }
+                      }}
+                      className={`cursor-pointer border px-1.5 py-0.5 ${
+                        active
+                          ? 'border-[#EF4444] bg-[#EF4444]/20 text-[#FCA5A5]'
+                          : 'border-[#303642] bg-[#0C0E12] text-[#9299A6] hover:text-[#E8E9ED]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <input
+              type="range"
+              min={0}
+              max={activeSequence.previewDurationMs}
+              step={10}
+              value={Math.round(animElapsedMs)}
+              onChange={(e) => {
+                const targetMs = Number(e.target.value);
+                if (activeCutscene && activeCutscene.sequence.id === activeSequence.id) {
+                  cutsceneCtrl.seek(targetMs);
+                } else {
+                  cutsceneCtrl.start({
+                    sequence: activeSequence,
+                    targetLabel: 'Target',
+                    startPaused: true,
+                    initialSpeed: animSpeed,
+                  });
+                  cutsceneCtrl.seek(targetMs);
+                }
+              }}
+              className="mt-2.5 w-full cursor-pointer accent-[#D4B477]"
+              aria-label="Animation timeline scrubber"
+            />
+
+            <div className="mt-2 border-t border-[#303642] pt-2 text-[10px] text-[#9299A6]">
+              <span className="font-semibold text-[#EAB308]">Timing Compatibility: </span>
+              {activeSequence.timingCompatibilityNote}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         <div
           className={`relative mx-auto w-max min-w-full border border-[#303642] ${
@@ -359,6 +1040,7 @@ export default function BattleSpriteLabScreen({
           </span>
         </div>
       </div>
+      )}
     </section>
   );
 }

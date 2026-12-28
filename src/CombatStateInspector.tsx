@@ -25,6 +25,10 @@ export interface CombatStateInspectorProps {
   driver?: CombatSimulationDriver | null;
   onSetUnitHpRatio: (battleUnitId: string, ratio: number) => void;
   onReinitialize: () => void;
+  /** Developer-only Phase 04.9-P0 Kuuga animation prototype toggle. */
+  kuugaProtoEnabled?: boolean;
+  onToggleKuugaProto?: () => void;
+  onPreviewKuugaCutIn?: () => void;
 }
 
 type InspectorTab = 'timing' | 'log';
@@ -130,6 +134,9 @@ export const CombatStateInspector = memo(function CombatStateInspector({
   driver = null,
   onSetUnitHpRatio,
   onReinitialize,
+  kuugaProtoEnabled = false,
+  onToggleKuugaProto,
+  onPreviewKuugaCutIn,
 }: CombatStateInspectorProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<InspectorTab>('timing');
@@ -228,6 +235,31 @@ export const CombatStateInspector = memo(function CombatStateInspector({
             >
               DAMAGE LAB
             </button>
+            {onToggleKuugaProto && (
+              <button
+                type="button"
+                onClick={onToggleKuugaProto}
+                aria-pressed={kuugaProtoEnabled}
+                className={`combat-inspector-btn ${
+                  kuugaProtoEnabled
+                    ? 'border-[#EF4444] bg-[#EF4444]/20 text-[#FCA5A5]'
+                    : 'border-[#303642] text-[#9299A6]'
+                }`}
+                title="Toggle Phase 04.9-P0 Kuuga Sprite Sheet Animation Prototype"
+              >
+                KUUGA ANIM {kuugaProtoEnabled ? 'ON' : 'OFF'}
+              </button>
+            )}
+            {onPreviewKuugaCutIn && (
+              <button
+                type="button"
+                onClick={onPreviewKuugaCutIn}
+                className="combat-inspector-btn border-[#FFC857] text-[#FFC857]"
+                title="Preview Kuuga Mighty Kick Full Art Cut-In"
+              >
+                CUT-IN
+              </button>
+            )}
             <button
               type="button"
               onClick={onReinitialize}
