@@ -17,9 +17,14 @@
  */
 
 import type { BattleSpeedMode } from '../../battleData';
-import type { CombatSession } from '../../combatState';
-import { COMBAT_TIMING_CONFIG, getCombatUnitById, setUnitHpRatio } from '../../combatState';
-import type { SkillSlotKey } from '../../skillDatabase';
+import type { CombatSession, CombatUnit } from '../../combatState';
+import {
+  COMBAT_TIMING_CONFIG,
+  getCombatUnitById,
+  isUnitEligibleForAction,
+  setUnitHpRatio,
+} from '../../combatState';
+import type { SkillReservationEntry, SkillSlotKey } from '../../skillDatabase';
 import { requestAndValidateSkillExecution } from '../skills/skillExecutionService';
 import {
   applyActiveReviveToUnit,
@@ -35,6 +40,7 @@ import {
 } from '../skills/statusEffects';
 import {
   advanceOpeningPresentation,
+  compareReadyUnits,
   disposeCombatSession,
   setCombatSessionPaused,
   setCombatSessionSpeed,
@@ -77,6 +83,13 @@ export class CombatSimulationDriver {
   private suspendedByVisibility = false;
   private suspendedByCutscene = false;
   private visibilityListenerAttached = false;
+  private readonly skillCooldownUntilMs = new Map<string, number>();
+  private skillReservations: readonly SkillReservationEntry[] = [];
+  private autoBattleEnabled = false;
+  private onReservationConsumed:
+    | ((entry: SkillReservationEntry, reason: 'executed' | 'invalid') => void)
+    | null = null;
+  private onSkillNotice: ((message: string) => void) | null = null;
 
   constructor(
     initialSession: CombatSession,
@@ -128,7 +141,10 @@ export class CombatSimulationDriver {
     if (this.session.phase === 'initializing') {
       const started = startCombatSession(this.session);
       this.session = started.session;
+      this.initializeSkillCooldowns();
       this.emit('lifecycle');
+    } else {
+      this.initializeSkillCooldowns();
     }
 
     if (this.session.phase === 'finished' || this.session.phase === 'disposed') {
@@ -139,6 +155,284 @@ export class CombatSimulationDriver {
     this.lastFrameTimeMs = nowMs();
     this.lastTickNotifyMs = this.lastFrameTimeMs;
     this.scheduleFrame();
+  }
+
+  private getCooldownKey(battleUnitId: string, skillSlot: SkillSlotKey): string {
+    return `${battleUnitId}:${skillSlot}`;
+  }
+
+  private initializeSkillCooldowns(): void {
+    this.skillCooldownUntilMs.clear();
+    const baseMs = this.session.simulationTimeMs;
+    for (const unit of [...this.session.playerUnits, ...this.session.enemyUnits]) {
+      for (const slot of ['activeSkill', 'ultimateSkill'] as const) {
+        const initCd = unit.skills[slot].definition?.initialCooldownSeconds;
+        if (typeof initCd === 'number' && Number.isFinite(initCd) && initCd > 0) {
+          this.skillCooldownUntilMs.set(
+            this.getCooldownKey(unit.battleUnitId, slot),
+            baseMs + initCd * 1000
+          );
+        }
+      }
+    }
+  }
+
+  private setSkillCooldownFromDefinition(
+    unit: CombatUnit,
+    skillSlot: SkillSlotKey,
+    atSimTimeMs?: number
+  ): void {
+    const cd = unit.skills[skillSlot].definition?.cooldownSeconds;
+    if (typeof cd === 'number' && Number.isFinite(cd) && cd > 0) {
+      this.skillCooldownUntilMs.set(
+        this.getCooldownKey(unit.battleUnitId, skillSlot),
+        (atSimTimeMs ?? this.session.simulationTimeMs) + cd * 1000
+      );
+    }
+  }
+
+  public getSkillRemainingCooldownSeconds(
+    battleUnitId: string,
+    skillSlot: SkillSlotKey,
+    atSimTimeMs?: number
+  ): number {
+    const until = this.skillCooldownUntilMs.get(this.getCooldownKey(battleUnitId, skillSlot));
+    if (until === undefined) return 0;
+    const remMs = until - (atSimTimeMs ?? this.session.simulationTimeMs);
+    return remMs > 0 ? remMs / 1000 : 0;
+  }
+
+  public getAllSkillCooldowns(): Readonly<Record<string, number>> {
+    const result: Record<string, number> = {};
+    const nowSim = this.session.simulationTimeMs;
+    for (const [key, until] of this.skillCooldownUntilMs.entries()) {
+      const remMs = until - nowSim;
+      if (remMs > 0) {
+        result[key] = remMs / 1000;
+      }
+    }
+    return result;
+  }
+
+  public setSkillReservations(next: readonly SkillReservationEntry[]): void {
+    this.skillReservations = [...next].sort((a, b) => a.reservationOrder - b.reservationOrder);
+  }
+
+  public setAutoBattle(enabled: boolean): void {
+    this.autoBattleEnabled = enabled;
+  }
+
+  public setSkillCallbacks(callbacks: {
+    onReservationConsumed?: (entry: SkillReservationEntry, reason: 'executed' | 'invalid') => void;
+    onSkillNotice?: (message: string) => void;
+  }): void {
+    this.onReservationConsumed = callbacks.onReservationConsumed ?? null;
+    this.onSkillNotice = callbacks.onSkillNotice ?? null;
+  }
+
+  public executeSkill(
+    casterBattleUnitId: string,
+    skillSlot: SkillSlotKey,
+    bypassCooldown = false,
+    targetSession?: CombatSession
+  ): { ok: boolean; rejectionCode?: string; message: string; session?: CombatSession } {
+    const activeSession = targetSession ?? this.session;
+    if (
+      !this.isCurrentSessionValid() ||
+      activeSession.phase !== 'running' ||
+      activeSession.isPaused ||
+      activeSession.battleOutcome !== null
+    ) {
+      return { ok: false, rejectionCode: 'SESSION_NOT_RUNNING', message: 'Battle is not running.' };
+    }
+    if (!bypassCooldown && (skillSlot === 'activeSkill' || skillSlot === 'ultimateSkill')) {
+      const rem = this.getSkillRemainingCooldownSeconds(
+        casterBattleUnitId,
+        skillSlot,
+        activeSession.simulationTimeMs
+      );
+      if (rem > 0) {
+        return {
+          ok: false,
+          rejectionCode: 'ON_COOLDOWN',
+          message: `Skill on cooldown (${Math.ceil(rem)}s).`,
+        };
+      }
+    }
+    const caster = getCombatUnitById(activeSession, casterBattleUnitId);
+    if (!caster) {
+      return { ok: false, rejectionCode: 'INVALID_CASTER', message: 'Caster not found.' };
+    }
+    const res = requestAndValidateSkillExecution(
+      activeSession,
+      { casterBattleUnitId, skillSlot },
+      this.options
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        rejectionCode: res.rejectionCode ?? undefined,
+        message: res.rejectionReason ?? res.rejectionCode ?? 'Rejected',
+      };
+    }
+    this.session = res.session;
+    this.setSkillCooldownFromDefinition(caster, skillSlot, res.session.simulationTimeMs);
+    if (!targetSession) {
+      this.emit('meaningful');
+    }
+    return {
+      ok: true,
+      message: `Started ${res.resolvedSkill?.skillName ?? skillSlot}`,
+      session: res.session,
+    };
+  }
+
+  /**
+   * Attempts at most one legal Active/Ultimate action when the global Action Lock is free:
+   *   1) Player queued reservations (FIFO by reservationOrder)
+   *   2) Ready player Auto Battle (Ultimate -> Active) when enabled
+   *   3) Lightweight Enemy AI (Ultimate -> Active when authored & legal)
+   * Returns true if a skill started; otherwise caller runs stepCombatSimulation (Basic Attack fallback).
+   */
+  public tryDispatchReadySkillOrAI(targetSession?: CombatSession): boolean {
+    const activeSession = targetSession ?? this.session;
+    if (
+      !this.isCurrentSessionValid() ||
+      activeSession.phase !== 'running' ||
+      activeSession.isPaused ||
+      activeSession.battleOutcome !== null ||
+      activeSession.actionController.isActionLocked ||
+      activeSession.activeAction !== null
+    ) {
+      return false;
+    }
+
+    const readyPlayers = activeSession.playerUnits
+      .filter((u) => isUnitEligibleForAction(u) && u.actionTiming.actionState === 'ready')
+      .sort(compareReadyUnits);
+
+    const readyEnemies = activeSession.enemyUnits
+      .filter((u) => isUnitEligibleForAction(u) && u.actionTiming.actionState === 'ready')
+      .sort(compareReadyUnits);
+
+    // 1. Player FIFO queued skill reservations (highest priority when unit is ready)
+    if (this.skillReservations.length > 0) {
+      const consumeEntry = (
+        target: SkillReservationEntry,
+        reason: 'executed' | 'invalid'
+      ) => {
+        this.skillReservations = this.skillReservations.filter(
+          (item) =>
+            !(
+              item.teamSlotId === target.teamSlotId &&
+              item.skillId === target.skillId &&
+              item.reservationOrder === target.reservationOrder
+            )
+        );
+        this.onReservationConsumed?.(target, reason);
+      };
+
+      for (const entry of [...this.skillReservations]) {
+        const unit = activeSession.playerUnits.find((u) => u.slotId === entry.teamSlotId);
+        if (!unit || !isUnitEligibleForAction(unit)) {
+          consumeEntry(entry, 'invalid');
+          continue;
+        }
+        if (unit.actionTiming.actionState !== 'ready') {
+          continue;
+        }
+        const slot: SkillSlotKey | null =
+          unit.skills.ultimateSkill.definition?.skillId === entry.skillId
+            ? 'ultimateSkill'
+            : unit.skills.activeSkill.definition?.skillId === entry.skillId
+              ? 'activeSkill'
+              : null;
+        if (!slot) {
+          consumeEntry(entry, 'invalid');
+          continue;
+        }
+        if (
+          this.getSkillRemainingCooldownSeconds(
+            unit.battleUnitId,
+            slot,
+            activeSession.simulationTimeMs
+          ) > 0
+        ) {
+          continue;
+        }
+        const res = this.executeSkill(unit.battleUnitId, slot, false, activeSession);
+        if (res.ok) {
+          consumeEntry(entry, 'executed');
+          return true;
+        }
+        // Drop permanently invalid/unsupported skill reservations so combat never stalls
+        if (
+          res.rejectionCode === 'UNSUPPORTED_EFFECTS' ||
+          res.rejectionCode === 'MISSING_SKILL' ||
+          res.rejectionCode === 'INVALID_SKILL_SLOT' ||
+          res.rejectionCode === 'INVALID_CASTER'
+        ) {
+          consumeEntry(entry, 'invalid');
+          this.onSkillNotice?.(`${unit.displayName}: skill unavailable, basic attack used`);
+        }
+      }
+    }
+
+    // Compare who holds earliest priority among ready units across both sides
+    const nextReady: CombatUnit | null = (() => {
+      if (readyPlayers.length === 0) return readyEnemies[0] ?? null;
+      if (readyEnemies.length === 0) return readyPlayers[0] ?? null;
+      return compareReadyUnits(readyPlayers[0], readyEnemies[0]) <= 0
+        ? readyPlayers[0]
+        : readyEnemies[0];
+    })();
+
+    if (!nextReady) {
+      return false;
+    }
+
+    // 2. Player Auto Battle (only when enabled; falls back cleanly to Basic Attack)
+    if (nextReady.side === 'player' && this.autoBattleEnabled) {
+      for (const slot of ['ultimateSkill', 'activeSkill'] as const) {
+        if (!nextReady.skills[slot].definition) continue;
+        if (
+          this.getSkillRemainingCooldownSeconds(
+            nextReady.battleUnitId,
+            slot,
+            activeSession.simulationTimeMs
+          ) > 0
+        ) {
+          continue;
+        }
+        const res = this.executeSkill(nextReady.battleUnitId, slot, false, activeSession);
+        if (res.ok) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 3. Lightweight Enemy AI (selects valid non-basic skills when authored; falls back to Basic Attack)
+    if (nextReady.side === 'enemy') {
+      for (const slot of ['ultimateSkill', 'activeSkill'] as const) {
+        if (!nextReady.skills[slot].definition) continue;
+        if (
+          this.getSkillRemainingCooldownSeconds(
+            nextReady.battleUnitId,
+            slot,
+            activeSession.simulationTimeMs
+          ) > 0
+        ) {
+          continue;
+        }
+        const res = this.executeSkill(nextReady.battleUnitId, slot, false, activeSession);
+        if (res.ok) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   public setPaused(isPaused: boolean): void {
@@ -521,7 +815,31 @@ export class CombatSimulationDriver {
         !this.session.isPaused &&
         this.session.battleOutcome === null
       ) {
-        const res = stepCombatSimulation(this.session, stepMs, this.options);
+        const res = stepCombatSimulation(this.session, stepMs, {
+          ...this.options,
+          beforeScheduleNextAction: (simSession, emitted) => {
+            const prevLastEventId =
+              simSession.events[simSession.events.length - 1]?.eventId ?? null;
+            const dispatched = this.tryDispatchReadySkillOrAI(simSession);
+            if (!dispatched) {
+              return null;
+            }
+            const nextSession = this.session;
+            if (prevLastEventId === null) {
+              for (const evt of nextSession.events) emitted.push(evt);
+            } else {
+              const prevIdx = nextSession.events.findIndex(
+                (evt) => evt.eventId === prevLastEventId
+              );
+              const startIdx = prevIdx >= 0 ? prevIdx + 1 : 0;
+              for (let i = startIdx; i < nextSession.events.length; i++) {
+                emitted.push(nextSession.events[i]);
+              }
+            }
+            notifiedMeaningful = true;
+            return nextSession;
+          },
+        });
         this.session = res.session;
         this.simAccumulatorMs -= stepMs;
         stepsRun += 1;
@@ -565,6 +883,11 @@ export class CombatSimulationDriver {
     this.stopLoop();
     this.simAccumulatorMs = 0;
     this.lastFrameTimeMs = null;
+    this.skillCooldownUntilMs.clear();
+    this.skillReservations = [];
+    this.autoBattleEnabled = false;
+    this.onReservationConsumed = null;
+    this.onSkillNotice = null;
     this.session = disposeCombatSession(this.session);
     this.emit('lifecycle');
     this.listeners.clear();

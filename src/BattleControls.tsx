@@ -149,21 +149,67 @@ interface BattleControlToggleCompat {
 export interface BattleSpeedControlProps {
   speed: BattleSpeedMode;
   onToggle: () => void;
+  /** R9: True when Quick cinematic profile is selected (shows 1.25× limiter note for ×2). */
+  quickModeActive?: boolean;
 }
 
 export const BattleSpeedControl = memo(function BattleSpeedControl({
   speed,
   onToggle,
+  quickModeActive = false,
 }: BattleSpeedControlProps) {
+  const isLimited = quickModeActive && speed === 2;
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-label={`Battle speed x${speed}`}
-      title="Toggle simulation speed (×1 / ×2)"
+      aria-label={
+        isLimited
+          ? 'Battle speed x2 (Quick Mode 1.25x cinematic limiter)'
+          : `Battle speed x${speed}`
+      }
+      title={
+        quickModeActive
+          ? 'Battle speed (×1 / ×2). Quick Mode caps ×2 cinematics at 1.25× to preserve readability.'
+          : 'Toggle simulation speed (×1 / ×2)'
+      }
+      data-speed-limited={isLimited ? 'true' : 'false'}
       className={`battle-util-btn battle-speed-btn ${speed === 2 ? 'battle-util-btn-active' : ''}`}
     >
-      <span className="font-pixel battle-util-label tabular-nums">×{speed}</span>
+      <span className="font-pixel battle-util-label tabular-nums">
+        {isLimited ? '×2·1.25' : `×${speed}`}
+      </span>
+    </button>
+  );
+});
+
+export interface PlaybackModeControlProps {
+  mode: 'normal' | 'quick';
+  onToggle: () => void;
+}
+
+export const PlaybackModeControl = memo(function PlaybackModeControl({
+  mode,
+  onToggle,
+}: PlaybackModeControlProps) {
+  const isQuick = mode === 'quick';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={isQuick}
+      aria-label={`Animation playback ${isQuick ? 'Quick' : 'Normal'} mode`}
+      title={
+        isQuick
+          ? 'Quick Mode active: condensed cinematics with 1.25× speed limiter when ×2 is enabled.'
+          : 'Normal Mode active: full cinematic sequences at ×1 or ×2.'
+      }
+      data-playback-mode={mode}
+      className={`battle-util-btn ${isQuick ? 'battle-util-btn-active' : ''}`}
+    >
+      <span className="font-pixel battle-util-label">
+        {isQuick ? 'QUICK' : 'NORMAL'}
+      </span>
     </button>
   );
 });
@@ -416,6 +462,8 @@ export interface BattleControlProps {
   onInspectSkill: (skill: SkillDefinition) => void;
   /** Optional demo-only cooldown map keyed by skillId (empty by default). */
   demoCooldownBySkillId?: Readonly<Record<string, number>>;
+  /** Live authoritative cooldowns (seconds remaining) keyed by `${battleUnitId}:${skillSlot}`. */
+  skillCooldownsByUnitSlot?: Readonly<Record<string, number>>;
   /** When true (victory/defeat/draw), disables skill reservation controls. */
   isBattleFinished?: boolean;
 }
@@ -438,6 +486,7 @@ export const BattleControl = memo(function BattleControl({
   onResetReservations,
   onInspectSkill,
   demoCooldownBySkillId,
+  skillCooldownsByUnitSlot,
   isBattleFinished = false,
 }: BattleControlProps) {
   const { lang } = useLanguage();
@@ -520,12 +569,25 @@ export const BattleControl = memo(function BattleControl({
           const activeOrder = activeKey ? orderByKey.get(activeKey) ?? null : null;
           const ultimateOrder = ultimateKey ? orderByKey.get(ultimateKey) ?? null : null;
 
-          const activeCooldown = activeSkill
-            ? demoCooldownBySkillId?.[activeSkill.skillId] ?? null
-            : null;
-          const ultimateCooldown = ultimateSkill
-            ? demoCooldownBySkillId?.[ultimateSkill.skillId] ?? null
-            : null;
+          const liveActiveCd = combatUnit
+            ? skillCooldownsByUnitSlot?.[`${combatUnit.battleUnitId}:activeSkill`]
+            : undefined;
+          const liveUltimateCd = combatUnit
+            ? skillCooldownsByUnitSlot?.[`${combatUnit.battleUnitId}:ultimateSkill`]
+            : undefined;
+
+          const activeCooldown =
+            typeof liveActiveCd === 'number' && liveActiveCd > 0
+              ? Math.ceil(liveActiveCd)
+              : activeSkill
+                ? demoCooldownBySkillId?.[activeSkill.skillId] ?? null
+                : null;
+          const ultimateCooldown =
+            typeof liveUltimateCd === 'number' && liveUltimateCd > 0
+              ? Math.ceil(liveUltimateCd)
+              : ultimateSkill
+                ? demoCooldownBySkillId?.[ultimateSkill.skillId] ?? null
+                : null;
 
           const resolveState = (
             skill: SkillDefinition | null,
@@ -856,14 +918,30 @@ export const BattleOpeningBanner = memo(function BattleOpeningBanner() {
 
 export interface BattleOutcomeIndicatorProps {
   outcome: 'victory' | 'defeat' | 'draw';
+  stageCode?: string;
+  stageName?: string;
+  durationSeconds?: number;
+  actionsCount?: number;
+  survivingAllies?: number;
+  totalAllies?: number;
+  resultNotice?: string | null;
   onRestart: () => void;
   onExit: () => void;
+  onReturnToLobby?: () => void;
 }
 
 export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
   outcome,
+  stageCode,
+  stageName,
+  durationSeconds,
+  actionsCount,
+  survivingAllies,
+  totalAllies,
+  resultNotice,
   onRestart,
   onExit,
+  onReturnToLobby,
 }: BattleOutcomeIndicatorProps) {
   const label =
     outcome === 'victory'
@@ -881,25 +959,62 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
       data-battle-outcome={outcome}
     >
       <div className={`battle-outcome-card is-${outcome}`}>
+        {(stageCode || stageName) && (
+          <div className="mb-1 text-[10px] font-semibold tracking-wider text-[#9299A6]">
+            {[stageCode, stageName].filter(Boolean).join(' · ')}
+          </div>
+        )}
         <div className="font-pixel battle-outcome-title">{label}</div>
-        <div className="mt-1 text-[10px] text-[#9299A6]">
-          Test battle finished (no rewards applied)
+
+        {(typeof durationSeconds === 'number' ||
+          typeof actionsCount === 'number' ||
+          (typeof survivingAllies === 'number' && typeof totalAllies === 'number')) && (
+          <div className="mt-2.5 flex items-center justify-center gap-3 border-y border-[#303642]/80 py-2 text-[10px] text-[#C7D5E5] tabular-nums">
+            {typeof durationSeconds === 'number' && (
+              <span>TIME {durationSeconds.toFixed(1)}s</span>
+            )}
+            {typeof actionsCount === 'number' && (
+              <span>ACTIONS {actionsCount}</span>
+            )}
+            {typeof survivingAllies === 'number' && typeof totalAllies === 'number' && (
+              <span>
+                ALLIES {survivingAllies}/{totalAllies}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="mt-2 text-[10px] leading-snug text-[#D4B477]">
+          {resultNotice ??
+            (outcome === 'victory'
+              ? 'Stage cleared (Gold/EXP drop table not yet configured)'
+              : 'No player progress or currency was deducted.')}
         </div>
-        <div className="mt-3 flex items-center justify-center gap-2">
+
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={onRestart}
             className="battle-modal-primary-btn px-3 py-1.5"
           >
-            RESTART
+            RETRY
           </button>
           <button
             type="button"
             onClick={onExit}
             className="battle-modal-secondary-btn px-3 py-1.5"
           >
-            EXIT
+            TEAM
           </button>
+          {onReturnToLobby && (
+            <button
+              type="button"
+              onClick={onReturnToLobby}
+              className="battle-modal-secondary-btn px-3 py-1.5"
+            >
+              LOBBY
+            </button>
+          )}
         </div>
       </div>
     </div>

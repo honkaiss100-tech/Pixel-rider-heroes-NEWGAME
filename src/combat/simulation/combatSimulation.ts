@@ -126,6 +126,11 @@ export interface CombatSimulationStepOptions {
   readonly forceBlock?: boolean;
   /** @internal Optional isolated test override forwarded strictly to Skill Execution Service. */
   readonly resolvedSkillOverride?: SkillExecutionOptions['resolvedSkillOverride'];
+  /** @internal Optional hook invoked at exact READY sub-step before Basic Attack scheduling. */
+  readonly beforeScheduleNextAction?: (
+    session: CombatSession,
+    emitted: CombatEventRecord[]
+  ) => CombatSession | null;
 }
 
 export interface CombatSimulationStepResult {
@@ -1980,9 +1985,21 @@ export function stepCombatSimulation(
       !next.actionController.isActionLocked &&
       !next.activeAction
     ) {
-      const schedRes = tryScheduleNextAction(next, emitted, options);
-      next = schedRes.session;
-      if (schedRes.started) progressed = true;
+      if (
+        (next.pendingCounterattacks?.length ?? 0) === 0 &&
+        options?.beforeScheduleNextAction
+      ) {
+        const customSession = options.beforeScheduleNextAction(next, emitted);
+        if (customSession && customSession !== next) {
+          next = customSession;
+          progressed = true;
+        }
+      }
+      if (!next.actionController.isActionLocked && !next.activeAction) {
+        const schedRes = tryScheduleNextAction(next, emitted, options);
+        next = schedRes.session;
+        if (schedRes.started) progressed = true;
+      }
     }
 
     // 5. Stop when we have reached targetTimeMs and no more immediate transitions remain

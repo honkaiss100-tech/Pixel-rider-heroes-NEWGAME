@@ -35,6 +35,7 @@ import {
   BattlePauseOverlay,
   BattleSpeedControl,
   BattleTopHUD,
+  PlaybackModeControl,
   SkillInformationOverlay,
 } from './BattleControls';
 import { CombatStateInspector } from './CombatStateInspector';
@@ -53,6 +54,12 @@ export interface BattleScreenProps {
   /** Authoritative player roster (read-only) for Combat Session validation. */
   roster?: PlayerRosterSaveData;
   onExit: () => void;
+  onReturnToLobby?: () => void;
+  onBattleOutcome?: (result: {
+    outcome: 'victory' | 'defeat' | 'draw';
+    sessionId: string;
+    stageId: string;
+  }) => string | null;
 }
 
 const FLOATING_TEXT_LIFETIME_SIM_MS = 900;
@@ -128,6 +135,8 @@ export default function BattleScreen({
   battleSnapshot = null,
   roster,
   onExit,
+  onReturnToLobby,
+  onBattleOutcome,
 }: BattleScreenProps) {
   const sessionKey = battleSnapshot
     ? `${battleSnapshot.presetId}:${battleSnapshot.createdAt}`
@@ -158,7 +167,9 @@ export default function BattleScreen({
     const params = new URLSearchParams(window.location.search);
     return params.get('debug') === '1';
   });
-  const [kuugaProtoEnabled, setKuugaProtoEnabled] = useState<boolean>(import.meta.env.DEV);
+  const [kuugaProtoEnabled, setKuugaProtoEnabled] = useState<boolean>(true);
+  const [skillCooldowns, setSkillCooldowns] = useState<Record<string, number>>({});
+  const [stageResultNotice, setStageResultNotice] = useState<string | null>(null);
   const [unitPassiveAuras, setUnitPassiveAuras] = useState<
     Record<string, { key: string; label: string; stacks: number; maxStacks: number }>
   >({});
@@ -168,6 +179,11 @@ export default function BattleScreen({
   const [floatingTexts, setFloatingTexts] = useState<FloatingCombatTextItem[]>([]);
   const seenDamageEventIdsRef = useRef<Set<string>>(new Set());
   const seenCutsceneActionIdsRef = useRef<Set<string>>(new Set());
+  const settledSessionIdsRef = useRef<Set<string>>(new Set());
+  const autoBattleRef = useRef<boolean>(autoBattle);
+  autoBattleRef.current = autoBattle;
+  const onBattleOutcomeRef = useRef(onBattleOutcome);
+  onBattleOutcomeRef.current = onBattleOutcome;
   const kuugaProtoEnabledRef = useRef<boolean>(kuugaProtoEnabled);
   kuugaProtoEnabledRef.current = kuugaProtoEnabled;
   const fctOffsetCounterRef = useRef<number>(0);
@@ -197,6 +213,8 @@ export default function BattleScreen({
     setNotice(null);
     setFloatingTexts([]);
     setUnitPassiveAuras({});
+    setSkillCooldowns({});
+    setStageResultNotice(null);
     cutsceneCtrlRef.current.clear();
     seenDamageEventIdsRef.current = new Set();
     seenCutsceneActionIdsRef.current = new Set();
@@ -215,23 +233,79 @@ export default function BattleScreen({
     }
 
     const driver = new CombatSimulationDriver(freshSession);
+    driver.setSkillReservations([]);
+    driver.setAutoBattle(autoBattleRef.current);
+    driver.setSkillCallbacks({
+      onReservationConsumed: (entry) => {
+        setReservations((prev) => {
+          const filtered = prev.filter(
+            (item) =>
+              !(
+                item.teamSlotId === entry.teamSlotId &&
+                item.skillId === entry.skillId &&
+                item.reservationOrder === entry.reservationOrder
+              )
+          );
+          if (filtered.length === prev.length) return prev;
+          return filtered.map((item, idx) => ({ ...item, reservationOrder: idx + 1 }));
+        });
+      },
+      onSkillNotice: (message) => {
+        setNotice(message);
+      },
+    });
     driverRef.current = driver;
     setActiveDriver(driver);
 
+    const syncCooldownsIfChanged = () => {
+      const next = driver.getAllSkillCooldowns();
+      setSkillCooldowns((prev) => {
+        const nextKeys = Object.keys(next);
+        const prevKeys = Object.keys(prev);
+        if (nextKeys.length === 0 && prevKeys.length === 0) return prev;
+        let changed = nextKeys.length !== prevKeys.length;
+        if (!changed) {
+          for (const key of nextKeys) {
+            if (Math.ceil(prev[key] ?? 0) !== Math.ceil(next[key] ?? 0)) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        return changed ? { ...next } : prev;
+      });
+    };
+
     // Subscribe ONLY to meaningful combat events/lifecycle/controls for Battlefield rerenders.
-    // Tick notifications are used solely to prune expired floating combat text without rerendering
-    // unless an item actually expires.
+    // Tick notifications are used solely to prune expired floating combat text and update
+    // rounded cooldown displays without rerendering unless values actually change.
     const unsubscribe = driver.subscribe((nextSession, reason) => {
       if (driverRef.current !== driver) return;
 
       if (reason === 'meaningful' || reason === 'lifecycle' || reason === 'control') {
         setCombatSession(nextSession);
+        syncCooldownsIfChanged();
+      } else if (reason === 'tick') {
+        syncCooldownsIfChanged();
       }
 
-      // Phase 04.9-P0.4: Automatically trigger Kuuga mini/fullscreen cutscene on authorized
-      // Battle Test Active/Ultimate execution while holding presentation clock safely.
       if (
-        import.meta.env.DEV &&
+        nextSession.phase === 'finished' &&
+        nextSession.battleOutcome &&
+        !settledSessionIdsRef.current.has(nextSession.sessionId)
+      ) {
+        settledSessionIdsRef.current.add(nextSession.sessionId);
+        const msg = onBattleOutcomeRef.current?.({
+          outcome: nextSession.battleOutcome,
+          sessionId: nextSession.sessionId,
+          stageId: nextSession.stageId,
+        });
+        setStageResultNotice(msg ?? null);
+      }
+
+      // Trigger Kuuga mini/fullscreen cutscene on authorized Active/Ultimate execution
+      // while holding presentation clock safely (active in production and dev builds).
+      if (
         kuugaProtoEnabledRef.current &&
         reason === 'meaningful' &&
         nextSession.phase === 'running' &&
@@ -539,7 +613,6 @@ export default function BattleScreen({
               const gained =
                 typeof evt.payload?.gained === 'number' ? evt.payload.gained : 0;
               if (
-                import.meta.env.DEV &&
                 evt.skillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId &&
                 gained > 0
               ) {
@@ -739,6 +812,14 @@ export default function BattleScreen({
   }, [combatSession.playerUnits]);
 
   useEffect(() => {
+    driverRef.current?.setSkillReservations(reservations);
+  }, [reservations]);
+
+  useEffect(() => {
+    driverRef.current?.setAutoBattle(autoBattle);
+  }, [autoBattle]);
+
+  useEffect(() => {
     const handleResize = () => {
       setViewport(readViewportSize());
     };
@@ -926,7 +1007,7 @@ export default function BattleScreen({
   const isFullscreenCutscene = activeCutscene?.sequence.cutsceneMode === 'fullscreen';
   const hideHudForCutscene = Boolean(activeCutscene);
   const activeKuugaShake = useMemo<CameraShakeStrength>(() => {
-    if (!import.meta.env.DEV || !kuugaProtoEnabled || !combatSession.activeAction) {
+    if (!kuugaProtoEnabled || !combatSession.activeAction) {
       return 'none';
     }
     const act = combatSession.activeAction;
@@ -981,8 +1062,8 @@ export default function BattleScreen({
             bgRect={bgRect}
             floorRegion={BURNING_CHURCH_STAGE.floorRegion}
             debugMode={debugMode && !hideHudForCutscene}
-            kuugaPrototypeEnabled={import.meta.env.DEV && debugMode && kuugaProtoEnabled}
-            unitPassiveAuras={import.meta.env.DEV && debugMode && kuugaProtoEnabled ? unitPassiveAuras : undefined}
+            kuugaPrototypeEnabled={kuugaProtoEnabled}
+            unitPassiveAuras={kuugaProtoEnabled ? unitPassiveAuras : undefined}
           />
         </BattleCamera>
       </div>
@@ -990,12 +1071,20 @@ export default function BattleScreen({
       {/* Lightweight Premium Metallic Pixel "BATTLE START" Opening Banner (1.00s unscaled) */}
       {showOpeningBanner && !hideHudForCutscene && <BattleOpeningBanner />}
 
-      {/* Minimal Terminal Outcome Indicator (Victory / Defeat / Draw — no rewards yet) */}
+      {/* Terminal Outcome & Results Card (Victory / Defeat / Draw) */}
       {combatSession.phase === 'finished' && combatSession.battleOutcome && !hideHudForCutscene && (
         <BattleOutcomeIndicator
           outcome={combatSession.battleOutcome}
+          stageCode={combatSession.stageCode}
+          stageName={combatSession.stageName}
+          durationSeconds={combatSession.simulationTimeMs / 1000}
+          actionsCount={combatSession.actionSequence}
+          survivingAllies={combatSession.playerUnits.filter((u) => u.currentHp > 0).length}
+          totalAllies={combatSession.playerUnits.length}
+          resultNotice={stageResultNotice}
           onRestart={handleReinitializeSession}
           onExit={handleExitBattle}
+          onReturnToLobby={onReturnToLobby}
         />
       )}
 
@@ -1021,7 +1110,14 @@ export default function BattleScreen({
           <AutoBattleControl enabled={autoBattle} onToggle={handleToggleAuto} />
           <BattleSpeedControl
             speed={combatSession.battleSpeed}
+            quickModeActive={cutsceneCtrl.pendingMode === 'quick'}
             onToggle={handleToggleSpeed}
+          />
+          <PlaybackModeControl
+            mode={cutsceneCtrl.pendingMode}
+            onToggle={() =>
+              cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')
+            }
           />
         </div>
       )}
@@ -1036,6 +1132,7 @@ export default function BattleScreen({
           selectedSkillKey={selectedSkillKey}
           notice={notice}
           isBattleFinished={combatSession.phase === 'finished'}
+          skillCooldownsByUnitSlot={skillCooldowns}
           onToggleReserve={handleToggleReserve}
           onResetReservations={handleResetReservations}
           onInspectSkill={handleInspectSkill}
@@ -1056,7 +1153,7 @@ export default function BattleScreen({
       )}
 
       {/* Shared Immersive Skill Cutscene Stage (Mini for Active, Fullscreen for Ultimate) */}
-      {import.meta.env.DEV && activeCutscene && (
+      {activeCutscene && (
         <SkillCutsceneStage
           cutscene={activeCutscene}
           backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
@@ -1064,9 +1161,10 @@ export default function BattleScreen({
           externalPaused={combatSession.isPaused}
           showMinimalControls={true}
           layout="overlay"
+          pendingMode={cutsceneCtrl.pendingMode}
           onTogglePause={() => cutsceneCtrl.togglePause()}
           onToggleMode={() =>
-            cutsceneCtrl.setMode(cutsceneCtrl.active?.mode === 'quick' ? 'normal' : 'quick')
+            cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')
           }
           onToggleSpeed={handleToggleSpeed}
           onCancel={() => cutsceneCtrl.cancel()}

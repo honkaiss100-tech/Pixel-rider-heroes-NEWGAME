@@ -524,6 +524,104 @@ export interface PlaybackTimelineMapping {
 }
 
 // =============================================================================
+// HYBRID BATTLE SPEED & SMART QUICK LIMITER (R9)
+// =============================================================================
+
+/** Protected max effective animation playback speed when Quick Mode and ×2 are combined. */
+export const QUICK_MODE_MAX_EFFECTIVE_SPEED = 1.25 as const;
+
+export interface AnimationPlaybackProfile {
+  readonly mode: CinematicPlaybackMode;
+  readonly requestedSpeed: BattleSpeedMode;
+  readonly effectiveSpeed: number;
+  readonly isSpeedLimited: boolean;
+  readonly label: string;
+  readonly limiterReason: string | null;
+}
+
+export const ANIMATION_PLAYBACK_PROFILES = {
+  normal_1x: {
+    mode: 'normal',
+    requestedSpeed: 1,
+    effectiveSpeed: 1.0,
+    isSpeedLimited: false,
+    label: 'Normal ×1',
+    limiterReason: null,
+  },
+  normal_2x: {
+    mode: 'normal',
+    requestedSpeed: 2,
+    effectiveSpeed: 2.0,
+    isSpeedLimited: false,
+    label: 'Normal ×2',
+    limiterReason: null,
+  },
+  quick_1x: {
+    mode: 'quick',
+    requestedSpeed: 1,
+    effectiveSpeed: 1.0,
+    isSpeedLimited: false,
+    label: 'Quick ×1',
+    limiterReason: null,
+  },
+  quick_2x: {
+    mode: 'quick',
+    requestedSpeed: 2,
+    effectiveSpeed: QUICK_MODE_MAX_EFFECTIVE_SPEED,
+    isSpeedLimited: true,
+    label: 'Quick ×2 (1.25× protected)',
+    limiterReason: 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.',
+  },
+} as const satisfies Record<string, AnimationPlaybackProfile>;
+
+/** Minimum real-time visual display floors (ms) for protected cinematic beats (R9). */
+export const PROTECTED_CINEMATIC_MIN_DISPLAY_MS = {
+  fistGather: 120,
+  footstepFire: 120,
+  midAirCutIn: 240,
+  footZoom: 180,
+  impactFrame: 28,
+  hitStop: 26,
+  landingZoomOut: 120,
+  delayedExplosion: 150,
+} as const;
+
+/** Resolves effective animation speed multiplier without double application. */
+export function resolveEffectiveAnimationSpeed(
+  mode: CinematicPlaybackMode,
+  requestedSpeed: BattleSpeedMode
+): number {
+  if (requestedSpeed === 1) return 1.0;
+  return mode === 'quick' ? QUICK_MODE_MAX_EFFECTIVE_SPEED : 2.0;
+}
+
+/** Resolves the independent R9 playback profile combining style (Normal/Quick) and speed (×1/×2). */
+export function resolveAnimationPlaybackProfile(
+  mode: CinematicPlaybackMode,
+  requestedSpeed: BattleSpeedMode
+): AnimationPlaybackProfile {
+  if (mode === 'quick') {
+    return requestedSpeed === 2
+      ? ANIMATION_PLAYBACK_PROFILES.quick_2x
+      : ANIMATION_PLAYBACK_PROFILES.quick_1x;
+  }
+  return requestedSpeed === 2
+    ? ANIMATION_PLAYBACK_PROFILES.normal_2x
+    : ANIMATION_PLAYBACK_PROFILES.normal_1x;
+}
+
+/** Expected real-world duration (ms) for a sequence under the given mode and requested speed. */
+export function getSequenceEffectiveDurationMs(
+  sequence: SkillAnimationSequence,
+  mode: CinematicPlaybackMode,
+  requestedSpeed: BattleSpeedMode
+): number {
+  const baseMs = getSequencePlaybackDurationMs(sequence, mode);
+  const effectiveSpeed = resolveEffectiveAnimationSpeed(mode, requestedSpeed);
+  return Math.max(1, Math.round(baseMs / effectiveSpeed));
+}
+
+// =============================================================================
 // EASING FUNCTIONS
 // =============================================================================
 
@@ -2191,9 +2289,23 @@ export function sampleSkillAnimation(
           ? 0.72 + rawLocalT * 0.28
           : 1
       : 0,
-    isImpactFrameActive: false,
-    impactFrameKind: 'none',
-    impactFrameProgress: 0,
+    ...(() => {
+      const kind = step.impactFrame ?? 'none';
+      if (kind === 'none') {
+        return {
+          isImpactFrameActive: false,
+          impactFrameKind: 'none' as ImpactFrameKind,
+          impactFrameProgress: 0,
+        };
+      }
+      const frameDurMs = Math.max(16, step.impactFrameDurationMs ?? 32);
+      const active = localElapsed < frameDurMs;
+      return {
+        isImpactFrameActive: active,
+        impactFrameKind: kind,
+        impactFrameProgress: active ? localElapsed / frameDurMs : 1,
+      };
+    })(),
     activeFootstepFires: resolveActiveFootstepFires(sequence, clampedMs),
     splashAsset: step.splashAsset ?? null,
     splashProgress: step.splashAsset ? rawLocalT : 0,
@@ -2670,8 +2782,14 @@ export interface ActiveSkillCutsceneState {
   readonly elapsedMs: number;
   readonly isPlaying: boolean;
   readonly isPaused: boolean;
+  /** Requested battle speed multiplier (×1 / ×2). */
   readonly speed: BattleSpeedMode;
+  /** Active presentation style locked for the duration of this sequence ('normal' | 'quick'). */
   readonly mode: CinematicPlaybackMode;
+  /** Effective speed applied exactly once on the shared clock (1.0, 1.25 for Quick ×2, or 2.0). */
+  readonly effectiveSpeed: number;
+  /** True when Quick Mode's cinematic speed limiter is capping ×2 to 1.25×. */
+  readonly isSpeedLimited: boolean;
 }
 
 export interface UseSkillCutsceneControllerOptions {
@@ -2679,12 +2797,14 @@ export interface UseSkillCutsceneControllerOptions {
   readonly externalPaused?: boolean;
   /** External speed (e.g. BattleScreen combatSession.battleSpeed). */
   readonly externalSpeed?: BattleSpeedMode;
-  /** External playback mode ('normal' | 'quick'). */
+  /** External preferred playback mode ('normal' | 'quick'). Applies to next animation sequence. */
   readonly externalMode?: CinematicPlaybackMode;
   /** Called once when ANY active cutscene completes naturally. */
   readonly onCutsceneComplete?: (state: ActiveSkillCutsceneState) => void;
   /** Called once when ANY active cutscene is cancelled or skipped. */
   readonly onCutsceneCancel?: (state: ActiveSkillCutsceneState) => void;
+  /** Optional observer invoked for every zero-skip critical timeline event crossed on the clock. */
+  readonly onCriticalEvent?: (events: readonly CriticalTimelineEvent[], state: ActiveSkillCutsceneState) => void;
 }
 
 export type CriticalTimelineEventKind =
@@ -2775,11 +2895,47 @@ export function collectTriggeredTimelineEvents(
 }
 
 /**
+ * Prevents dropped frames from jumping entirely over protected cinematic beats
+ * (cut-in, kick splash, impact, impact frame, delayed explosion) by landing inside
+ * the first crossed critical segment on that tick without altering normal 60 FPS timing.
+ */
+export function clampNextMsForCriticalEvents(
+  sequence: SkillAnimationSequence,
+  prevPlaybackMs: number,
+  proposedNextMs: number,
+  mode: CinematicPlaybackMode
+): number {
+  if (proposedNextMs <= prevPlaybackMs) return proposedNextMs;
+  const mapping = buildPlaybackTimelineMapping(sequence, mode);
+  for (let i = 0; i < mapping.segments.length; i++) {
+    const seg = mapping.segments[i];
+    const isCritical =
+      seg.kind === 'cutIn' ||
+      Boolean(
+        sequence.steps[seg.stepIndex] &&
+          ((sequence.steps[seg.stepIndex].impact &&
+            sequence.steps[seg.stepIndex].impact !== 'none') ||
+            (sequence.steps[seg.stepIndex].impactFrame &&
+              sequence.steps[seg.stepIndex].impactFrame !== 'none') ||
+            sequence.steps[seg.stepIndex].delayedExplosion ||
+            sequence.steps[seg.stepIndex].splashAsset)
+      );
+    if (!isCritical) continue;
+    // If a single tick would leap strictly past an entire critical segment, stop at its entry.
+    if (seg.playbackStartMs > prevPlaybackMs && seg.playbackEndMs <= proposedNextMs) {
+      return Math.min(proposedNextMs, seg.playbackStartMs + 1);
+    }
+  }
+  return proposedNextMs;
+}
+
+/**
  * Shared single-source-of-truth Cutscene Controller hook.
- * Handles monotonic requestAnimationFrame playback, ×1/×2 speed, pause, replay,
- * document visibility suspension, seek/scrubbing, stale-callback prevention
- * via monotonic session tokens, cancellation, and unmount cleanup.
- * Zero combat state mutations.
+ * Handles monotonic requestAnimationFrame playback, independent Normal/Quick
+ * presentation profiles, protected 1.25× Quick ×2 speed limiter applied once,
+ * zero-skip critical event checks, pause, replay, document visibility suspension,
+ * seek/scrubbing, stale-callback prevention via monotonic session tokens,
+ * cancellation, and unmount cleanup. Zero combat state mutations.
  */
 export function useSkillCutsceneController(
   options: UseSkillCutsceneControllerOptions = {}
@@ -2790,9 +2946,14 @@ export function useSkillCutsceneController(
     externalMode,
     onCutsceneComplete,
     onCutsceneCancel,
+    onCriticalEvent,
   } = options;
 
   const [active, setActive] = useState<ActiveSkillCutsceneState | null>(null);
+  const [pendingMode, setPendingMode] = useState<CinematicPlaybackMode>(
+    externalMode ?? 'normal'
+  );
+  const pendingModeRef = useRef<CinematicPlaybackMode>(externalMode ?? 'normal');
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
   const elapsedRef = useRef<number>(0);
@@ -2809,10 +2970,11 @@ export function useSkillCutsceneController(
   const globalCallbacksRef = useRef({
     onCutsceneComplete,
     onCutsceneCancel,
+    onCriticalEvent,
   });
 
   activeRef.current = active;
-  globalCallbacksRef.current = { onCutsceneComplete, onCutsceneCancel };
+  globalCallbacksRef.current = { onCutsceneComplete, onCutsceneCancel, onCriticalEvent };
 
   const stopRaf = useCallback(() => {
     if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -2822,25 +2984,26 @@ export function useSkillCutsceneController(
     lastTsRef.current = null;
   }, []);
 
-  // Keep external speed synced seamlessly when provided
+  // Keep external speed synced seamlessly WITHOUT restarting the animation
   useEffect(() => {
     if (externalSpeed === undefined) return;
-    setActive((prev) =>
-      prev && prev.speed !== externalSpeed ? { ...prev, speed: externalSpeed } : prev
-    );
+    setActive((prev) => {
+      if (!prev || prev.speed === externalSpeed) return prev;
+      const profile = resolveAnimationPlaybackProfile(prev.mode, externalSpeed);
+      return {
+        ...prev,
+        speed: externalSpeed,
+        effectiveSpeed: profile.effectiveSpeed,
+        isSpeedLimited: profile.isSpeedLimited,
+      };
+    });
   }, [externalSpeed]);
 
-  // Keep external playback mode synced seamlessly (preserving canonical position!)
+  // R9: Normal/Quick mode changes apply to the NEXT animation sequence (never interrupting mid-play)
   useEffect(() => {
     if (externalMode === undefined) return;
-    setActive((prev) => {
-      if (!prev || prev.mode === externalMode) return prev;
-      const canonicalMs = mapPlaybackMsToCanonicalMs(prev.sequence, elapsedRef.current, prev.mode);
-      const nextElapsed = mapCanonicalMsToPlaybackMs(prev.sequence, canonicalMs, externalMode);
-      elapsedRef.current = nextElapsed;
-      lastTsRef.current = null;
-      return { ...prev, mode: externalMode, elapsedMs: nextElapsed };
-    });
+    pendingModeRef.current = externalMode;
+    setPendingMode((prev) => (prev === externalMode ? prev : externalMode));
   }, [externalMode]);
 
   // Visibility suspension so switching browser tabs pauses cleanly
@@ -2857,7 +3020,7 @@ export function useSkillCutsceneController(
     };
   }, []);
 
-  // Playback rAF loop (session token + elapsedRef prevent duplicate timers & stale callbacks)
+  // Shared Presentation Clock rAF loop (applies effectiveSpeed EXACTLY ONCE)
   useEffect(() => {
     if (!active || !active.isPlaying || active.isPaused || externalPaused) {
       stopRaf();
@@ -2890,8 +3053,27 @@ export function useSkillCutsceneController(
         return;
       }
 
+      const prevMs = elapsedRef.current;
       const totalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
-      const nextMs = elapsedRef.current + deltaMs * cur.speed;
+      const effectiveSpeed = resolveEffectiveAnimationSpeed(cur.mode, cur.speed);
+      const proposedNextMs = prevMs + deltaMs * effectiveSpeed;
+      const nextMs = clampNextMsForCriticalEvents(
+        cur.sequence,
+        prevMs,
+        proposedNextMs,
+        cur.mode
+      );
+
+      const triggered = collectTriggeredTimelineEvents(
+        cur.sequence,
+        prevMs,
+        Math.min(totalMs, nextMs),
+        cur.mode
+      );
+      if (triggered.length > 0) {
+        globalCallbacksRef.current.onCriticalEvent?.(triggered, cur);
+      }
+
       if (nextMs >= totalMs) {
         completedRef.current = true;
         elapsedRef.current = totalMs;
@@ -2899,6 +3081,8 @@ export function useSkillCutsceneController(
         const doneSnapshot: ActiveSkillCutsceneState = {
           ...cur,
           elapsedMs: totalMs,
+          effectiveSpeed,
+          isSpeedLimited: cur.mode === 'quick' && cur.speed === 2,
           isPlaying: false,
           isPaused: false,
         };
@@ -2945,7 +3129,10 @@ export function useSkillCutsceneController(
         onCancel: req.onCancel,
       };
       const initialSpeed = req.initialSpeed ?? externalSpeed ?? 1;
-      const initialMode = req.initialMode ?? externalMode ?? activeRef.current?.mode ?? 'normal';
+      const initialMode = req.initialMode ?? pendingModeRef.current ?? externalMode ?? 'normal';
+      pendingModeRef.current = initialMode;
+      setPendingMode(initialMode);
+      const profile = resolveAnimationPlaybackProfile(initialMode, initialSpeed);
       setActive({
         sequence: req.sequence,
         actionId: req.actionId ?? `preview_${token}`,
@@ -2957,6 +3144,8 @@ export function useSkillCutsceneController(
         isPaused: Boolean(req.startPaused),
         speed: initialSpeed,
         mode: initialMode,
+        effectiveSpeed: profile.effectiveSpeed,
+        isSpeedLimited: profile.isSpeedLimited,
       });
     },
     [externalMode, externalSpeed, stopRaf]
@@ -2973,7 +3162,9 @@ export function useSkillCutsceneController(
     elapsedRef.current = 0;
     completedRef.current = false;
     const currentSpeed = prev?.speed ?? req?.initialSpeed ?? externalSpeed ?? 1;
-    const currentMode = prev?.mode ?? req?.initialMode ?? externalMode ?? 'normal';
+    // R9: Replay is a new animation sequence, so it adopts any pending Normal/Quick change
+    const nextMode = pendingModeRef.current ?? prev?.mode ?? req?.initialMode ?? externalMode ?? 'normal';
+    const profile = resolveAnimationPlaybackProfile(nextMode, currentSpeed);
     const seq = prev?.sequence ?? req!.sequence;
     requestCallbacksRef.current = {
       token,
@@ -2990,7 +3181,9 @@ export function useSkillCutsceneController(
       isPlaying: true,
       isPaused: false,
       speed: currentSpeed,
-      mode: currentMode,
+      mode: nextMode,
+      effectiveSpeed: profile.effectiveSpeed,
+      isSpeedLimited: profile.isSpeedLimited,
     });
   }, [externalMode, externalSpeed, stopRaf]);
 
@@ -3013,19 +3206,24 @@ export function useSkillCutsceneController(
     });
   }, []);
 
+  // R9: Speed changes apply live without restarting the animation
   const setSpeed = useCallback((speed: BattleSpeedMode) => {
-    setActive((prev) => (prev ? { ...prev, speed } : prev));
+    setActive((prev) => {
+      if (!prev) return prev;
+      const profile = resolveAnimationPlaybackProfile(prev.mode, speed);
+      return {
+        ...prev,
+        speed,
+        effectiveSpeed: profile.effectiveSpeed,
+        isSpeedLimited: profile.isSpeedLimited,
+      };
+    });
   }, []);
 
+  // R9: Normal/Quick changes apply to the NEXT animation sequence (never interrupting mid-play)
   const setMode = useCallback((mode: CinematicPlaybackMode) => {
-    lastTsRef.current = null;
-    setActive((prev) => {
-      if (!prev || prev.mode === mode) return prev;
-      const canonicalMs = mapPlaybackMsToCanonicalMs(prev.sequence, elapsedRef.current, prev.mode);
-      const nextElapsed = mapCanonicalMsToPlaybackMs(prev.sequence, canonicalMs, mode);
-      elapsedRef.current = nextElapsed;
-      return { ...prev, mode, elapsedMs: nextElapsed };
-    });
+    pendingModeRef.current = mode;
+    setPendingMode((prev) => (prev === mode ? prev : mode));
   }, []);
 
   const seek = useCallback((ms: number) => {
@@ -3072,6 +3270,7 @@ export function useSkillCutsceneController(
 
   return {
     active,
+    pendingMode,
     start,
     replay,
     setPaused,

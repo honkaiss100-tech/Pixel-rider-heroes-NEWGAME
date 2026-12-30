@@ -2653,11 +2653,16 @@ export default function RiderDetailsScreen({
             previewTag: t.skillPreviewReadOnlyLabel,
             modeNormal: t.skillPreviewModeNormal,
             modeQuick: t.skillPreviewModeQuick,
+            speedLimitedHint: t.skillPreviewSpeedLimitedHint,
+            nextModePrefix: t.skillPreviewNextModePrefix,
           }}
+          pendingMode={skillPreviewCtrl.pendingMode}
           onReplay={() => skillPreviewCtrl.replay()}
           onTogglePause={() => skillPreviewCtrl.togglePause()}
           onToggleMode={() =>
-            skillPreviewCtrl.setMode(skillPreviewCtrl.active?.mode === 'quick' ? 'normal' : 'quick')
+            skillPreviewCtrl.setMode(
+              skillPreviewCtrl.pendingMode === 'quick' ? 'normal' : 'quick'
+            )
           }
           onToggleSpeed={() =>
             skillPreviewCtrl.setSpeed(skillPreviewCtrl.active?.speed === 1 ? 2 : 1)

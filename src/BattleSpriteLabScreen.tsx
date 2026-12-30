@@ -37,6 +37,7 @@ import {
   getSequencePlaybackDurationMs,
   mapCanonicalMsToPlaybackMs,
   resolveCinematicCameraTransform,
+  resolveEffectiveAnimationSpeed,
   sampleSkillAnimationForMode,
   useSkillCutsceneController,
 } from './skillAnimation';
@@ -85,7 +86,6 @@ export default function BattleSpriteLabScreen({
 
   const activeSequence: SkillAnimationSequence =
     KUUGA_SKILL_ANIMATION_CONFIG.sequences[animSeqKey];
-  const totalPlaybackDurationMs = getSequencePlaybackDurationMs(activeSequence, animMode);
 
   const cutsceneCtrl = useSkillCutsceneController({
     externalSpeed: animSpeed,
@@ -93,6 +93,12 @@ export default function BattleSpriteLabScreen({
   });
 
   const activeCutscene = cutsceneCtrl.active;
+  const effectiveLabMode: CinematicPlaybackMode =
+    activeCutscene && activeCutscene.sequence.id === activeSequence.id
+      ? activeCutscene.mode
+      : animMode;
+  const effectiveLabSpeed = resolveEffectiveAnimationSpeed(effectiveLabMode, animSpeed);
+  const totalPlaybackDurationMs = getSequencePlaybackDurationMs(activeSequence, effectiveLabMode);
   const animElapsedMs =
     activeCutscene && activeCutscene.sequence.id === activeSequence.id
       ? activeCutscene.elapsedMs
@@ -177,7 +183,10 @@ export default function BattleSpriteLabScreen({
     setPassiveStackCount(nextStack);
     setPassiveTriggerToken((t) => t + 1);
     setPassivePreviewActive(true);
-    const durMs = Math.round(KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs / animSpeed);
+    const effectivePassiveSpeed = resolveEffectiveAnimationSpeed(animMode, animSpeed);
+    const durMs = Math.round(
+      KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs / effectivePassiveSpeed
+    );
     passiveTimerRef.current = window.setTimeout(() => {
       passiveTimerRef.current = null;
       setPassivePreviewActive(false);
@@ -185,8 +194,8 @@ export default function BattleSpriteLabScreen({
   }, [animSpeed, clearPassivePreview, passiveStackCount]);
 
   const sampledKuuga = useMemo(
-    () => sampleSkillAnimationForMode(activeSequence, animElapsedMs, animMode),
-    [activeSequence, animElapsedMs, animMode]
+    () => sampleSkillAnimationForMode(activeSequence, animElapsedMs, effectiveLabMode),
+    [activeSequence, animElapsedMs, effectiveLabMode]
   );
 
   const kuugaSheetOverride = useMemo(
@@ -487,6 +496,13 @@ export default function BattleSpriteLabScreen({
                 type="button"
                 onClick={() => setAnimMode((m) => (m === 'quick' ? 'normal' : 'quick'))}
                 aria-pressed={animMode === 'quick'}
+                title={
+                  animPlaying
+                    ? 'Applies to the next animation sequence'
+                    : animMode === 'quick'
+                      ? 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.'
+                      : 'Switch between full Normal and condensed Quick presentation'
+                }
                 className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
                   animMode === 'quick'
                     ? 'border-[#D4B477] bg-[#A81C20] text-[#FAF5E8]'
@@ -494,18 +510,28 @@ export default function BattleSpriteLabScreen({
                 }`}
               >
                 {animMode === 'quick' ? 'QUICK' : 'NORMAL'}
+                {activeCutscene && animPlaying && activeCutscene.mode !== animMode
+                  ? ' (NEXT)'
+                  : ''}
               </button>
               <button
                 type="button"
                 onClick={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
                 aria-pressed={animSpeed === 2}
+                title={
+                  animMode === 'quick' && animSpeed === 2
+                    ? 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.'
+                    : 'Toggle playback speed (×1 / ×2)'
+                }
                 className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
                   animSpeed === 2
                     ? 'border-[#45D9FF] bg-[#45D9FF] text-[#0C0E12]'
                     : 'border-[#303642] bg-[#0C0E12] text-[#45D9FF]'
                 }`}
               >
-                SPEED ×{animSpeed}
+                {animMode === 'quick' && animSpeed === 2
+                  ? 'SPEED ×2 (1.25×)'
+                  : `SPEED ×${animSpeed}`}
               </button>
             </div>
           </div>
@@ -521,6 +547,7 @@ export default function BattleSpriteLabScreen({
                 showBurnApplied={animSeqKey === 'activeSkill' && simulateBurnApplied}
                 showMinimalControls={true}
                 layout="contained"
+                pendingMode={animMode}
                 onTogglePause={() => cutsceneCtrl.togglePause()}
                 onToggleMode={() => setAnimMode((m) => (m === 'quick' ? 'normal' : 'quick'))}
                 onToggleSpeed={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
@@ -563,7 +590,17 @@ export default function BattleSpriteLabScreen({
                 className={`relative mx-auto flex min-h-[320px] w-full items-end justify-center overflow-hidden border border-[#303642] px-6 pt-16 pb-10 ${
                   showChecker ? 'sprite-lab-checker' : 'bg-[#0C0E12]'
                 } ${shakeClass} ${animPaused ? 'battle-anim-paused' : ''}`}
-                data-playback-mode={animMode}
+                data-playback-mode={activeCutscene?.mode ?? animMode}
+                data-pending-mode={animMode}
+                data-effective-speed={resolveEffectiveAnimationSpeed(
+                  activeCutscene?.mode ?? animMode,
+                  animSpeed
+                ).toFixed(2)}
+                data-speed-limited={
+                  (activeCutscene?.mode ?? animMode) === 'quick' && animSpeed === 2
+                    ? 'true'
+                    : 'false'
+                }
                 data-camera-shot={resolvedCam.shotType}
               >
                 {sampledKuuga.camera.dimOpacity > 0.01 && (
@@ -808,7 +845,7 @@ export default function BattleSpriteLabScreen({
                     secondaryColor={activeSequence.cutIn.secondaryColor}
                     palette={activeSequence.cutIn.palette}
                     eyeFocus={activeSequence.cutIn.eyeFocus}
-                    mode={animMode}
+                    mode={effectiveLabMode}
                     phase={sampledKuuga.cutInPhase}
                     phaseProgress={sampledKuuga.cutInPhaseProgress}
                     visible={true}
@@ -830,7 +867,7 @@ export default function BattleSpriteLabScreen({
                   {activeSequence.skillName.toUpperCase()}
                 </span>
                 <span className="tabular-nums text-[#E8E9ED]">
-                  {Math.round(animElapsedMs)}ms / {totalPlaybackDurationMs}ms ({(totalPlaybackDurationMs / 1000).toFixed(2)}s · {animMode.toUpperCase()})
+                  {Math.round(animElapsedMs)}ms / {totalPlaybackDurationMs}ms ({(totalPlaybackDurationMs / effectiveLabSpeed / 1000).toFixed(2)}s real · {effectiveLabMode.toUpperCase()} {effectiveLabSpeed.toFixed(2)}×)
                 </span>
                 <span className="text-[#9299A6]">·</span>
                 <span className="tabular-nums text-[#45D9FF]">

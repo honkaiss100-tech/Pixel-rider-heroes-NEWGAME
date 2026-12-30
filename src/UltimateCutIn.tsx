@@ -17,6 +17,7 @@ import {
   buildSpriteSheetFrameOverride,
   getRiderSkillAnimationConfig,
   getSequencePlaybackDurationMs,
+  resolveAnimationPlaybackProfile,
   resolveCinematicCameraTransform,
   resolveCutInPhase,
   resolveSkillPresentation,
@@ -57,6 +58,8 @@ export interface SkillCutsceneLabels {
   readonly previewTag?: string;
   readonly modeNormal?: string;
   readonly modeQuick?: string;
+  readonly speedLimitedHint?: string;
+  readonly nextModePrefix?: string;
 }
 
 // =============================================================================
@@ -1331,6 +1334,8 @@ export interface SkillCutsceneStageProps {
   labels?: SkillCutsceneLabels;
   /** R8: Reduced-flash mode softens high-contrast impact frames (also honors prefers-reduced-motion). */
   reducedFlash?: boolean;
+  /** R9: Queued presentation mode that applies to the NEXT animation sequence. */
+  pendingMode?: CinematicPlaybackMode;
   onReplay?: () => void;
   onTogglePause?: () => void;
   onToggleSpeed?: () => void;
@@ -1458,6 +1463,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   layout = 'overlay',
   assetValidation = DEFAULT_READY_ASSET_VALIDATION,
   labels,
+  pendingMode,
   onReplay,
   onTogglePause,
   onToggleSpeed,
@@ -1465,6 +1471,11 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   onCancel,
 }: SkillCutsceneStageProps) {
   const { sequence, elapsedMs, isPaused, isPlaying, speed, mode, actionId } = cutscene;
+  const playbackProfile = resolveAnimationPlaybackProfile(mode, speed);
+  const effectiveSpeed = cutscene.effectiveSpeed ?? playbackProfile.effectiveSpeed;
+  const isSpeedLimited = cutscene.isSpeedLimited ?? playbackProfile.isSpeedLimited;
+  const queuedMode = pendingMode ?? mode;
+  const hasQueuedModeChange = queuedMode !== mode;
   const stageRef = useRef<HTMLElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 960,
@@ -1602,9 +1613,12 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
       data-cutscene-mode={isFullscreen ? 'fullscreen' : sequence.cutsceneMode}
       data-presentation-tier={presentation.tier}
       data-playback-mode={mode}
+      data-pending-mode={queuedMode}
       data-camera-shot={resolvedCamera.shotType}
       data-shot-id={sampled.shotId ?? undefined}
       data-speed={speed}
+      data-effective-speed={effectiveSpeed.toFixed(2)}
+      data-speed-limited={isSpeedLimited ? 'true' : 'false'}
       data-vfx-quality={vfxQuality.tier}
       data-asset-status={assetValidation.status}
       aria-label={`${sequence.skillName} preview`}
@@ -1866,7 +1880,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                 <div
                   key={`passive_stack_${passiveDemoStacks}`}
                   className="kuuga-passive-preview-emblem"
-                  style={{ animationDuration: `${Math.round(260 / speed)}ms` }}
+                  style={{ animationDuration: `${Math.round(260 / effectiveSpeed)}ms` }}
                   aria-hidden="true"
                 >
                   <div className="kuuga-passive-preview-emblem-title font-pixel">
@@ -1987,21 +2001,50 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
             <button
               type="button"
               onClick={onToggleMode}
-              className={`skill-cutscene-ctrl-btn ${mode === 'quick' ? 'is-mode-quick' : ''}`}
-              aria-label={`Mode ${mode === 'quick' ? quickLabel : normalLabel}`}
-              aria-pressed={mode === 'quick'}
+              className={`skill-cutscene-ctrl-btn ${queuedMode === 'quick' ? 'is-mode-quick' : ''}`}
+              aria-label={`Mode ${mode === 'quick' ? quickLabel : normalLabel}${
+                hasQueuedModeChange
+                  ? ` (${labels?.nextModePrefix ?? 'NEXT'}: ${queuedMode === 'quick' ? quickLabel : normalLabel})`
+                  : ''
+              }`}
+              aria-pressed={queuedMode === 'quick'}
+              title={
+                hasQueuedModeChange
+                  ? `${labels?.nextModePrefix ?? 'NEXT'}: ${queuedMode === 'quick' ? quickLabel : normalLabel} — applies on next animation sequence`
+                  : queuedMode === 'quick'
+                    ? labels?.speedLimitedHint ??
+                      'Quick Mode uses a 1.25× cinematic speed limiter when ×2 is enabled.'
+                    : 'Normal/Quick changes apply to the next animation sequence.'
+              }
             >
               {mode === 'quick' ? quickLabel : normalLabel}
+              {hasQueuedModeChange && (
+                <span className="ml-1 text-[#FFC857]">
+                  → {queuedMode === 'quick' ? quickLabel : normalLabel}
+                </span>
+              )}
             </button>
           )}
           {onToggleSpeed && (
             <button
               type="button"
               onClick={onToggleSpeed}
-              className="skill-cutscene-ctrl-btn"
-              aria-label={`Speed ${speed}x`}
+              className={`skill-cutscene-ctrl-btn ${isSpeedLimited ? 'is-highlight' : ''}`}
+              aria-label={
+                isSpeedLimited
+                  ? `Speed ${speed}x (${effectiveSpeed}x cinematic limiter)`
+                  : `Speed ${speed}x`
+              }
+              title={
+                isSpeedLimited
+                  ? labels?.speedLimitedHint ??
+                    'Quick Mode uses a 1.25× cinematic speed limiter when ×2 is enabled.'
+                  : mode === 'quick'
+                    ? 'Quick Mode limits ×2 speed to 1.25× to protect cinematic readability.'
+                    : 'Toggle playback speed (×1 / ×2)'
+              }
             >
-              ×{speed}
+              {isSpeedLimited ? `×${speed} (${effectiveSpeed}×)` : `×${speed}`}
             </button>
           )}
           {onTogglePause && !isComplete && (

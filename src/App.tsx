@@ -18,18 +18,29 @@ import DungeonSelectScreen from './modes/DungeonSelectScreen';
 import DungeonDetailScreen from './modes/DungeonDetailScreen';
 import type { ResourceDungeonId } from './progression/equipmentDatabase';
 import {
+  RESOURCE_DUNGEON_ORDER,
+  unlockDungeonEasyFromAdventure,
+} from './progression/equipmentFarming';
+import { BURNING_CHURCH_STAGE } from './battleData';
+import {
+  RIDER_SAVE_STORAGE_KEY,
   STARTER_RIDER_ID,
+  createDefaultStarterRoster,
   createDevAllRidersRoster,
   loadPlayerRoster,
   savePlayerRoster,
 } from './riderDatabase';
 import type { PlayerRosterSaveData } from './riderDatabase';
 import {
+  PLAYER_INVENTORY_STORAGE_KEY,
+  createEmptyInventory,
   loadPlayerInventory,
   savePlayerInventory,
 } from './progression/itemDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
 import {
+  TEAM_FORMATION_STORAGE_KEY,
+  createDefaultTeamFormationState,
   loadTeamFormationState,
   saveTeamFormationState,
 } from './teamFormation';
@@ -39,6 +50,9 @@ import type {
   TeamFormationMode,
   TeamFormationState,
 } from './teamFormation';
+import { loadHomePreferences, saveHomePreferences } from './homeData';
+import type { HomePreferences, VisualQuality } from './homeData';
+import { useLanguage } from './i18n';
 
 type Screen =
   | 'title'
@@ -52,141 +66,642 @@ type Screen =
   | 'dungeons'
   | 'dungeonDetail';
 
-interface CoverFrame {
-  width: number;
-  height: number;
-  left: number;
-  top: number;
+interface SkylineBuilding {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  antenna?: number;
+  roofStep?: { dx: number; w: number; h: number };
+  windows?: boolean;
 }
 
-interface FloatingCrystal {
+const GAME_ICON_SRC = '/assets/aistudio/IMG_2827_68b68638.png';
+const TITLE_LOGO_SRC = '/assets/aistudio/IMG_3613_b42a27a0.png';
+const TITLE_LOGO_W = 1344;
+const TITLE_LOGO_H = 756;
+// Exact opaque bounding box of IMG_3613_b42a27a0.png (114..1229, 203..520) with 2px safety pad
+const TITLE_LOGO_CROP_X = 112;
+const TITLE_LOGO_CROP_Y = 201;
+const TITLE_LOGO_CROP_W = 1120;
+const TITLE_LOGO_CROP_H = 322;
+
+const TITLE_HERO_SRC = '/assets/kuuga_mighty_transparent.png';
+const TITLE_HERO_W = 690;
+const TITLE_HERO_H = 1118;
+
+// Total start transition <= 800ms (220ms press flash + 380ms fade = 600ms)
+const START_SPARK_MS = 220;
+const FADE_DURATION_MS = 380;
+const RETURN_FADE_DURATION_MS = 280;
+
+// T2 Opening Timeline:
+// 0–400ms pixel opening | 400–900ms hero reveal | 900–1400ms logo reveal | 1400–1800ms golden shine | 1800ms+ PRESS START
+const OPENING_DURATION_MS = 1800;
+
+interface LogoSparkle {
   id: number;
   left: string;
   top: string;
-  width: number;
-  height: number;
+  size: number;
   delay: string;
-  duration: string;
+  color: string;
 }
 
-interface AmbientParticle {
+// 5 restrained crisp pixel diamond sparkles along logo bevels during 1400–1800ms shine
+const LOGO_SPARKLES: readonly LogoSparkle[] = [
+  { id: 1, left: '22%', top: '8%', size: 12, delay: '1420ms', color: '#FFF4C2' },
+  { id: 2, left: '61%', top: '12%', size: 10, delay: '1470ms', color: '#FFD970' },
+  { id: 3, left: '12%', top: '62%', size: 11, delay: '1510ms', color: '#FFF4C2' },
+  { id: 4, left: '49%', top: '74%', size: 10, delay: '1555ms', color: '#FFD970' },
+  { id: 5, left: '89%', top: '48%', size: 13, delay: '1595ms', color: '#FFF4C2' },
+];
+
+type OpeningPhase = 'playing' | 'complete';
+type TitleView = 'start' | 'entering-menu' | 'menu';
+type TitleMenuOptionId = 'continue' | 'new_game' | 'settings' | 'back';
+type TitleModalState = null | { kind: 'confirm-new-game' } | { kind: 'settings' };
+
+export interface SaveInspectionResult {
+  status: 'missing' | 'valid' | 'corrupted';
+  reason?: string;
+  ownedCount: number;
+  maxLevel: number;
+  gold: number;
+}
+
+const MENU_TRANSITION_MS = 450;
+
+const TITLE_MENU_ITEMS: readonly { id: TitleMenuOptionId; label: string }[] = [
+  { id: 'continue', label: 'CONTINUE' },
+  { id: 'new_game', label: 'NEW GAME' },
+  { id: 'settings', label: 'SETTINGS' },
+  { id: 'back', label: 'BACK' },
+];
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Strictly read-only save validator over the existing localStorage save keys.
+ * Distinguishes missing saves from corrupted saves without ever modifying or deleting data.
+ */
+export function inspectExistingSave(storage?: Pick<Storage, 'getItem'>): SaveInspectionResult {
+  const store =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!store) {
+    return { status: 'missing', ownedCount: 0, maxLevel: 1, gold: 0 };
+  }
+
+  let rawRoster: string | null = null;
+  let rawInventory: string | null = null;
+  let rawTeam: string | null = null;
+
+  try {
+    rawRoster = store.getItem(RIDER_SAVE_STORAGE_KEY);
+    rawInventory = store.getItem(PLAYER_INVENTORY_STORAGE_KEY);
+    rawTeam = store.getItem(TEAM_FORMATION_STORAGE_KEY);
+  } catch {
+    return {
+      status: 'corrupted',
+      reason: 'Unable to read local save storage.',
+      ownedCount: 0,
+      maxLevel: 1,
+      gold: 0,
+    };
+  }
+
+  if (rawRoster === null && rawInventory === null && rawTeam === null) {
+    return { status: 'missing', ownedCount: 0, maxLevel: 1, gold: 0 };
+  }
+
+  let ownedCount = 0;
+  let maxLevel = 1;
+  let gold = 0;
+
+  if (rawRoster !== null) {
+    try {
+      const parsed: unknown = JSON.parse(rawRoster);
+      if (!isPlainRecord(parsed) || !isPlainRecord(parsed.ownedRiders)) {
+        return {
+          status: 'corrupted',
+          reason: 'Roster save data is malformed.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+      const entries = Object.values(parsed.ownedRiders);
+      if (entries.length === 0) {
+        return {
+          status: 'corrupted',
+          reason: 'Roster save data is empty.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+      for (const entry of entries) {
+        if (!isPlainRecord(entry)) {
+          return {
+            status: 'corrupted',
+            reason: 'Roster entry is unreadable.',
+            ownedCount: 0,
+            maxLevel: 1,
+            gold: 0,
+          };
+        }
+        if (entry.ownershipStatus === 'OWNED') {
+          ownedCount += 1;
+        }
+        if (typeof entry.level === 'number' && Number.isFinite(entry.level)) {
+          maxLevel = Math.max(maxLevel, Math.max(1, Math.floor(entry.level)));
+        }
+      }
+      if (ownedCount === 0) {
+        return {
+          status: 'corrupted',
+          reason: 'No valid owned Rider found in save.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+    } catch {
+      return {
+        status: 'corrupted',
+        reason: 'Roster save data failed to parse.',
+        ownedCount: 0,
+        maxLevel: 1,
+        gold: 0,
+      };
+    }
+  }
+
+  if (rawInventory !== null) {
+    try {
+      const parsed: unknown = JSON.parse(rawInventory);
+      if (!isPlainRecord(parsed)) {
+        return {
+          status: 'corrupted',
+          reason: 'Inventory save data is malformed.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+      if (
+        parsed.gold !== undefined &&
+        (typeof parsed.gold !== 'number' || !Number.isFinite(parsed.gold) || parsed.gold < 0)
+      ) {
+        return {
+          status: 'corrupted',
+          reason: 'Inventory currency data is corrupted.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+      if (parsed.items !== undefined && !isPlainRecord(parsed.items)) {
+        return {
+          status: 'corrupted',
+          reason: 'Inventory items data is corrupted.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+      gold = typeof parsed.gold === 'number' ? Math.floor(parsed.gold) : 0;
+    } catch {
+      return {
+        status: 'corrupted',
+        reason: 'Inventory save data failed to parse.',
+        ownedCount: 0,
+        maxLevel: 1,
+        gold: 0,
+      };
+    }
+  }
+
+  if (rawTeam !== null) {
+    try {
+      const parsed: unknown = JSON.parse(rawTeam);
+      if (!isPlainRecord(parsed) || !Array.isArray(parsed.presets)) {
+        return {
+          status: 'corrupted',
+          reason: 'Team formation save data is malformed.',
+          ownedCount: 0,
+          maxLevel: 1,
+          gold: 0,
+        };
+      }
+    } catch {
+      return {
+        status: 'corrupted',
+        reason: 'Team formation save data failed to parse.',
+        ownedCount: 0,
+        maxLevel: 1,
+        gold: 0,
+      };
+    }
+  }
+
+  return {
+    status: 'valid',
+    ownedCount: ownedCount > 0 ? ownedCount : 1,
+    maxLevel,
+    gold,
+  };
+}
+
+// Module-level session guard so opening plays at most once per app session
+// (never replays when returning from Home/Heroes/Battle or across StrictMode remounts)
+let hasPlayedTitleOpeningThisSession = false;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+// 384x216 (16:9 GBA-era widescreen) layered sunset sky bands — original tokusatsu dusk palette
+const SKY_BANDS: ReadonlyArray<{ y: number; h: number; color: string; next?: string }> = [
+  { y: 0, h: 18, color: '#14101C', next: '#221324' },
+  { y: 18, h: 20, color: '#221324', next: '#3B1626' },
+  { y: 38, h: 22, color: '#3B1626', next: '#5C1B28' },
+  { y: 60, h: 20, color: '#5C1B28', next: '#822425' },
+  { y: 80, h: 18, color: '#822425', next: '#A83422' },
+  { y: 98, h: 16, color: '#A83422', next: '#CA5624' },
+  { y: 114, h: 14, color: '#CA5624', next: '#E37E29' },
+  { y: 128, h: 14, color: '#E37E29', next: '#F2A93B' },
+  { y: 142, h: 14, color: '#F2A93B', next: '#FAD062' },
+  { y: 156, h: 38, color: '#FAD062' },
+];
+
+// Minimal floating pixel sparkles in open dusk sky (active only after T2 opening completes)
+const AMBIENT_MOTES: ReadonlyArray<{
   id: number;
   left: string;
   top: string;
   size: number;
   color: string;
-  delay: string;
   duration: string;
-  desktopOnly: boolean;
+  delay: string;
+}> = [
+  { id: 1, left: '14%', top: '62%', size: 3, color: '#FFE08A', duration: '11s', delay: '0s' },
+  { id: 2, left: '34%', top: '54%', size: 2, color: '#FFD166', duration: '13s', delay: '-4s' },
+  { id: 3, left: '52%', top: '44%', size: 3, color: '#FFF2B8', duration: '12s', delay: '-7s' },
+  { id: 4, left: '62%', top: '68%', size: 2, color: '#FFC857', duration: '10s', delay: '-2s' },
+  { id: 5, left: '72%', top: '32%', size: 2, color: '#FFE08A', duration: '14s', delay: '-9s' },
+  { id: 6, left: '91%', top: '48%', size: 3, color: '#FFD166', duration: '11.5s', delay: '-5.5s' },
+];
+
+// Stratified pixel sunset clouds (plum top shadow + warm gold rim underside)
+// Upper cirrus strip drifts slowly (44s seamless loop); mid cloud strip drifts gently (36s seamless loop)
+const UPPER_CLOUDS: ReadonlyArray<{
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  shadow: string;
+  rim: string;
+}> = [
+  { x: 18, y: 42, w: 74, h: 5, shadow: '#4B1D2C', rim: '#D97B30' },
+  { x: 30, y: 39, w: 42, h: 3, shadow: '#3D1726', rim: '#E89B42' },
+  { x: 214, y: 48, w: 68, h: 5, shadow: '#561C29', rim: '#DE7F32' },
+  { x: 226, y: 45, w: 38, h: 3, shadow: '#411624', rim: '#F0AE4A' },
+];
+
+const MID_CLOUDS: ReadonlyArray<{
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  shadow: string;
+  rim: string;
+}> = [
+  { x: 56, y: 92, w: 48, h: 3, shadow: '#963024', rim: '#F7C259' },
+  { x: 124, y: 66, w: 58, h: 4, shadow: '#6E2228', rim: '#EA8D32' },
+  { x: 136, y: 63, w: 30, h: 3, shadow: '#541B25', rim: '#F2B249' },
+  { x: 190, y: 88, w: 54, h: 3, shadow: '#8C2C24', rim: '#FAD06A' },
+  { x: 306, y: 74, w: 64, h: 4, shadow: '#7D2826', rim: '#F5BA4E' },
+  { x: 320, y: 71, w: 34, h: 3, shadow: '#612026', rim: '#FFD673' },
+];
+
+// Stepped pixel sun halo/disc rings positioned behind Kuuga's silhouette for golden backlighting
+const SUN_CX = 286;
+const SUN_CY = 126;
+
+function makePixelDiscRows(cx: number, cy: number, radius: number): Array<{ x: number; y: number; w: number }> {
+  const rows: Array<{ x: number; y: number; w: number }> = [];
+  for (let dy = -radius; dy <= radius; dy += 2) {
+    const inside = radius * radius - dy * dy;
+    if (inside < 0) continue;
+    const halfW = Math.floor(Math.sqrt(inside) / 2) * 2;
+    if (halfW > 0) {
+      rows.push({ x: cx - halfW, y: cy + dy, w: halfW * 2 });
+    }
+  }
+  return rows;
 }
 
-interface SparkBurstItem {
-  id: number;
-  x0: string;
-  y0: string;
-  x1: string;
-  y1: string;
-  color: string;
+const SUN_HALO_OUTER = makePixelDiscRows(SUN_CX, SUN_CY, 58);
+const SUN_HALO_MID = makePixelDiscRows(SUN_CX, SUN_CY, 40);
+const SUN_DISC_CORE = makePixelDiscRows(SUN_CX, SUN_CY, 26);
+
+// Distant hazy skyline layer (overscanned left/right for seamless ±5px parallax)
+const FAR_BUILDINGS: readonly SkylineBuilding[] = [
+  { x: -24, y: 138, w: 22, h: 58 },
+  { x: -2, y: 144, w: 20, h: 52 },
+  { x: 18, y: 128, w: 24, h: 68, roofStep: { dx: 6, w: 12, h: 5 } },
+  { x: 42, y: 140, w: 18, h: 56 },
+  { x: 60, y: 118, w: 22, h: 78, antenna: 10 },
+  { x: 82, y: 134, w: 26, h: 62 },
+  { x: 108, y: 146, w: 20, h: 50 },
+  { x: 128, y: 122, w: 24, h: 74, roofStep: { dx: 4, w: 16, h: 4 } },
+  { x: 152, y: 138, w: 18, h: 58 },
+  { x: 170, y: 126, w: 26, h: 70, antenna: 12 },
+  { x: 196, y: 140, w: 22, h: 56 },
+  { x: 218, y: 116, w: 28, h: 80, roofStep: { dx: 7, w: 14, h: 6 } },
+  { x: 246, y: 136, w: 20, h: 60 },
+  { x: 266, y: 148, w: 18, h: 48 },
+  { x: 284, y: 138, w: 20, h: 58 },
+  { x: 304, y: 120, w: 26, h: 76, antenna: 14 },
+  { x: 330, y: 132, w: 22, h: 64 },
+  { x: 352, y: 114, w: 24, h: 82, roofStep: { dx: 5, w: 14, h: 5 } },
+  { x: 376, y: 136, w: 32, h: 60 },
+];
+
+// Mid-ground metropolitan skyscrapers (overscanned left/right for seamless ±9px parallax)
+const MID_BUILDINGS: readonly SkylineBuilding[] = [
+  { x: -26, y: 148, w: 24, h: 50, windows: true },
+  { x: -2, y: 152, w: 28, h: 46, windows: true },
+  { x: 26, y: 136, w: 24, h: 62, roofStep: { dx: 4, w: 14, h: 4 }, windows: true },
+  { x: 50, y: 158, w: 22, h: 40 },
+  { x: 72, y: 140, w: 30, h: 58, antenna: 12, windows: true },
+  { x: 102, y: 150, w: 24, h: 48, windows: true },
+  { x: 126, y: 162, w: 26, h: 36 },
+  { x: 152, y: 138, w: 26, h: 60, roofStep: { dx: 6, w: 14, h: 5 }, windows: true },
+  { x: 178, y: 154, w: 22, h: 44, windows: true },
+  { x: 200, y: 144, w: 28, h: 54, windows: true },
+  { x: 228, y: 160, w: 20, h: 38 },
+  { x: 248, y: 150, w: 22, h: 48, windows: true },
+  { x: 270, y: 164, w: 24, h: 34 },
+  { x: 294, y: 146, w: 24, h: 52, roofStep: { dx: 5, w: 14, h: 4 }, windows: true },
+  { x: 318, y: 134, w: 30, h: 64, antenna: 16, windows: true },
+  { x: 348, y: 148, w: 22, h: 50, windows: true },
+  { x: 370, y: 140, w: 40, h: 58, windows: true },
+];
+
+// Foreground framing buildings anchoring left & right edges beneath sunset (stationary camera anchor)
+const NEAR_BUILDINGS: readonly SkylineBuilding[] = [
+  { x: -2, y: 164, w: 34, h: 34, roofStep: { dx: 6, w: 16, h: 4 }, windows: true },
+  { x: 32, y: 176, w: 26, h: 22 },
+  { x: 108, y: 180, w: 30, h: 18 },
+  { x: 196, y: 178, w: 28, h: 20 },
+  { x: 286, y: 174, w: 32, h: 24 },
+  { x: 318, y: 166, w: 36, h: 32, windows: true },
+  { x: 354, y: 158, w: 34, h: 40, roofStep: { dx: 8, w: 18, h: 5 }, windows: true },
+];
+
+function buildLitWindows(
+  buildings: readonly SkylineBuilding[],
+  seedOffset: number,
+  colorPrimary: string,
+  colorSecondary: string
+): Array<{ x: number; y: number; color: string }> {
+  const result: Array<{ x: number; y: number; color: string }> = [];
+  buildings.forEach((b, bi) => {
+    if (!b.windows) return;
+    const cols = Math.floor((b.w - 6) / 5);
+    const rows = Math.floor((b.h - 10) / 6);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const hash = (bi * 31 + r * 17 + c * 13 + seedOffset) % 19;
+        if (hash === 0 || hash === 5 || hash === 11) {
+          result.push({
+            x: b.x + 4 + c * 5,
+            y: b.y + 5 + r * 6,
+            color: hash === 11 ? colorSecondary : colorPrimary,
+          });
+        }
+      }
+    }
+  });
+  return result;
 }
 
-const GAME_ICON_SRC = '/assets/aistudio/IMG_2827_68b68638.png';
-const TITLE_ARTWORK_SRC = '/assets/aistudio/IMG_2877_1c0dd6e3.png';
-const TITLE_ARTWORK_WIDTH = 1344;
-const TITLE_ARTWORK_HEIGHT = 756;
-const TITLE_ARTWORK_RATIO = TITLE_ARTWORK_WIDTH / TITLE_ARTWORK_HEIGHT;
-// Keep the bottom crop below the PRESS START pixel highlight (ends at 95.7% height)
-const MAX_BOTTOM_CROP_RATIO = 0.036;
+const MID_WINDOWS = buildLitWindows(MID_BUILDINGS, 7, '#F5B041', '#D96B27');
+const NEAR_WINDOWS = buildLitWindows(NEAR_BUILDINGS, 23, '#FFD166', '#E07A2F');
 
-// Total start transition <= 800ms (220ms sparkle highlight + 380ms fade = 600ms)
-const START_SPARK_MS = 220;
-const FADE_DURATION_MS = 380;
-const RETURN_FADE_DURATION_MS = 280;
+// Alternating crisp 2x2 pixel dither dots along each sky band transition
+const SKY_DITHER_X: readonly number[] = Array.from({ length: 96 }, (_, i) => i * 4);
 
-// Exact SVG polygons inside the 1344x756 title artwork
-const LEFT_EYE_POINTS = '406,248 424,248 442,260 448,273 434,276 414,268 405,257';
-const RIGHT_EYE_POINTS = '488,226 514,226 526,238 522,256 508,270 484,274 474,266 475,246';
-const LOGO_CLIP_POINTS =
-  '340,582 398,524 470,522 478,489 980,489 940,522 894,552 872,652 830,644 776,596 736,608 694,658 652,608 606,612 536,582';
+function SunsetCityBackdrop() {
+  return (
+    <svg
+      className="t1-skyline-svg"
+      viewBox="0 0 384 216"
+      preserveAspectRatio="xMidYMax slice"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      {/* 1. Stepped dusk-to-gold sky bands with 2x2 Bayer pixel dithering */}
+      {SKY_BANDS.map((band) => (
+        <g key={band.y}>
+          <rect x={0} y={band.y} width={384} height={band.h} fill={band.color} />
+          {band.next && (
+            <>
+              {SKY_DITHER_X.map((dx) => (
+                <rect
+                  key={`a-${band.y}-${dx}`}
+                  x={dx}
+                  y={band.y + band.h - 2}
+                  width={2}
+                  height={2}
+                  fill={band.next}
+                />
+              ))}
+              {SKY_DITHER_X.map((dx) => (
+                <rect
+                  key={`b-${band.y}-${dx}`}
+                  x={dx + 2}
+                  y={band.y + band.h}
+                  width={2}
+                  height={2}
+                  fill={band.color}
+                />
+              ))}
+            </>
+          )}
+        </g>
+      ))}
 
-// 4 small purple pixel crystals placed in open sky zones (clear of Riders, logo, and PRESS START)
-const FLOATING_CRYSTALS: readonly FloatingCrystal[] = [
-  { id: 1, left: '5.2%', top: '40%', width: 12, height: 16, delay: '0s', duration: '5.4s' },
-  { id: 2, left: '32.6%', top: '9.2%', width: 10, height: 14, delay: '1.1s', duration: '6.0s' },
-  { id: 3, left: '61.6%', top: '15.5%', width: 12, height: 16, delay: '2.3s', duration: '5.2s' },
-  { id: 4, left: '92.4%', top: '31%', width: 10, height: 14, delay: '3.4s', duration: '5.8s' },
-];
+      {/* 2. Subtle high stars near upper charcoal-plum zenith (gentle ambient twinkle) */}
+      <g className="t3-stars-a">
+        <rect x={44} y={10} width={2} height={2} fill="#F5E6C4" opacity={0.48} />
+        <rect x={238} y={8} width={2} height={2} fill="#FFE8A8" opacity={0.45} />
+        <rect x={360} y={11} width={2} height={2} fill="#F5E6C4" opacity={0.38} />
+      </g>
+      <g className="t3-stars-b">
+        <rect x={156} y={14} width={1} height={1} fill="#F5E6C4" opacity={0.4} />
+        <rect x={312} y={16} width={1} height={1} fill="#F5E6C4" opacity={0.42} />
+      </g>
 
-// 10 core particles (always rendered) + 10 desktop-only particles = 20 max desktop / 10 max mobile
-const AMBIENT_PARTICLES: readonly AmbientParticle[] = [
-  { id: 1, left: '6%', top: '52%', size: 4, color: '#45D9FF', delay: '0.4s', duration: '7.6s', desktopOnly: false },
-  { id: 2, left: '12%', top: '26%', size: 3, color: '#FFC857', delay: '1.6s', duration: '8.2s', desktopOnly: false },
-  { id: 3, left: '23%', top: '76%', size: 4, color: '#C06EFF', delay: '2.8s', duration: '7.0s', desktopOnly: false },
-  { id: 4, left: '36%', top: '18%', size: 3, color: '#F4F7FF', delay: '0.9s', duration: '6.8s', desktopOnly: false },
-  { id: 5, left: '47%', top: '14%', size: 4, color: '#FFC857', delay: '3.5s', duration: '8.0s', desktopOnly: false },
-  { id: 6, left: '63%', top: '24%', size: 3, color: '#45D9FF', delay: '2.1s', duration: '7.4s', desktopOnly: false },
-  { id: 7, left: '78%', top: '16%', size: 4, color: '#C06EFF', delay: '0.7s', duration: '7.8s', desktopOnly: false },
-  { id: 8, left: '89%', top: '42%', size: 3, color: '#FFC857', delay: '3.1s', duration: '8.6s', desktopOnly: false },
-  { id: 9, left: '94%', top: '62%', size: 4, color: '#45D9FF', delay: '1.2s', duration: '7.2s', desktopOnly: false },
-  { id: 10, left: '18%', top: '64%', size: 3, color: '#F4F7FF', delay: '4.0s', duration: '6.6s', desktopOnly: false },
-  { id: 11, left: '4%', top: '16%', size: 3, color: '#C06EFF', delay: '2.4s', duration: '8.4s', desktopOnly: true },
-  { id: 12, left: '9%', top: '82%', size: 5, color: '#FFC857', delay: '1.1s', duration: '7.5s', desktopOnly: true },
-  { id: 13, left: '29%', top: '10%', size: 3, color: '#45D9FF', delay: '4.4s', duration: '7.1s', desktopOnly: true },
-  { id: 14, left: '41%', top: '42%', size: 3, color: '#F4F7FF', delay: '2.9s', duration: '6.9s', desktopOnly: true },
-  { id: 15, left: '54%', top: '10%', size: 4, color: '#FFC857', delay: '1.8s', duration: '8.1s', desktopOnly: true },
-  { id: 16, left: '68%', top: '12%', size: 3, color: '#C06EFF', delay: '3.7s', duration: '7.7s', desktopOnly: true },
-  { id: 17, left: '83%', top: '28%', size: 4, color: '#F4F7FF', delay: '0.5s', duration: '7.3s', desktopOnly: true },
-  { id: 18, left: '91%', top: '18%', size: 3, color: '#45D9FF', delay: '2.6s', duration: '8.3s', desktopOnly: true },
-  { id: 19, left: '96%', top: '82%', size: 5, color: '#C06EFF', delay: '1.4s', duration: '7.9s', desktopOnly: true },
-  { id: 20, left: '72%', top: '78%', size: 3, color: '#FFC857', delay: '4.2s', duration: '6.7s', desktopOnly: true },
-];
+      {/* 3. Subtle slow breathing warm sky gradient tint (36s loop) */}
+      <rect x={0} y={112} width={384} height={82} fill="#FFCC5C" className="t3-sky-breath" />
 
-const START_SPARKS: readonly SparkBurstItem[] = [
-  { id: 1, x0: '-110px', y0: '-12px', x1: '-148px', y1: '-32px', color: '#FFC857' },
-  { id: 2, x0: '-92px', y0: '14px', x1: '-128px', y1: '30px', color: '#45D9FF' },
-  { id: 3, x0: '-38px', y0: '-18px', x1: '-52px', y1: '-42px', color: '#F4F7FF' },
-  { id: 4, x0: '24px', y0: '-18px', x1: '36px', y1: '-42px', color: '#FFC857' },
-  { id: 5, x0: '86px', y0: '-14px', x1: '122px', y1: '-34px', color: '#45D9FF' },
-  { id: 6, x0: '108px', y0: '12px', x1: '146px', y1: '28px', color: '#F4F7FF' },
-  { id: 7, x0: '-12px', y0: '18px', x1: '-18px', y1: '38px', color: '#C06EFF' },
-  { id: 8, x0: '48px', y0: '18px', x1: '66px', y1: '36px', color: '#FFC857' },
-];
+      {/* 4. Seamlessly looping upper & mid pixel sunset clouds (44s / 36s linear loops) */}
+      <g className="t3-clouds-upper">
+        {[0, 384].map((offset) => (
+          <g key={`uc-${offset}`} transform={`translate(${offset}, 0)`}>
+            {UPPER_CLOUDS.map((cloud, idx) => (
+              <g key={idx}>
+                <rect x={cloud.x} y={cloud.y} width={cloud.w} height={cloud.h} fill={cloud.shadow} />
+                <rect x={cloud.x + 2} y={cloud.y + cloud.h - 1} width={cloud.w - 4} height={1} fill={cloud.rim} />
+              </g>
+            ))}
+          </g>
+        ))}
+      </g>
+      <g className="t3-clouds-mid">
+        {[0, 384].map((offset) => (
+          <g key={`mc-${offset}`} transform={`translate(${offset}, 0)`}>
+            {MID_CLOUDS.map((cloud, idx) => (
+              <g key={idx}>
+                <rect x={cloud.x} y={cloud.y} width={cloud.w} height={cloud.h} fill={cloud.shadow} />
+                <rect x={cloud.x + 2} y={cloud.y + cloud.h - 1} width={cloud.w - 4} height={1} fill={cloud.rim} />
+              </g>
+            ))}
+          </g>
+        ))}
+      </g>
 
-function computeCoverFrame(viewportWidth: number, viewportHeight: number): CoverFrame {
-  if (viewportWidth <= 0 || viewportHeight <= 0) {
-    return {
-      width: TITLE_ARTWORK_WIDTH,
-      height: TITLE_ARTWORK_HEIGHT,
-      left: 0,
-      top: 0,
-    };
-  }
+      {/* 5. Stepped pixel setting sun & softly pulsing golden halo (10s ambient lighting loop) */}
+      <g className="t3-sun-halo">
+        <g opacity={0.22}>
+          {SUN_HALO_OUTER.map((row) => (
+            <rect key={`ho-${row.y}`} x={row.x} y={row.y} width={row.w} height={2} fill="#FFD166" />
+          ))}
+        </g>
+        <g opacity={0.32}>
+          {SUN_HALO_MID.map((row) => (
+            <rect key={`hm-${row.y}`} x={row.x} y={row.y} width={row.w} height={2} fill="#FFE28A" />
+          ))}
+        </g>
+      </g>
+      <g>
+        {SUN_DISC_CORE.map((row) => (
+          <rect key={`hc-${row.y}`} x={row.x} y={row.y} width={row.w} height={2} fill="#FFF2B8" />
+        ))}
+      </g>
+      {/* Horizon atmospheric slice stripes across bottom of sun */}
+      <rect x={256} y={138} width={60} height={2} fill="#F5BA4E" opacity={0.55} />
+      <rect x={260} y={144} width={52} height={2} fill="#F2A93B" opacity={0.65} />
 
-  const viewportRatio = viewportWidth / viewportHeight;
-  if (viewportRatio >= TITLE_ARTWORK_RATIO) {
-    // Wider viewport: match width so no side borders remain; clamp bottom crop to preserve PRESS START.
-    const width = viewportWidth;
-    const height = width / TITLE_ARTWORK_RATIO;
-    const overflowY = Math.max(0, height - viewportHeight);
-    const maxBottomCrop = height * MAX_BOTTOM_CROP_RATIO;
-    const bottomCrop = Math.min(overflowY / 2, maxBottomCrop);
-    const topCrop = overflowY - bottomCrop;
-    return {
-      width,
-      height,
-      left: 0,
-      top: -topCrop,
-    };
-  }
+      {/* 6. Far hazy city skyline (gentle 28s parallax sway, overscanned) */}
+      <g className="t3-parallax-far" fill="#5B2029">
+        {FAR_BUILDINGS.map((b, i) => (
+          <g key={`far-${i}`}>
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} />
+            {b.roofStep && (
+              <rect
+                x={b.x + b.roofStep.dx}
+                y={b.y - b.roofStep.h}
+                width={b.roofStep.w}
+                height={b.roofStep.h}
+              />
+            )}
+            {b.antenna && <rect x={b.x + Math.floor(b.w / 2)} y={b.y - b.antenna} width={1} height={b.antenna} />}
+          </g>
+        ))}
+      </g>
 
-  // Narrower viewport (e.g., 4:3 iPad / 3:2 tablet): match height and center horizontally.
-  const height = viewportHeight;
-  const width = height * TITLE_ARTWORK_RATIO;
-  return {
-    width,
-    height,
-    left: (viewportWidth - width) / 2,
-    top: 0,
-  };
+      {/* Subtle warm sunset haze band separating far and mid skyline (11s ambient pulse) */}
+      <rect x={0} y={160} width={384} height={8} fill="#F2A93B" className="t3-horizon-haze" />
+
+      {/* 7. Mid-ground metropolitan skyscrapers (gentle 24s parallax sway, overscanned) */}
+      <g className="t3-parallax-mid">
+        {MID_BUILDINGS.map((b, i) => (
+          <g key={`mid-${i}`}>
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#24131D" />
+            <rect x={b.x} y={b.y} width={b.w} height={1} fill="#D97A2B" opacity={0.55} />
+            {b.roofStep && (
+              <>
+                <rect
+                  x={b.x + b.roofStep.dx}
+                  y={b.y - b.roofStep.h}
+                  width={b.roofStep.w}
+                  height={b.roofStep.h}
+                  fill="#24131D"
+                />
+                <rect
+                  x={b.x + b.roofStep.dx}
+                  y={b.y - b.roofStep.h}
+                  width={b.roofStep.w}
+                  height={1}
+                  fill="#E89238"
+                  opacity={0.6}
+                />
+              </>
+            )}
+            {b.antenna && (
+              <>
+                <rect x={b.x + Math.floor(b.w / 2)} y={b.y - b.antenna} width={1} height={b.antenna} fill="#24131D" />
+                <rect x={b.x + Math.floor(b.w / 2)} y={b.y - b.antenna} width={1} height={1} fill="#EF4444" opacity={0.9} />
+              </>
+            )}
+          </g>
+        ))}
+        {MID_WINDOWS.map((win, i) => (
+          <rect key={`mw-${i}`} x={win.x} y={win.y} width={2} height={3} fill={win.color} opacity={0.78} />
+        ))}
+      </g>
+
+      {/* 8. Elevated transit viaduct line across the lower city (stationary camera anchor) */}
+      <rect x={0} y={176} width={384} height={4} fill="#1A1017" />
+      <rect x={0} y={175} width={384} height={1} fill="#9C4D27" opacity={0.65} />
+      {Array.from({ length: 16 }, (_, i) => (
+        <rect key={`pil-${i}`} x={i * 26 + 8} y={180} width={3} height={16} fill="#180F16" />
+      ))}
+
+      {/* 9. Near charcoal silhouettes framing left/right edges (stationary) */}
+      {NEAR_BUILDINGS.map((b, i) => (
+        <g key={`near-${i}`}>
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#121017" />
+          <rect x={b.x} y={b.y} width={b.w} height={1} fill="#A35D29" opacity={0.6} />
+          {b.roofStep && (
+            <>
+              <rect
+                x={b.x + b.roofStep.dx}
+                y={b.y - b.roofStep.h}
+                width={b.roofStep.w}
+                height={b.roofStep.h}
+                fill="#121017"
+              />
+              <rect
+                x={b.x + b.roofStep.dx}
+                y={b.y - b.roofStep.h}
+                width={b.roofStep.w}
+                height={1}
+                fill="#C47835"
+                opacity={0.7}
+              />
+            </>
+          )}
+        </g>
+      ))}
+      {NEAR_WINDOWS.map((win, i) => (
+        <rect key={`nw-${i}`} x={win.x} y={win.y} width={2} height={3} fill={win.color} opacity={0.9} />
+      ))}
+
+      {/* 10. Rooftop horizon base shadow */}
+      <rect x={0} y={194} width={384} height={22} fill="#0D0B11" />
+      <rect x={0} y={193} width={384} height={1} fill="#5C2B22" opacity={0.85} />
+    </svg>
+  );
 }
 
 function checkIsPortrait(): boolean {
@@ -305,19 +820,49 @@ export default function App() {
   const [isStartActivating, setIsStartActivating] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [isPortrait, setIsPortrait] = useState<boolean>(checkIsPortrait);
-  const [artworkFailed, setArtworkFailed] = useState(false);
-  const [coverFrame, setCoverFrame] = useState<CoverFrame>(() =>
-    computeCoverFrame(
-      typeof window !== 'undefined' ? window.innerWidth : TITLE_ARTWORK_WIDTH,
-      typeof window !== 'undefined' ? window.innerHeight : TITLE_ARTWORK_HEIGHT
-    )
+  const [isPageHidden, setIsPageHidden] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.hidden
   );
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [heroFailed, setHeroFailed] = useState(false);
+  const [openingPhase, setOpeningPhase] = useState<OpeningPhase>(() => {
+    if (screen !== 'title' || hasPlayedTitleOpeningThisSession || prefersReducedMotion()) {
+      hasPlayedTitleOpeningThisSession = true;
+      return 'complete';
+    }
+    return 'playing';
+  });
+  const [openingWasSkipped, setOpeningWasSkipped] = useState(false);
+  const [openingPlayedBefore] = useState<boolean>(
+    () => screen !== 'title' || hasPlayedTitleOpeningThisSession
+  );
+
+  const { lang, setLang } = useLanguage();
+  const [titleView, setTitleView] = useState<TitleView>('start');
+  const [saveInfo, setSaveInfo] = useState<SaveInspectionResult>(() => inspectExistingSave());
+  const [selectedMenuId, setSelectedMenuId] = useState<TitleMenuOptionId>(() =>
+    inspectExistingSave().status === 'valid' ? 'continue' : 'new_game'
+  );
+  const [titleModal, setTitleModal] = useState<TitleModalState>(null);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [titlePrefs, setTitlePrefs] = useState<HomePreferences>(loadHomePreferences);
 
   const shellRef = useRef<HTMLElement | null>(null);
   const transitionLockRef = useRef(false);
+  const isSavingNewGameRef = useRef(false);
   const sparkTimerRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<number | null>(null);
+  const openingTimerRef = useRef<number | null>(null);
+  const menuTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const openingStartRef = useRef<number | null>(null);
+  const openingRemainingRef = useRef<number>(OPENING_DURATION_MS);
   const startButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuButtonRefs = useRef<Partial<Record<TitleMenuOptionId, HTMLButtonElement | null>>>({});
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const confirmCancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const settingsCloseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastModalTriggerRef = useRef<TitleMenuOptionId>('new_game');
   const hasNavigatedRef = useRef(false);
 
   const clearTimers = useCallback(() => {
@@ -329,33 +874,295 @@ export default function App() {
       window.clearTimeout(transitionTimerRef.current);
       transitionTimerRef.current = null;
     }
+    if (openingTimerRef.current !== null) {
+      window.clearTimeout(openingTimerRef.current);
+      openingTimerRef.current = null;
+    }
+    if (menuTimerRef.current !== null) {
+      window.clearTimeout(menuTimerRef.current);
+      menuTimerRef.current = null;
+    }
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+    openingStartRef.current = null;
   }, []);
 
+  const refreshSaveInfo = useCallback(() => {
+    const inspected = inspectExistingSave();
+    setSaveInfo(inspected);
+    return inspected;
+  }, []);
+
+  const completeOpening = useCallback((skipped: boolean) => {
+    if (openingTimerRef.current !== null) {
+      window.clearTimeout(openingTimerRef.current);
+      openingTimerRef.current = null;
+    }
+    openingStartRef.current = null;
+    openingRemainingRef.current = 0;
+    hasPlayedTitleOpeningThisSession = true;
+    if (skipped) {
+      setOpeningWasSkipped(true);
+    }
+    setOpeningPhase('complete');
+  }, []);
+
+  const handleSkipOpening = useCallback(() => {
+    if (screen !== 'title' || openingPhase !== 'playing' || transitionLockRef.current) {
+      return;
+    }
+    completeOpening(true);
+  }, [completeOpening, openingPhase, screen]);
+
+  const enterHomeWithFade = useCallback(() => {
+    requestLandscapeOrientation();
+    hasPlayedTitleOpeningThisSession = true;
+    transitionLockRef.current = true;
+    hasNavigatedRef.current = true;
+    setTitleModal(null);
+    setMenuError(null);
+    setIsFadingOut(true);
+
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+    }
+    transitionTimerRef.current = window.setTimeout(() => {
+      setScreen('home');
+      setIsStartActivating(false);
+      setIsFadingOut(false);
+      setTitleView('start');
+      transitionLockRef.current = false;
+      transitionTimerRef.current = null;
+    }, FADE_DURATION_MS);
+  }, []);
+
+  // PRESS START -> smooth 450ms transition into the retro main menu (keeps living bg mounted)
   const handleStart = useCallback(() => {
-    if (transitionLockRef.current || screen !== 'title') {
+    if (transitionLockRef.current || screen !== 'title' || titleView !== 'start') {
+      return;
+    }
+
+    // Guard against accidental activation while the opening sequence is still playing
+    if (openingPhase === 'playing') {
+      completeOpening(true);
       return;
     }
 
     requestLandscapeOrientation();
+    hasPlayedTitleOpeningThisSession = true;
+    setMenuError(null);
+    const inspected = refreshSaveInfo();
+    setSelectedMenuId(inspected.status === 'valid' ? 'continue' : 'new_game');
+    setTitlePrefs(loadHomePreferences());
+
+    if (prefersReducedMotion()) {
+      setTitleView('menu');
+      return;
+    }
+
     transitionLockRef.current = true;
-    hasNavigatedRef.current = true;
     setIsStartActivating(true);
-    clearTimers();
+    setTitleView('entering-menu');
 
-    // 1) Brief pixel highlight/sparkle (220ms), 2) fade out (380ms), 3) switch to Home (600ms total <= 800ms)
-    sparkTimerRef.current = window.setTimeout(() => {
-      sparkTimerRef.current = null;
-      setIsFadingOut(true);
+    if (menuTimerRef.current !== null) {
+      window.clearTimeout(menuTimerRef.current);
+    }
+    menuTimerRef.current = window.setTimeout(() => {
+      menuTimerRef.current = null;
+      setIsStartActivating(false);
+      setTitleView('menu');
+      transitionLockRef.current = false;
+    }, MENU_TRANSITION_MS);
+  }, [completeOpening, openingPhase, refreshSaveInfo, screen, titleView]);
 
-      transitionTimerRef.current = window.setTimeout(() => {
-        setScreen('home');
-        setIsStartActivating(false);
-        setIsFadingOut(false);
-        transitionLockRef.current = false;
-        transitionTimerRef.current = null;
-      }, FADE_DURATION_MS);
-    }, START_SPARK_MS);
-  }, [clearTimers, screen]);
+  const handleCloseTitleModal = useCallback(() => {
+    const trigger = lastModalTriggerRef.current;
+    setTitleModal(null);
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      menuButtonRefs.current[trigger]?.focus({ preventScroll: true });
+    }, 0);
+  }, []);
+
+  const handleBackFromMenu = useCallback(() => {
+    if (transitionLockRef.current || screen !== 'title' || titleView !== 'menu') {
+      return;
+    }
+    setTitleModal(null);
+    setMenuError(null);
+    setTitleView('start');
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      startButtonRef.current?.focus({ preventScroll: true });
+    }, 0);
+  }, [screen, titleView]);
+
+  const handleContinueGame = useCallback(() => {
+    if (transitionLockRef.current || isSavingNewGameRef.current) {
+      return;
+    }
+    const inspected = refreshSaveInfo();
+    if (inspected.status !== 'valid') {
+      setSelectedMenuId('new_game');
+      setMenuError(
+        inspected.status === 'corrupted'
+          ? 'Cannot continue: saved data is corrupted.'
+          : 'No valid save data found.'
+      );
+      return;
+    }
+
+    const baseRoster = loadPlayerRoster();
+    persistedRosterRef.current = baseRoster;
+    const nextRoster = import.meta.env.DEV
+      ? createDevAllRidersRoster(baseRoster)
+      : baseRoster;
+    const nextInventory = loadPlayerInventory();
+    const nextTeam = loadTeamFormationState(baseRoster);
+
+    setRoster(nextRoster);
+    setInventory(nextInventory);
+    setTeamState(nextTeam);
+    setActiveBattleSnapshot(null);
+    setTeamSaveStatus('idle');
+    setTeamSaveError(null);
+    enterHomeWithFade();
+  }, [enterHomeWithFade, refreshSaveInfo]);
+
+  const executeNewGame = useCallback(() => {
+    if (transitionLockRef.current || isSavingNewGameRef.current) {
+      return;
+    }
+    isSavingNewGameRef.current = true;
+    setMenuError(null);
+
+    try {
+      const storage = typeof window !== 'undefined' ? window.localStorage : null;
+      const prevRawRoster = storage?.getItem(RIDER_SAVE_STORAGE_KEY) ?? null;
+      const prevRawInv = storage?.getItem(PLAYER_INVENTORY_STORAGE_KEY) ?? null;
+      const prevRawTeam = storage?.getItem(TEAM_FORMATION_STORAGE_KEY) ?? null;
+      const restoreRaw = (key: string, prev: string | null) => {
+        if (!storage) return;
+        try {
+          if (prev === null) {
+            storage.removeItem(key);
+          } else {
+            storage.setItem(key, prev);
+          }
+        } catch {
+          // Best-effort rollback only
+        }
+      };
+
+      const freshRoster = createDefaultStarterRoster();
+      const freshInventory = createEmptyInventory();
+      const freshTeam = createDefaultTeamFormationState();
+
+      const rosterRes = savePlayerRoster(freshRoster);
+      if (!rosterRes.ok) {
+        setTitleModal(null);
+        setMenuError(rosterRes.error ?? 'Failed to initialize new roster save.');
+        return;
+      }
+      const invRes = savePlayerInventory(freshInventory);
+      if (!invRes.ok) {
+        restoreRaw(RIDER_SAVE_STORAGE_KEY, prevRawRoster);
+        setTitleModal(null);
+        setMenuError(invRes.error ?? 'Failed to initialize new inventory save.');
+        return;
+      }
+      const teamRes = saveTeamFormationState(freshTeam);
+      if (!teamRes.ok) {
+        restoreRaw(RIDER_SAVE_STORAGE_KEY, prevRawRoster);
+        restoreRaw(PLAYER_INVENTORY_STORAGE_KEY, prevRawInv);
+        restoreRaw(TEAM_FORMATION_STORAGE_KEY, prevRawTeam);
+        setTitleModal(null);
+        setMenuError(teamRes.error ?? 'Failed to initialize new team save.');
+        return;
+      }
+
+      persistedRosterRef.current = freshRoster;
+      setRoster(
+        import.meta.env.DEV ? createDevAllRidersRoster(freshRoster) : freshRoster
+      );
+      setInventory(freshInventory);
+      setTeamState(freshTeam);
+      setArchiveState(DEFAULT_ARCHIVE_STATE);
+      setActiveBattleSnapshot(null);
+      setTeamSaveStatus('idle');
+      setTeamSaveError(null);
+      refreshSaveInfo();
+      enterHomeWithFade();
+    } finally {
+      isSavingNewGameRef.current = false;
+    }
+  }, [enterHomeWithFade, refreshSaveInfo]);
+
+  const handleRequestNewGame = useCallback(() => {
+    if (transitionLockRef.current || isSavingNewGameRef.current) {
+      return;
+    }
+    setMenuError(null);
+    const inspected = refreshSaveInfo();
+    if (inspected.status === 'missing') {
+      executeNewGame();
+      return;
+    }
+    lastModalTriggerRef.current = 'new_game';
+    setTitleModal({ kind: 'confirm-new-game' });
+  }, [executeNewGame, refreshSaveInfo]);
+
+  const handleOpenTitleSettings = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setMenuError(null);
+    setTitlePrefs(loadHomePreferences());
+    lastModalTriggerRef.current = 'settings';
+    setTitleModal({ kind: 'settings' });
+  }, []);
+
+  const handleUpdateTitleQuality = useCallback((quality: VisualQuality) => {
+    setTitlePrefs((prev) => {
+      const next: HomePreferences = { ...prev, quality };
+      saveHomePreferences(next);
+      return next;
+    });
+  }, []);
+
+  const handleActivateMenuOption = useCallback(
+    (id: TitleMenuOptionId) => {
+      setSelectedMenuId(id);
+      switch (id) {
+        case 'continue':
+          handleContinueGame();
+          break;
+        case 'new_game':
+          handleRequestNewGame();
+          break;
+        case 'settings':
+          handleOpenTitleSettings();
+          break;
+        case 'back':
+          handleBackFromMenu();
+          break;
+      }
+    },
+    [
+      handleBackFromMenu,
+      handleContinueGame,
+      handleOpenTitleSettings,
+      handleRequestNewGame,
+    ]
+  );
 
   const handleUpdateArchiveState = useCallback((patch: Partial<ArchiveState>) => {
     setArchiveState((prev) => ({ ...prev, ...patch }));
@@ -660,6 +1467,10 @@ export default function App() {
     setScreen('battle');
   }, [screen]);
 
+  const settledBattleSessionIdsRef = useRef<Set<string>>(new Set());
+  const inventoryRef = useRef<PlayerInventoryState>(inventory);
+  inventoryRef.current = inventory;
+
   const handleCloseBattlePreview = useCallback(() => {
     if (transitionLockRef.current) {
       return;
@@ -667,6 +1478,70 @@ export default function App() {
     setActiveBattleSnapshot(null);
     setScreen(previousScreen === 'battle' ? 'home' : previousScreen);
   }, [previousScreen]);
+
+  const handleReturnToLobbyFromBattle = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setActiveBattleSnapshot(null);
+    setScreen('home');
+  }, []);
+
+  const handleBattleOutcome = useCallback(
+    (result: {
+      outcome: 'victory' | 'defeat' | 'draw';
+      sessionId: string;
+      stageId: string;
+    }): string | null => {
+      if (settledBattleSessionIdsRef.current.has(result.sessionId)) {
+        return null;
+      }
+      settledBattleSessionIdsRef.current.add(result.sessionId);
+
+      if (result.outcome !== 'victory') {
+        return null;
+      }
+
+      if (!activeBattleSnapshot) {
+        return 'Prototype battle complete (no rewards applied)';
+      }
+
+      if (result.stageId === BURNING_CHURCH_STAGE.stageId) {
+        let curInv = inventoryRef.current;
+        let newlyUnlockedCount = 0;
+
+        for (const dungeonId of RESOURCE_DUNGEON_ORDER) {
+          const prevUnlocked =
+            curInv.equipmentFarmingState?.progressByDungeon?.[dungeonId]?.unlockedDifficulties ??
+            [];
+          const alreadyUnlocked = prevUnlocked.includes('EASY');
+          const res = unlockDungeonEasyFromAdventure(curInv, dungeonId);
+          if (!res.ok) {
+            if (newlyUnlockedCount > 0) {
+              inventoryRef.current = curInv;
+              setInventory(curInv);
+            }
+            return 'Stage cleared, but failed to save Resource Dungeon unlock progress.';
+          }
+          if (!alreadyUnlocked) {
+            newlyUnlockedCount += 1;
+          }
+          curInv = res.inventory;
+        }
+
+        if (newlyUnlockedCount > 0) {
+          inventoryRef.current = curInv;
+          setInventory(curInv);
+          return `Resource Dungeons (EASY) Unlocked (${newlyUnlockedCount}) · Stage 1-1 Gold/EXP drop table not yet configured.`;
+        }
+
+        return 'Stage 1-1 Cleared · Resource Dungeons (EASY) already unlocked (Gold/EXP drop table not yet configured).';
+      }
+
+      return null;
+    },
+    [activeBattleSnapshot]
+  );
 
   const handleReturnToTitle = useCallback(() => {
     if (transitionLockRef.current || screen === 'title') {
@@ -680,6 +1555,9 @@ export default function App() {
 
     transitionTimerRef.current = window.setTimeout(() => {
       setScreen('title');
+      setTitleView('start');
+      setTitleModal(null);
+      setMenuError(null);
       setIsStartActivating(false);
       setIsFadingOut(false);
       transitionLockRef.current = false;
@@ -687,19 +1565,13 @@ export default function App() {
     }, RETURN_FADE_DURATION_MS);
   }, [clearTimers, screen]);
 
-  // Keep full-bleed 16:9 artwork frame and orientation synchronized across all devices
+  // Keep orientation state synchronized across all devices
   useEffect(() => {
-    const updateLayout = () => {
+    const updateOrientation = () => {
       setIsPortrait(checkIsPortrait());
-      const rect = shellRef.current?.getBoundingClientRect();
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setCoverFrame(computeCoverFrame(rect.width, rect.height));
-      } else {
-        setCoverFrame(computeCoverFrame(window.innerWidth, window.innerHeight));
-      }
     };
 
-    updateLayout();
+    updateOrientation();
 
     const mediaQuery = window.matchMedia
       ? window.matchMedia('(orientation: portrait)')
@@ -707,50 +1579,186 @@ export default function App() {
 
     if (mediaQuery) {
       if (typeof mediaQuery.addEventListener === 'function') {
-        mediaQuery.addEventListener('change', updateLayout);
+        mediaQuery.addEventListener('change', updateOrientation);
       } else {
-        mediaQuery.addListener(updateLayout);
+        mediaQuery.addListener(updateOrientation);
       }
     }
 
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' && shellRef.current
-        ? new ResizeObserver(() => updateLayout())
-        : null;
-    if (resizeObserver && shellRef.current) {
-      resizeObserver.observe(shellRef.current);
-    }
-
-    window.addEventListener('resize', updateLayout);
-    window.addEventListener('orientationchange', updateLayout);
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
 
     return () => {
-      resizeObserver?.disconnect();
       if (mediaQuery) {
         if (typeof mediaQuery.removeEventListener === 'function') {
-          mediaQuery.removeEventListener('change', updateLayout);
+          mediaQuery.removeEventListener('change', updateOrientation);
         } else {
-          mediaQuery.removeListener(updateLayout);
+          mediaQuery.removeListener(updateOrientation);
         }
       }
-      window.removeEventListener('resize', updateLayout);
-      window.removeEventListener('orientationchange', updateLayout);
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
     };
   }, []);
 
-  // Global keyboard activation on title screen (Enter / Space)
+  // Pause title screen animations & timers while tab/page is hidden
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsPageHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  // Coordinate the 1800ms T2 opening sequence with portrait/visibility pause and reduced-motion preferences
+  useEffect(() => {
+    if (screen !== 'title' || openingPhase !== 'playing' || isPortrait || isPageHidden) {
+      return;
+    }
+
+    if (prefersReducedMotion()) {
+      completeOpening(true);
+      return;
+    }
+
+    const remaining = Math.max(0, openingRemainingRef.current);
+    openingStartRef.current = Date.now();
+    openingTimerRef.current = window.setTimeout(() => {
+      openingTimerRef.current = null;
+      openingStartRef.current = null;
+      completeOpening(false);
+    }, remaining);
+
+    const motionQuery = window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        completeOpening(true);
+      }
+    };
+    if (motionQuery) {
+      if (typeof motionQuery.addEventListener === 'function') {
+        motionQuery.addEventListener('change', handleMotionChange);
+      } else {
+        motionQuery.addListener(handleMotionChange);
+      }
+    }
+
+    return () => {
+      if (motionQuery) {
+        if (typeof motionQuery.removeEventListener === 'function') {
+          motionQuery.removeEventListener('change', handleMotionChange);
+        } else {
+          motionQuery.removeListener(handleMotionChange);
+        }
+      }
+      if (openingTimerRef.current !== null) {
+        window.clearTimeout(openingTimerRef.current);
+        openingTimerRef.current = null;
+      }
+      if (openingStartRef.current !== null) {
+        const elapsed = Date.now() - openingStartRef.current;
+        openingRemainingRef.current = Math.max(0, openingRemainingRef.current - elapsed);
+        openingStartRef.current = null;
+      }
+    };
+  }, [completeOpening, isPageHidden, isPortrait, openingPhase, screen]);
+
+  // Global keyboard handling on title screen:
+  // - During T2 opening: Enter/Space skips opening
+  // - On PRESS START: Enter/Space transitions into main menu
+  // - On Main Menu: ArrowUp/ArrowDown navigates, Enter/Space activates, Escape goes back
+  // - In Dialogs: Escape closes modal without altering saves
   useEffect(() => {
     if (screen !== 'title' || isPortrait) {
       return;
     }
 
+    const enabledIds: TitleMenuOptionId[] = TITLE_MENU_ITEMS.filter(
+      (item) => item.id !== 'continue' || saveInfo.status === 'valid'
+    ).map((item) => item.id);
+
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.repeat || transitionLockRef.current) {
         return;
       }
-      if (event.key === 'Enter' || event.key === ' ' || event.code === 'Space') {
-        event.preventDefault();
-        handleStart();
+
+      if (titleModal !== null) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          handleCloseTitleModal();
+          return;
+        }
+        if (event.key === 'Tab' && modalCardRef.current) {
+          const focusables = Array.from(
+            modalCardRef.current.querySelectorAll<HTMLElement>(
+              'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+            )
+          );
+          if (focusables.length > 0) {
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            const active = document.activeElement;
+            if (event.shiftKey) {
+              if (active === first || !modalCardRef.current.contains(active)) {
+                event.preventDefault();
+                last.focus({ preventScroll: true });
+              }
+            } else if (active === last || !modalCardRef.current.contains(active)) {
+              event.preventDefault();
+              first.focus({ preventScroll: true });
+            }
+          }
+        }
+        return;
+      }
+
+      if (openingPhase === 'playing') {
+        if (event.key === 'Enter' || event.key === ' ' || event.code === 'Space') {
+          event.preventDefault();
+          handleSkipOpening();
+        }
+        return;
+      }
+
+      if (titleView === 'start') {
+        if (event.key === 'Enter' || event.key === ' ' || event.code === 'Space') {
+          event.preventDefault();
+          handleStart();
+        }
+        return;
+      }
+
+      if (titleView === 'menu') {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          handleBackFromMenu();
+          return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const currentIdx = Math.max(0, enabledIds.indexOf(selectedMenuId));
+          const delta = event.key === 'ArrowDown' ? 1 : -1;
+          const nextIdx = (currentIdx + delta + enabledIds.length) % enabledIds.length;
+          const nextId = enabledIds[nextIdx];
+          setSelectedMenuId(nextId);
+          menuButtonRefs.current[nextId]?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ' || event.code === 'Space') {
+          // Allow native button activation if focus is already on an enabled menu button
+          const activeEl = document.activeElement;
+          const focusedMenuBtn =
+            activeEl instanceof HTMLButtonElement &&
+            activeEl.classList.contains('t4-menu-item');
+          if (!focusedMenuBtn) {
+            event.preventDefault();
+            handleActivateMenuOption(selectedMenuId);
+          }
+        }
       }
     };
 
@@ -758,19 +1766,62 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [handleStart, isPortrait, screen]);
+  }, [
+    handleActivateMenuOption,
+    handleBackFromMenu,
+    handleCloseTitleModal,
+    handleSkipOpening,
+    handleStart,
+    isPortrait,
+    openingPhase,
+    saveInfo.status,
+    screen,
+    selectedMenuId,
+    titleModal,
+    titleView,
+  ]);
 
-  // Restore focus to PRESS START when returning from Home (avoid overriding gold blink on first paint)
+  // Move focus cleanly to selected menu option once menu transition completes
+  useEffect(() => {
+    if (screen !== 'title' || isPortrait || titleView !== 'menu' || titleModal !== null) {
+      return;
+    }
+    const targetId: TitleMenuOptionId =
+      selectedMenuId === 'continue' && saveInfo.status !== 'valid'
+        ? 'new_game'
+        : selectedMenuId;
+    menuButtonRefs.current[targetId]?.focus({ preventScroll: true });
+  }, [isPortrait, saveInfo.status, screen, selectedMenuId, titleModal, titleView]);
+
+  // Default focus to safe action inside title modals (CANCEL on New Game overwrite)
+  useEffect(() => {
+    if (!titleModal) {
+      return;
+    }
+    if (titleModal.kind === 'confirm-new-game') {
+      confirmCancelButtonRef.current?.focus({ preventScroll: true });
+    } else if (titleModal.kind === 'settings') {
+      settingsCloseButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [titleModal]);
+
+  // Restore focus to PRESS START when returning from Home (avoid overriding initial look on first paint)
   useEffect(() => {
     if (isPortrait) {
       return;
     }
-    if (screen === 'title' && hasNavigatedRef.current) {
+    if (
+      screen === 'title' &&
+      titleView === 'start' &&
+      hasNavigatedRef.current &&
+      openingPhase === 'complete'
+    ) {
+      refreshSaveInfo();
       startButtonRef.current?.focus({ preventScroll: true });
     }
-  }, [isPortrait, screen]);
+  }, [isPortrait, openingPhase, refreshSaveInfo, screen, titleView]);
 
-  // Clean up any pending transition timers on unmount
+  // Clean up any pending transition or opening timers on unmount
   useEffect(() => {
     return () => {
       clearTimers();
@@ -791,214 +1842,391 @@ export default function App() {
     [handleStart]
   );
 
-  const coverFrameStyle: CSSProperties = {
-    width: `${coverFrame.width}px`,
-    height: `${coverFrame.height}px`,
-    left: `${coverFrame.left}px`,
-    top: `${coverFrame.top}px`,
+  const logoImgStyle: CSSProperties = {
+    width: `${(TITLE_LOGO_W / TITLE_LOGO_CROP_W) * 100}%`,
+    height: `${(TITLE_LOGO_H / TITLE_LOGO_CROP_H) * 100}%`,
+    left: `${-(TITLE_LOGO_CROP_X / TITLE_LOGO_CROP_W) * 100}%`,
+    top: `${-(TITLE_LOGO_CROP_Y / TITLE_LOGO_CROP_H) * 100}%`,
   };
+
+  const logoShineMaskStyle: CSSProperties = {
+    ...logoImgStyle,
+    maskImage: `url('${TITLE_LOGO_SRC}')`,
+    WebkitMaskImage: `url('${TITLE_LOGO_SRC}')`,
+  };
+
+  const heroHighlightMaskStyle: CSSProperties = {
+    maskImage: `url('${TITLE_HERO_SRC}')`,
+    WebkitMaskImage: `url('${TITLE_HERO_SRC}')`,
+  };
+
+  const isOpeningPlaying = openingPhase === 'playing';
+  const isInstantReveal = openingWasSkipped || openingPlayedBefore || hasNavigatedRef.current;
+  const shouldPauseTitleAnimations = isPortrait || isPageHidden;
+
+  const isMenuMode = titleView === 'entering-menu' || titleView === 'menu';
+  const menuStateClass =
+    titleView === 'entering-menu'
+      ? 't4-entering-menu'
+      : titleView === 'menu'
+        ? 't4-menu-open'
+        : 't4-start-view';
 
   return (
     <main ref={shellRef} className="viewport-shell" aria-label="PIXEL RIDER HEROES">
       {screen === 'title' ? (
         <section
-          className={`title-fullbleed ${isPortrait ? 'animations-paused' : ''}`}
+          className={`t1-title-screen ${
+            isOpeningPlaying ? 't2-opening-playing' : 't2-opening-complete t3-living'
+          } ${isInstantReveal ? 't2-reveal-instant' : 't2-reveal-animated'} ${menuStateClass} ${
+            shouldPauseTitleAnimations ? 'animations-paused' : ''
+          }`}
+          onClick={isOpeningPlaying ? handleSkipOpening : undefined}
           aria-label="Title screen"
         >
-          {!artworkFailed ? (
-            <div className="artwork-cover-frame" style={coverFrameStyle}>
-              {/* Original stationary pixel art title screen */}
-              <img
-                src={TITLE_ARTWORK_SRC}
-                alt="PIXEL RIDER HEROES title artwork with PRESS START"
-                width={TITLE_ARTWORK_WIDTH}
-                height={TITLE_ARTWORK_HEIGHT}
-                decoding="async"
-                draggable={false}
-                referrerPolicy="no-referrer"
-                onError={() => setArtworkFailed(true)}
-                className="pixel-art title-artwork-enter block h-full w-full"
-              />
+          {/* Full-bleed crisp 16-bit pixel-art sunset city skyline (kept mounted across menu transition) */}
+          <SunsetCityBackdrop />
 
-              {/* Lightweight pixel-art atmosphere layers locked strictly to the rendered artwork */}
-              <div className="ambient-layer" aria-hidden="true">
-                {/* Shared inline clip definitions (zero extra network requests) */}
-                <svg
-                  className="pointer-events-none absolute h-0 w-0"
-                  viewBox={`0 0 ${TITLE_ARTWORK_WIDTH} ${TITLE_ARTWORK_HEIGHT}`}
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <clipPath id="logo-shimmer-clip" clipPathUnits="objectBoundingBox">
-                      <polygon
-                        points={LOGO_CLIP_POINTS.split(' ')
-                          .map((pt) => {
-                            const [x, y] = pt.split(',').map(Number);
-                            return `${(x / TITLE_ARTWORK_WIDTH).toFixed(4)},${(
-                              y / TITLE_ARTWORK_HEIGHT
-                            ).toFixed(4)}`;
-                          })
-                          .join(' ')}
-                      />
-                    </clipPath>
-                    <radialGradient id="ray-glow-left" cx="35%" cy="55%" r="75%">
-                      <stop offset="0%" stopColor="#FFC857" stopOpacity="0.42" />
-                      <stop offset="55%" stopColor="#FFC857" stopOpacity="0.16" />
-                      <stop offset="100%" stopColor="#FFC857" stopOpacity="0" />
-                    </radialGradient>
-                    <radialGradient id="ray-glow-center" cx="50%" cy="100%" r="90%">
-                      <stop offset="0%" stopColor="#FFF0B3" stopOpacity="0.45" />
-                      <stop offset="60%" stopColor="#FFC857" stopOpacity="0.18" />
-                      <stop offset="100%" stopColor="#FFC857" stopOpacity="0" />
-                    </radialGradient>
-                    <radialGradient id="ray-glow-right" cx="0%" cy="60%" r="85%">
-                      <stop offset="0%" stopColor="#FFC857" stopOpacity="0.38" />
-                      <stop offset="55%" stopColor="#FFC857" stopOpacity="0.14" />
-                      <stop offset="100%" stopColor="#FFC857" stopOpacity="0" />
-                    </radialGradient>
-                  </defs>
-                </svg>
+          {/* Minimal floating golden dust motes (active only after T2 opening completes) */}
+          {!isOpeningPlaying && (
+            <div className="t3-motes-layer" aria-hidden="true">
+              {AMBIENT_MOTES.map((mote) => {
+                const moteStyle = {
+                  left: mote.left,
+                  top: mote.top,
+                  width: `${mote.size}px`,
+                  height: `${mote.size}px`,
+                  backgroundColor: mote.color,
+                  '--m-dur': mote.duration,
+                  '--m-delay': mote.delay,
+                } as CSSProperties;
+                return <span key={mote.id} className="t3-ambient-mote" style={moteStyle} />;
+              })}
+            </div>
+          )}
 
-                {/* 03. Animated golden background rays restricted to open sky gaps behind Riders */}
-                <svg
-                  className="golden-rays-svg"
-                  viewBox={`0 0 ${TITLE_ARTWORK_WIDTH} ${TITLE_ARTWORK_HEIGHT}`}
-                  preserveAspectRatio="none"
-                >
-                  <polygon points="0,0 130,0 148,150 0,320" fill="url(#ray-glow-left)" />
-                  <polygon points="0,330 220,382 280,500 0,560" fill="url(#ray-glow-left)" />
-                  <polygon points="330,0 532,0 555,140 375,180" fill="url(#ray-glow-center)" />
-                  <polygon points="582,0 854,0 864,120 638,224 582,120" fill="url(#ray-glow-center)" />
-                  <polygon points="1165,0 1344,0 1344,340 1204,258" fill="url(#ray-glow-right)" />
-                  <polygon points="1178,350 1344,370 1344,540 1160,480" fill="url(#ray-glow-right)" />
-                </svg>
+          {/* Subtle warm horizon gradient haze to separate foreground silhouette & text */}
+          <div className="t1-atmosphere-vignette" aria-hidden="true" />
 
-                {/* 05. Precise masked cyan energy pulse on the blue/silver Rider's eyes */}
-                <svg
-                  className="rider-eyes-svg"
-                  viewBox={`0 0 ${TITLE_ARTWORK_WIDTH} ${TITLE_ARTWORK_HEIGHT}`}
-                  preserveAspectRatio="none"
-                >
-                  <polygon points={LEFT_EYE_POINTS} fill="#45D9FF" />
-                  <polygon points={RIGHT_EYE_POINTS} fill="#45D9FF" />
-                </svg>
+          {/* Hero character layer — Kuuga Mighty Form backlit by setting sun */}
+          {!heroFailed && (
+            <div className="t1-hero-layer" aria-hidden="true">
+              <div className="t1-hero-backlight" />
+              <div className="t3-hero-idle-wrap">
+                <img
+                  src={TITLE_HERO_SRC}
+                  alt=""
+                  width={TITLE_HERO_W}
+                  height={TITLE_HERO_H}
+                  decoding="async"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  onError={() => setHeroFailed(true)}
+                  className="pixel-art t1-hero-img"
+                />
+                {/* Occasional subtle golden armor glint masked strictly to Kuuga's pixels */}
+                {!isOpeningPlaying && (
+                  <div className="t3-hero-highlight-layer" style={heroHighlightMaskStyle}>
+                    <span className="t3-hero-highlight-bar" />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-                {/* 04. 4 small floating purple pixel crystals in open sky zones */}
-                {FLOATING_CRYSTALS.map((crystal) => {
-                  const style = {
-                    left: crystal.left,
-                    top: crystal.top,
-                    width: `${crystal.width}px`,
-                    height: `${crystal.height}px`,
-                    '--c-delay': crystal.delay,
-                    '--c-dur': crystal.duration,
-                  } as CSSProperties;
+          {/* Grounding rooftop parapet bezel concealing hero lower edge */}
+          <div className="t1-parapet-bar" aria-hidden="true" />
 
-                  return (
-                    <svg
-                      key={crystal.id}
-                      className="pixel-crystal"
-                      style={style}
-                      viewBox="0 0 6 8"
-                      shapeRendering="crispEdges"
-                    >
-                      <rect x="2" y="0" width="2" height="1" fill="#F4F7FF" />
-                      <rect x="1" y="1" width="4" height="1" fill="#E3B3FF" />
-                      <rect x="0" y="2" width="6" height="3" fill="#C06EFF" />
-                      <rect x="1" y="2" width="2" height="2" fill="#F4F7FF" opacity="0.7" />
-                      <rect x="4" y="3" width="2" height="2" fill="#7D2AE8" />
-                      <rect x="1" y="5" width="4" height="2" fill="#7D2AE8" />
-                      <rect x="2" y="7" width="2" height="1" fill="#4C1D95" />
-                    </svg>
-                  );
-                })}
+          {/* 0–400ms pixel-style opening curtain fading from deep charcoal darkness */}
+          {isOpeningPlaying && <div className="t2-opening-veil" aria-hidden="true" />}
 
-                {/* 06. Crisp square ambient pixel particles (20 desktop / 10 mobile) */}
-                {AMBIENT_PARTICLES.map((particle) => {
-                  const style = {
-                    left: particle.left,
-                    top: particle.top,
-                    width: `${particle.size}px`,
-                    height: `${particle.size}px`,
-                    backgroundColor: particle.color,
-                    '--p-delay': particle.delay,
-                    '--p-dur': particle.duration,
-                  } as CSSProperties;
-
-                  return (
-                    <span
-                      key={particle.id}
-                      className={`pixel-particle ${
-                        particle.desktopOnly ? 'pixel-particle-desktop-only' : ''
-                      }`}
-                      style={style}
+          {/* Primary foreground column: Logo (upper-left) & PRESS START / Main Menu (lower-left) */}
+          <div className="t1-foreground">
+            <div className="t1-brand-block">
+              {!logoFailed ? (
+                <h1 className="m-0">
+                  <div className="t1-logo-crop">
+                    <img
+                      src={TITLE_LOGO_SRC}
+                      alt="PIXEL RIDER HEROES"
+                      width={TITLE_LOGO_W}
+                      height={TITLE_LOGO_H}
+                      decoding="async"
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onError={() => setLogoFailed(true)}
+                      style={logoImgStyle}
+                      className="pixel-art t1-logo-img"
                     />
-                  );
-                })}
-              </div>
+                    {/* 1400–1800ms T2 opening golden sweep OR occasional T3 subtle highlight */}
+                    <div
+                      className="t2-logo-shine-layer"
+                      style={logoShineMaskStyle}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className={
+                          isOpeningPlaying ? 't2-logo-shine-bar' : 't3-logo-ambient-bar'
+                        }
+                      />
+                    </div>
+                  </div>
+                </h1>
+              ) : (
+                <h1 className="t1-logo-fallback font-pixel">
+                  PIXEL RIDER HEROES
+                </h1>
+              )}
 
-              {/* 07. Narrow metallic pixel shimmer clipped strictly to existing logo */}
-              <div className="logo-shimmer-mask" aria-hidden="true">
-                <span className="logo-shimmer-bar" />
-              </div>
+              {/* 1400–1800ms minimal pixel sparkles along logo bevels */}
+              {isOpeningPlaying && !logoFailed && (
+                <div className="t2-sparkle-layer" aria-hidden="true">
+                  {LOGO_SPARKLES.map((sparkle) => {
+                    const sparkleStyle = {
+                      left: sparkle.left,
+                      top: sparkle.top,
+                      width: `${sparkle.size}px`,
+                      height: `${sparkle.size}px`,
+                      '--sp-delay': sparkle.delay,
+                      '--sp-color': sparkle.color,
+                    } as CSSProperties;
+                    return (
+                      <svg
+                        key={sparkle.id}
+                        className="t2-logo-sparkle"
+                        style={sparkleStyle}
+                        viewBox="0 0 5 5"
+                        shapeRendering="crispEdges"
+                      >
+                        <rect x="2" y="0" width="1" height="5" fill={sparkle.color} />
+                        <rect x="0" y="2" width="5" height="1" fill={sparkle.color} />
+                        <rect x="2" y="2" width="1" height="1" fill="#FFFFFF" />
+                      </svg>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-              {/* 08. Interactive PRESS START region aligned to original text */}
+            <div className="t1-action-block">
               <button
                 ref={startButtonRef}
                 type="button"
+                tabIndex={isOpeningPlaying || isMenuMode ? -1 : 0}
                 onClick={handleStart}
                 onKeyDown={handleStartKeyDown}
-                disabled={isStartActivating || isFadingOut}
-                aria-label="Press Start to enter PIXEL RIDER HEROES"
-                className={`start-hotspot ${isStartActivating ? 'start-hotspot-active' : ''}`}
+                disabled={isOpeningPlaying || isMenuMode || isStartActivating || isFadingOut}
+                aria-hidden={isOpeningPlaying || isMenuMode}
+                aria-label="Press Start to open main menu"
+                className={`t1-start-btn ${isStartActivating ? 't1-start-btn-active' : ''}`}
               >
-                <span className="start-highlight" aria-hidden="true">
-                  <span className="start-corner start-corner-tl" />
-                  <span className="start-corner start-corner-tr" />
-                  <span className="start-corner start-corner-bl" />
-                  <span className="start-corner start-corner-br" />
-                </span>
-
-                {isStartActivating && (
-                  <span aria-hidden="true">
-                    {START_SPARKS.map((spark) => {
-                      const sparkStyle = {
-                        '--sp-x0': spark.x0,
-                        '--sp-y0': spark.y0,
-                        '--sp-x1': spark.x1,
-                        '--sp-y1': spark.y1,
-                        '--sp-color': spark.color,
-                      } as CSSProperties;
-
-                      return <span key={spark.id} className="start-spark" style={sparkStyle} />;
-                    })}
-                  </span>
-                )}
+                <span className="t1-start-caret" aria-hidden="true">▸</span>
+                <span>PRESS START</span>
               </button>
             </div>
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-[#152238] px-6 text-center">
-              <img
-                src={GAME_ICON_SRC}
-                alt="PIXEL RIDER HEROES icon"
-                width={96}
-                height={96}
-                referrerPolicy="no-referrer"
-                className="pixel-art mb-6 h-24 w-24 border-2 border-[#45D9FF]"
-              />
-              <h1 className="font-pixel text-xl tracking-wide text-[#FFC857] sm:text-2xl">
-                PIXEL RIDER HEROES
-              </h1>
-              <button
-                ref={startButtonRef}
-                type="button"
-                onClick={handleStart}
-                onKeyDown={handleStartKeyDown}
-                disabled={isStartActivating || isFadingOut}
-                className="pixel-button mt-6"
+
+            {/* T4 Retro Pixel RPG Main Menu (revealed smoothly 300–450ms after PRESS START) */}
+            {isMenuMode && (
+              <div className="t4-menu-panel" role="region" aria-label="Main menu">
+                <nav className="t4-menu-list" aria-label="Title menu options">
+                  {TITLE_MENU_ITEMS.map((item) => {
+                    const isDisabled =
+                      item.id === 'continue' && saveInfo.status !== 'valid';
+                    const isSelected = selectedMenuId === item.id && !isDisabled;
+
+                    return (
+                      <button
+                        key={item.id}
+                        ref={(el) => {
+                          menuButtonRefs.current[item.id] = el;
+                        }}
+                        type="button"
+                        disabled={isDisabled || isFadingOut || titleView === 'entering-menu'}
+                        aria-disabled={isDisabled}
+                        aria-current={isSelected ? 'true' : undefined}
+                        data-menu-option={item.id}
+                        onMouseEnter={() => {
+                          if (!isDisabled) {
+                            setSelectedMenuId(item.id);
+                          }
+                        }}
+                        onFocus={() => {
+                          if (!isDisabled) {
+                            setSelectedMenuId(item.id);
+                          }
+                        }}
+                        onClick={() => handleActivateMenuOption(item.id)}
+                        className={`t4-menu-item ${isSelected ? 't4-menu-item-selected' : ''} ${
+                          isDisabled ? 't4-menu-item-disabled' : ''
+                        }`}
+                      >
+                        <span className="t4-menu-caret" aria-hidden="true">
+                          ▸
+                        </span>
+                        <span className="t4-menu-label">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Honest single-line save status indicator beneath menu options */}
+                <div className="t4-save-status" role="status" aria-live="polite">
+                  {menuError ? (
+                    <span className="t4-status-error">{menuError}</span>
+                  ) : saveInfo.status === 'valid' ? (
+                    <span className="t4-status-valid">
+                      LV.{saveInfo.maxLevel} · {saveInfo.ownedCount} RIDER
+                      {saveInfo.ownedCount === 1 ? '' : 'S'} · {saveInfo.gold.toLocaleString()}G
+                    </span>
+                  ) : saveInfo.status === 'corrupted' ? (
+                    <span className="t4-status-corrupt">
+                      Save unreadable — Continue disabled
+                    </span>
+                  ) : (
+                    <span className="t4-status-missing">No saved game found</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Explicit Confirmation Modal before replacing existing/unreadable save data */}
+          {titleModal?.kind === 'confirm-new-game' && (
+            <div
+              className="t4-modal-backdrop"
+              role="presentation"
+              onClick={handleCloseTitleModal}
+            >
+              <div
+                ref={modalCardRef}
+                className="t4-modal-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="t4-newgame-title"
+                onClick={(e) => e.stopPropagation()}
               >
-                PRESS START
-              </button>
+                <h2 id="t4-newgame-title" className="t4-modal-title font-pixel">
+                  START NEW GAME?
+                </h2>
+                <p className="t4-modal-body">
+                  {saveInfo.status === 'corrupted'
+                    ? 'Existing save data could not be read. Starting a new game will replace it with fresh starter progress.'
+                    : `Existing progress (${saveInfo.ownedCount} Rider${
+                        saveInfo.ownedCount === 1 ? '' : 's'
+                      }, LV.${saveInfo.maxLevel}, ${saveInfo.gold.toLocaleString()}G) will be replaced.`}
+                </p>
+                <p className="t4-modal-subnote">
+                  Display and language preferences will be kept.
+                </p>
+                <div className="t4-modal-actions">
+                  <button
+                    ref={confirmCancelButtonRef}
+                    type="button"
+                    className="t4-modal-btn t4-modal-btn-secondary"
+                    onClick={handleCloseTitleModal}
+                  >
+                    CANCEL
+                  </button>
+                  <button
+                    type="button"
+                    className="t4-modal-btn t4-modal-btn-danger"
+                    onClick={executeNewGame}
+                  >
+                    START NEW GAME
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Retro Settings Modal reusing existing Language & Visual Quality persistence */}
+          {titleModal?.kind === 'settings' && (
+            <div
+              className="t4-modal-backdrop"
+              role="presentation"
+              onClick={handleCloseTitleModal}
+            >
+              <div
+                ref={modalCardRef}
+                className="t4-modal-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="t4-settings-title"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="t4-modal-header">
+                  <h2 id="t4-settings-title" className="t4-modal-title font-pixel">
+                    SETTINGS
+                  </h2>
+                  <button
+                    ref={settingsCloseButtonRef}
+                    type="button"
+                    className="t4-modal-close"
+                    onClick={handleCloseTitleModal}
+                  >
+                    CLOSE
+                  </button>
+                </div>
+
+                <div className="t4-settings-group">
+                  <div className="t4-settings-label font-pixel">LANGUAGE</div>
+                  <div className="t4-settings-row">
+                    <button
+                      type="button"
+                      aria-pressed={lang === 'th'}
+                      className={`t4-toggle-btn ${lang === 'th' ? 't4-toggle-btn-active' : ''}`}
+                      onClick={() => setLang('th')}
+                    >
+                      ภาษาไทย (TH)
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={lang === 'en'}
+                      className={`t4-toggle-btn ${lang === 'en' ? 't4-toggle-btn-active' : ''}`}
+                      onClick={() => setLang('en')}
+                    >
+                      ENGLISH (EN)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="t4-settings-group">
+                  <div className="t4-settings-label font-pixel">DISPLAY QUALITY</div>
+                  <div className="t4-settings-row">
+                    <button
+                      type="button"
+                      aria-pressed={titlePrefs.quality === 'HIGH'}
+                      className={`t4-toggle-btn ${
+                        titlePrefs.quality === 'HIGH' ? 't4-toggle-btn-active' : ''
+                      }`}
+                      onClick={() => handleUpdateTitleQuality('HIGH')}
+                    >
+                      HIGH
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={titlePrefs.quality === 'LOW'}
+                      className={`t4-toggle-btn ${
+                        titlePrefs.quality === 'LOW' ? 't4-toggle-btn-active' : ''
+                      }`}
+                      onClick={() => handleUpdateTitleQuality('LOW')}
+                    >
+                      LOW
+                    </button>
+                  </div>
+                </div>
+
+                <div className="t4-settings-meta">
+                  <div>
+                    <span className="t4-meta-key">Audio</span>
+                    <span className="t4-meta-val">Not yet available</span>
+                  </div>
+                  <div>
+                    <span className="t4-meta-key">Battle Animation</span>
+                    <span className="t4-meta-val">Normal / Quick &amp; ×1 / ×2 set in battle</span>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </section>
@@ -1038,6 +2266,8 @@ export default function App() {
           roster={roster}
           inventory={inventory}
           teamState={teamState}
+          stageCode={teamMode === 'prebattle' ? BURNING_CHURCH_STAGE.stageCode : undefined}
+          stageName={teamMode === 'prebattle' ? BURNING_CHURCH_STAGE.stageName : undefined}
           saveStatus={teamSaveStatus}
           saveError={teamSaveError}
           onUpdateTeamState={handleUpdateTeamState}
@@ -1050,6 +2280,8 @@ export default function App() {
           battleSnapshot={activeBattleSnapshot}
           roster={roster}
           onExit={handleCloseBattlePreview}
+          onReturnToLobby={handleReturnToLobbyFromBattle}
+          onBattleOutcome={handleBattleOutcome}
         />
       ) : screen === 'modes' ? (
         <GameModeScreen

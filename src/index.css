@@ -82,20 +82,1046 @@
   background-color: var(--color-arcade-navy);
 }
 
-.title-fullbleed {
+.t1-title-screen {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--color-arcade-navy);
+  background-color: #14101c;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.artwork-cover-frame {
+.t1-skyline-svg {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Subtle left-edge dusk scrim for crisp logo & PRESS START contrast without dimming the sunset */
+.t1-atmosphere-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 62% 72% at 24% 48%, rgba(20, 12, 24, 0.28) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(16, 10, 20, 0.22) 0%, transparent 28%, transparent 78%, rgba(10, 8, 14, 0.42) 100%);
+}
+
+/* Right-anchored hero silhouette (Kuuga Mighty Form) grounded behind parapet ledge */
+.t1-hero-layer {
+  position: absolute;
+  right: clamp(16px, 5vw, 96px);
+  bottom: clamp(14px, 2.8vh, 26px);
+  height: min(80vh, 760px);
+  aspect-ratio: 690 / 1118;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* Subtle golden sunset halo radiating behind Kuuga's shoulders & horns */
+.t1-hero-backlight {
+  position: absolute;
+  inset: -10% -26% 6% -22%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at 54% 42%,
+    rgba(255, 224, 125, 0.34) 0%,
+    rgba(242, 169, 59, 0.18) 38%,
+    rgba(196, 86, 36, 0.06) 64%,
+    transparent 76%
+  );
+  pointer-events: none;
+}
+
+.t1-hero-img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  /* Crisp golden sunset rim highlight + grounded dark silhouette shadow */
+  filter:
+    drop-shadow(2px -1px 0 rgba(255, 214, 112, 0.42))
+    drop-shadow(-1px 0 0 rgba(24, 12, 18, 0.72))
+    drop-shadow(0 8px 0 rgba(10, 8, 14, 0.48));
+}
+
+/* Grounding rooftop parapet bezel across the bottom edge (conceals Kuuga's lower thigh crop) */
+.t1-parapet-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(18px, 3.6vh, 30px);
+  background-color: #0c0b10;
+  border-top: 2px solid #b5843f;
+  box-shadow:
+    inset 0 2px 0 0 #3f211c,
+    0 -2px 0 0 #09070c;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Asymmetric left foreground column: logo upper-left, PRESS START lower-left */
+.t1-foreground {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding:
+    max(clamp(22px, 7vh, 72px), env(safe-area-inset-top))
+    max(clamp(24px, 5vw, 72px), env(safe-area-inset-right))
+    max(clamp(46px, 12vh, 112px), env(safe-area-inset-bottom))
+    max(clamp(28px, 6vw, 88px), env(safe-area-inset-left));
+  pointer-events: none;
+  z-index: 30;
+}
+
+.t1-brand-block {
+  position: relative;
+  pointer-events: auto;
+}
+
+/* Exact opaque bounding box crop container (1120x322 inside 1344x756 transparent PNG) */
+.t1-logo-crop {
+  position: relative;
+  width: min(50vw, 720px, calc(26vh * 3.4783));
+  aspect-ratio: 1120 / 322;
   overflow: hidden;
+  filter: drop-shadow(0 5px 0 rgba(10, 7, 14, 0.88));
+}
+
+.t1-logo-img {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  display: block;
+  pointer-events: none;
+}
+
+.t1-logo-fallback {
+  margin: 0;
+  max-width: min(52vw, 680px);
+  color: #ffe08a;
+  font-size: clamp(20px, 3.6vw, 40px);
+  line-height: 1.35;
+  letter-spacing: 0.04em;
+  text-shadow: 0 4px 0 #120c14;
+}
+
+.t1-action-block {
+  padding-left: clamp(4px, 2vw, 28px);
+  pointer-events: auto;
+}
+
+/* Retro GBA handheld RPG beveled PRESS START button */
+.t1-start-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: clamp(216px, 22vw, 286px);
+  min-height: 54px;
+  padding: 15px 30px;
+  border: 2px solid #d4b477;
+  background-color: #171119;
+  color: #f5efe0;
+  font-family: var(--font-pixel);
+  font-size: clamp(12px, 1.35vw, 15px);
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    0 5px 0 0 #09070c,
+    inset 0 0 0 2px #4c1f24,
+    inset 0 2px 0 0 rgba(255, 224, 125, 0.24);
+  transition:
+    transform 100ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.t1-start-caret {
+  color: #ffc857;
+  font-size: 1.05em;
+  line-height: 1;
+  animation: t1-caret-blink 1.15s steps(2, end) infinite;
+}
+
+.t1-start-btn:hover {
+  background-color: #24161e;
+  border-color: #ffe08a;
+  color: #ffe8a3;
+  box-shadow:
+    0 5px 0 0 #09070c,
+    inset 0 0 0 2px #8f2626,
+    inset 0 2px 0 0 rgba(255, 224, 125, 0.36);
+}
+
+.t1-start-btn:focus-visible {
+  outline: 3px solid #ffc857;
+  outline-offset: 4px;
+  border-color: #ffe08a;
+}
+
+.t1-start-btn:active {
+  transform: translateY(3px);
+  box-shadow:
+    0 2px 0 0 #09070c,
+    inset 0 0 0 2px #8f2626,
+    inset 0 2px 0 0 rgba(255, 224, 125, 0.2);
+}
+
+.t1-start-btn-active {
+  background-color: #8f2626;
+  border-color: #fff2b8;
+  color: #fff8df;
+  animation: t1-start-confirm 220ms steps(2, end) both;
+}
+
+.t1-start-btn-active .t1-start-caret {
+  animation: none;
+  color: #fff8df;
+}
+
+/* iPad landscape (4:3 / 3:2) balanced framing */
+@media (max-aspect-ratio: 3 / 2) and (orientation: landscape) {
+  .t1-hero-layer {
+    right: clamp(8px, 2.5vw, 32px);
+    height: min(72vh, 620px);
+  }
+
+  .t1-foreground {
+    padding-left: max(clamp(28px, 4.5vw, 52px), env(safe-area-inset-left));
+    padding-bottom: max(clamp(68px, 14vh, 120px), env(safe-area-inset-bottom));
+  }
+
+  .t1-logo-crop {
+    width: min(50vw, 560px, calc(24vh * 3.4783));
+  }
+}
+
+/* Compact landscape phones */
+@media (max-height: 480px) and (orientation: landscape) {
+  .t1-hero-layer {
+    right: clamp(12px, 3vw, 28px);
+    height: min(86vh, 360px);
+  }
+
+  .t1-foreground {
+    padding-top: max(18px, env(safe-area-inset-top));
+    padding-left: max(20px, env(safe-area-inset-left));
+    padding-bottom: max(38px, env(safe-area-inset-bottom));
+  }
+
+  .t1-logo-crop {
+    width: min(46vw, 400px, calc(28vh * 3.4783));
+  }
+
+  .t1-start-btn {
+    min-width: 196px;
+    min-height: 46px;
+    padding: 12px 22px;
+    font-size: 11px;
+  }
+}
+
+/* ============================================================================
+   T2 — Retro Animated Opening & Golden Logo Reveal (1800ms timeline)
+   0–400ms   : Pixel opening curtain reveal from darkness
+   400–900ms : Kuuga Mighty Form entrance + subtle golden backlight bloom
+   900–1400ms: PIXEL RIDER HEROES logo settle into final position
+   1400–1800ms: Single golden shine sweep + 5 minimal pixel sparkles
+   1800ms+   : PRESS START reveal + subtle rhythmic opacity animation
+   ============================================================================ */
+
+/* 0–400ms pixel-style dark veil fading in crisp retro steps */
+.t2-opening-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  background-color: #0b0910;
+  background-image:
+    linear-gradient(45deg, rgba(22, 16, 28, 0.35) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(22, 16, 28, 0.35) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(22, 16, 28, 0.35) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(22, 16, 28, 0.35) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  will-change: opacity;
+  animation: t2-pixel-open 400ms steps(8, end) 0ms 1 both;
+}
+
+.t2-opening-playing {
+  cursor: pointer;
+}
+
+/* Subtle stepped background brightness entrance (0–400ms) */
+.t2-opening-playing .t1-skyline-svg {
+  will-change: opacity;
+  animation: t2-sky-open 400ms steps(6, end) 0ms 1 both;
+}
+
+.t2-opening-playing .t1-parapet-bar {
+  will-change: opacity;
+  animation: t2-sky-open 400ms steps(6, end) 0ms 1 both;
+}
+
+/* 400–900ms Kuuga entrance with subtle golden backlight */
+.t2-opening-playing .t1-hero-layer {
+  will-change: transform, opacity;
+  animation: t2-hero-enter 500ms cubic-bezier(0.22, 1, 0.36, 1) 400ms 1 both;
+}
+
+.t2-opening-playing .t1-hero-backlight {
+  will-change: transform, opacity;
+  animation: t2-backlight-bloom 500ms ease-out 400ms 1 both;
+}
+
+/* 900–1400ms logo reveal into final position (preserves proportions & crisp pixels) */
+.t2-opening-playing .t1-brand-block {
+  will-change: transform, opacity;
+  animation: t2-logo-enter 500ms cubic-bezier(0.16, 1, 0.3, 1) 900ms 1 both;
+}
+
+/* 1400–1800ms single golden diagonal light sweep masked strictly to opaque logo pixels */
+.t2-logo-shine-layer {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  pointer-events: none;
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-position: 0 0;
+  -webkit-mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: 0 0;
+}
+
+.t2-logo-shine-bar {
+  position: absolute;
+  top: 18%;
+  left: 0;
+  width: 16%;
+  height: 60%;
+  opacity: 0;
+  transform: translate3d(-30%, 0, 0) skewX(-22deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 208, 92, 0.18) 22%,
+    rgba(255, 248, 210, 0.88) 50%,
+    rgba(255, 200, 87, 0.22) 78%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: t2-logo-sweep 400ms cubic-bezier(0.4, 0, 0.2, 1) 1400ms 1 both;
+}
+
+/* 1400–1800ms minimal pixel diamond sparkles */
+.t2-sparkle-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.t2-logo-sparkle {
+  position: absolute;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.6);
+  will-change: transform, opacity;
+  animation: t2-sparkle-pop 200ms steps(4, end) var(--sp-delay, 1420ms) 1 both;
+}
+
+/* 1800ms onward: keep PRESS START hidden until opening ends or is skipped */
+.t2-opening-playing .t1-action-block {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  pointer-events: none;
+}
+
+.t2-opening-complete.t2-reveal-animated .t1-action-block {
+  animation: t2-start-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) 0ms 1 both;
+}
+
+.t2-opening-complete.t2-reveal-instant .t1-action-block {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Subtle rhythmic opacity animation on revealed PRESS START button */
+.t2-opening-complete.t2-reveal-animated .t1-start-btn {
+  animation: t2-start-pulse 2.2s ease-in-out 260ms infinite;
+}
+
+.t2-opening-complete.t2-reveal-instant .t1-start-btn {
+  animation: t2-start-pulse 2.2s ease-in-out 0ms infinite;
+}
+
+.t2-opening-complete .t1-start-btn:hover,
+.t2-opening-complete .t1-start-btn:focus-visible,
+.t2-opening-complete .t1-start-btn:active {
+  animation: none;
+  opacity: 1;
+}
+
+.t2-opening-complete .t1-start-btn-active {
+  animation: t1-start-confirm 220ms steps(2, end) both;
+}
+
+/* ============================================================================
+   T3 — Living Pixel Background, Parallax & Hero Idle Animation
+   Activated strictly after T2 opening completes or is skipped (.t3-living).
+   All animations use GPU-composited transform/opacity and pause when hidden.
+   ============================================================================ */
+
+/* Base static layout wrappers (zero shift before/after opening) */
+.t3-hero-idle-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: bottom center;
+}
+
+.t3-sky-breath {
+  opacity: 0.08;
+}
+
+.t3-horizon-haze {
+  opacity: 0.14;
+}
+
+/* Sky ambient warmth breathing (36s loop — within 30–45s) */
+.t3-living .t3-sky-breath {
+  will-change: opacity;
+  animation: t3-sky-breath-anim 36s ease-in-out infinite;
+}
+
+/* Subtle high-zenith star twinkle */
+.t3-living .t3-stars-a {
+  will-change: opacity;
+  animation: t3-star-twinkle 7s ease-in-out infinite;
+}
+
+.t3-living .t3-stars-b {
+  will-change: opacity;
+  animation: t3-star-twinkle 9.5s ease-in-out -4s infinite;
+}
+
+/* Seamless horizontal cloud loops (duplicated x+384 strips, exact -384px wrap) */
+.t3-living .t3-clouds-upper {
+  will-change: transform;
+  animation: t3-cloud-drift 44s linear infinite;
+}
+
+.t3-living .t3-clouds-mid {
+  will-change: transform;
+  animation: t3-cloud-drift 36s linear infinite;
+}
+
+/* Gentle overscanned skyline parallax sway (28s far / 24s mid — within 20–30s) */
+.t3-living .t3-parallax-far {
+  will-change: transform;
+  animation: t3-parallax-far-sway 28s ease-in-out infinite;
+}
+
+.t3-living .t3-parallax-mid {
+  will-change: transform;
+  animation: t3-parallax-mid-sway 24s ease-in-out infinite;
+}
+
+/* Warm golden ambient lighting (10–11s loops — within 8–12s) */
+.t3-living .t3-sun-halo {
+  will-change: opacity;
+  animation: t3-amber-pulse 10s ease-in-out infinite;
+}
+
+.t3-living .t3-horizon-haze {
+  will-change: opacity;
+  animation: t3-haze-pulse 11s ease-in-out infinite;
+}
+
+.t3-living .t1-hero-backlight {
+  will-change: opacity;
+  animation: t3-backlight-breathe 10s ease-in-out infinite;
+}
+
+/* Minimal floating golden dust motes in open sky */
+.t3-motes-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.t3-ambient-mote {
+  position: absolute;
+  border-radius: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: t3-mote-rise var(--m-dur, 12s) linear var(--m-delay, 0s) infinite;
+}
+
+/* Natural, restrained Kuuga idle posture (vertical shift only, zero stretch) */
+.t3-living .t3-hero-idle-wrap {
+  will-change: transform;
+  animation: t3-hero-idle 4.4s ease-in-out infinite;
+}
+
+/* Subtle occasional golden armor highlight masked strictly to Kuuga's pixels */
+.t3-hero-highlight-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-position: center bottom;
+  -webkit-mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center bottom;
+}
+
+.t3-hero-highlight-bar {
+  position: absolute;
+  top: -10%;
+  left: 0;
+  width: 30%;
+  height: 120%;
+  opacity: 0;
+  transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 212, 102, 0.14) 30%,
+    rgba(255, 242, 184, 0.36) 50%,
+    rgba(255, 200, 87, 0.14) 70%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: t3-armor-glint 9.5s ease-in-out 1.4s infinite;
+}
+
+/* Occasional subtle golden glint across the stationary logo (every 10s) */
+.t3-logo-ambient-bar {
+  position: absolute;
+  top: 18%;
+  left: 0;
+  width: 15%;
+  height: 60%;
+  opacity: 0;
+  transform: translate3d(-40%, 0, 0) skewX(-22deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 208, 92, 0.14) 28%,
+    rgba(255, 248, 210, 0.56) 50%,
+    rgba(255, 200, 87, 0.16) 72%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: t3-logo-glint 10s ease-in-out 2.6s infinite;
+}
+
+/* ============================================================================
+   T4 — Retro Main Menu & Safe Save Integration
+   0–100ms  : Fade out PRESS START
+   100–300ms: Move logo smoothly into compact menu position
+   300–450ms: Reveal retro charcoal-gold main menu panel
+   ============================================================================ */
+
+/* Keep logo scaling anchored cleanly at top-left without layout reflow */
+.t1-brand-block {
+  transform-origin: left top;
+}
+
+.t1-title-screen.t2-opening-complete.t4-entering-menu .t1-action-block {
+  pointer-events: none;
+  will-change: opacity, transform;
+  animation: t4-start-fadeout 100ms ease-out 0ms 1 both;
+}
+
+.t1-title-screen.t2-opening-complete.t4-entering-menu .t1-start-btn,
+.t1-title-screen.t2-opening-complete.t4-menu-open .t1-start-btn {
+  animation: none;
+}
+
+.t4-entering-menu .t1-brand-block {
+  will-change: transform;
+  animation: t4-logo-to-menu 200ms cubic-bezier(0.22, 1, 0.36, 1) 100ms 1 both;
+}
+
+.t4-entering-menu .t4-menu-panel {
+  pointer-events: none;
+  will-change: opacity, transform;
+  animation: t4-menu-reveal 150ms cubic-bezier(0.22, 1, 0.36, 1) 300ms 1 both;
+}
+
+.t1-title-screen.t2-opening-complete.t4-menu-open .t1-action-block {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  pointer-events: none;
+}
+
+.t4-menu-open .t1-brand-block {
+  transform: translate3d(0, -6px, 0) scale(0.84);
+}
+
+/* Menu anchored lower-left above the parapet bar so living skyline & Kuuga stay unobstructed */
+.t4-menu-panel {
+  position: absolute;
+  left: max(clamp(28px, 6vw, 88px), env(safe-area-inset-left));
+  bottom: max(clamp(44px, 9.5vh, 92px), env(safe-area-inset-bottom));
+  z-index: 32;
+  width: min(340px, 44vw);
+  padding: 12px;
+  border: 2px solid #d4b477;
+  background-color: rgba(20, 15, 24, 0.94);
+  box-shadow:
+    0 6px 0 0 #09070c,
+    inset 0 0 0 2px #4c1f24,
+    inset 0 2px 0 0 rgba(255, 224, 125, 0.2);
+  pointer-events: auto;
+}
+
+.t4-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.t4-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 2px solid transparent;
+  background-color: rgba(15, 11, 18, 0.72);
+  color: #e9e1cf;
+  font-family: var(--font-pixel);
+  font-size: clamp(11px, 1.15vw, 13px);
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease,
+    transform 80ms ease;
+}
+
+.t4-menu-caret {
+  color: #ffc857;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 100ms ease, transform 100ms ease;
+  font-size: 1.05em;
+  line-height: 1;
+}
+
+.t4-menu-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.t4-menu-item:hover:not(:disabled),
+.t4-menu-item-selected {
+  background-color: #2c1820;
+  border-color: #d4b477;
+  color: #ffe8a3;
+  box-shadow: inset 0 0 0 1px #8f2626;
+}
+
+.t4-menu-item:hover:not(:disabled) .t4-menu-caret,
+.t4-menu-item-selected .t4-menu-caret {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.t4-menu-item:focus-visible {
+  outline: 3px solid #ffc857;
+  outline-offset: 2px;
+  border-color: #ffe08a;
+}
+
+.t4-menu-item:active:not(:disabled) {
+  transform: translateY(1px);
+  background-color: #461c22;
+}
+
+.t4-menu-item-disabled,
+.t4-menu-item:disabled.t4-menu-item-disabled {
+  color: #7b736c;
+  background-color: rgba(14, 11, 16, 0.48);
+  border-color: rgba(96, 82, 74, 0.35);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.t4-menu-item-disabled .t4-menu-caret {
+  opacity: 0;
+}
+
+.t4-save-status {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(212, 180, 119, 0.28);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  min-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t4-status-valid {
+  color: #f3d58d;
+}
+
+.t4-status-missing {
+  color: #b7b0a6;
+}
+
+.t4-status-corrupt {
+  color: #f29d72;
+}
+
+.t4-status-error {
+  color: #ff8e8e;
+}
+
+/* T4 Modals — New Game Confirmation & Settings */
+.t4-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background-color: rgba(8, 6, 12, 0.76);
+  pointer-events: auto;
+}
+
+.t4-modal-card {
+  width: min(460px, 100%);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  padding: 20px 22px;
+  border: 2px solid #d4b477;
+  background-color: #17121b;
+  color: #f5efe0;
+  box-shadow:
+    0 8px 0 0 #09070c,
+    inset 0 0 0 2px #4c1f24,
+    inset 0 2px 0 0 rgba(255, 224, 125, 0.2);
+}
+
+.t4-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.t4-modal-title {
+  margin: 0;
+  color: #ffe08a;
+  font-size: clamp(13px, 1.4vw, 15px);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+}
+
+.t4-modal-header .t4-modal-title {
+  margin: 0;
+}
+
+.t4-modal-card > .t4-modal-title {
+  margin-bottom: 12px;
+}
+
+.t4-modal-close {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 2px solid #d4b477;
+  background-color: #241922;
+  color: #f5efe0;
+  font-family: var(--font-pixel);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.t4-modal-close:hover {
+  background-color: #3a1f24;
+  border-color: #ffe08a;
+  color: #ffe8a3;
+}
+
+.t4-modal-close:focus-visible {
+  outline: 3px solid #ffc857;
+  outline-offset: 2px;
+}
+
+.t4-modal-body {
+  margin: 0 0 8px;
+  color: #eee6d5;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.t4-modal-subnote {
+  margin: 0 0 18px;
+  color: #b7b0a6;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.t4-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.t4-modal-btn {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 2px solid #d4b477;
+  font-family: var(--font-pixel);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 0 0 #09070c;
+  transition: transform 80ms ease, background-color 110ms ease, border-color 110ms ease;
+}
+
+.t4-modal-btn:focus-visible {
+  outline: 3px solid #ffc857;
+  outline-offset: 3px;
+}
+
+.t4-modal-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 0 #09070c;
+}
+
+.t4-modal-btn-secondary {
+  background-color: #24212a;
+  border-color: #9e968b;
+  color: #f5efe0;
+}
+
+.t4-modal-btn-secondary:hover {
+  background-color: #342f3d;
+  border-color: #ffe08a;
+}
+
+.t4-modal-btn-danger {
+  background-color: #7c2023;
+  border-color: #e69d73;
+  color: #fff6e6;
+}
+
+.t4-modal-btn-danger:hover {
+  background-color: #9a272a;
+  border-color: #ffe08a;
+}
+
+.t4-settings-group {
+  margin-bottom: 16px;
+}
+
+.t4-settings-label {
+  margin-bottom: 8px;
+  color: #d4b477;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.t4-settings-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.t4-toggle-btn {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 2px solid #594e4c;
+  background-color: #120e16;
+  color: #c8bfb2;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.t4-toggle-btn:hover {
+  border-color: #d4b477;
+  color: #f5efe0;
+}
+
+.t4-toggle-btn:focus-visible {
+  outline: 3px solid #ffc857;
+  outline-offset: 2px;
+}
+
+.t4-toggle-btn-active {
+  background-color: #3b1c22;
+  border-color: #ffe08a;
+  color: #ffe8a3;
+  box-shadow: inset 0 0 0 1px #8f2626;
+}
+
+.t4-settings-meta {
+  padding-top: 12px;
+  border-top: 1px solid rgba(212, 180, 119, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.t4-settings-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.t4-meta-key {
+  color: #d4b477;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.t4-meta-val {
+  color: #b7b0a6;
+  text-align: right;
+}
+
+@keyframes t4-start-fadeout {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@keyframes t4-logo-to-menu {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, -6px, 0) scale(0.84);
+  }
+}
+
+@keyframes t4-menu-reveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* iPad landscape (4:3 / 3:2) balanced main menu sizing */
+@media (max-aspect-ratio: 3 / 2) and (orientation: landscape) {
+  .t4-menu-panel {
+    left: max(clamp(28px, 4.5vw, 52px), env(safe-area-inset-left));
+    bottom: max(clamp(54px, 11vh, 96px), env(safe-area-inset-bottom));
+    width: min(320px, 42vw);
+  }
+}
+
+/* Compact landscape phones — 2x2 grid keeps all 4 menu options + save line unclipped */
+@media (max-height: 480px) and (orientation: landscape) {
+  .t4-menu-panel {
+    left: max(20px, env(safe-area-inset-left));
+    bottom: max(30px, env(safe-area-inset-bottom));
+    width: min(370px, 54vw);
+    padding: 8px 10px;
+  }
+
+  .t4-menu-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+
+  .t4-menu-item {
+    min-height: 44px;
+    padding: 8px 10px;
+    gap: 7px;
+    font-size: 10px;
+  }
+
+  .t4-save-status {
+    margin-top: 6px;
+    padding-top: 5px;
+    font-size: 11px;
+  }
+
+  .t4-modal-card {
+    padding: 14px 16px;
+  }
+
+  .t4-modal-header {
+    margin-bottom: 12px;
+  }
+
+  .t4-settings-group {
+    margin-bottom: 12px;
+  }
+
+  .t4-modal-subnote {
+    margin-bottom: 14px;
+  }
 }
 
 .home-fullbleed {
@@ -128,217 +1154,7 @@
   animation-play-state: paused !important;
 }
 
-/* Entrance Timeline:
-   0.0s - 0.4s: fade in original artwork
-   0.4s - 0.8s: reveal ambient energy effects
-   0.8s - 1.2s: initial logo highlight sweep
-   1.2s+      : steady arcade looping animations */
-.title-artwork-enter {
-  animation: title-fade-in 0.4s ease-out both;
-}
 
-.ambient-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  animation: ambient-reveal 0.4s ease-out 0.4s both;
-}
-
-/* 03. Golden background energy rays (strictly clipped to sky gaps behind Riders) */
-.golden-rays-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  mix-blend-mode: screen;
-  opacity: 0;
-  will-change: opacity;
-  animation: golden-ray-pulse 7s ease-in-out 0.8s infinite;
-}
-
-/* 05. Blue/Silver Rider cyan eye energy pulse (exact SVG eye polygons) */
-.rider-eyes-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  mix-blend-mode: screen;
-  opacity: 0.08;
-  will-change: opacity;
-  animation: eye-energy-pulse 3s ease-in-out 0.8s infinite;
-}
-
-/* 04. Small floating purple pixel crystals in open sky areas */
-.pixel-crystal {
-  position: absolute;
-  pointer-events: none;
-  will-change: transform, opacity;
-  animation: crystal-float var(--c-dur, 5.2s) steps(8, end) var(--c-delay, 0s) infinite;
-}
-
-/* 06. Crisp square ambient pixel particles (max 20 desktop, max 10 mobile) */
-.pixel-particle {
-  position: absolute;
-  border-radius: 0;
-  pointer-events: none;
-  opacity: 0;
-  will-change: transform, opacity;
-  animation: particle-rise var(--p-dur, 7.5s) steps(16, end) var(--p-delay, 0s) infinite;
-}
-
-@media (max-width: 900px), (pointer: coarse) {
-  .pixel-particle-desktop-only {
-    display: none;
-  }
-}
-
-/* 07. Narrow metallic pixel shimmer clipped strictly to existing logo polygon */
-.logo-shimmer-mask {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  overflow: hidden;
-  mix-blend-mode: screen;
-  clip-path: url(#logo-shimmer-clip);
-}
-
-.logo-shimmer-bar {
-  position: absolute;
-  top: 62%;
-  left: 20%;
-  width: 14%;
-  height: 28%;
-  opacity: 0;
-  transform: translate3d(-160%, 0, 0) skewX(-24deg);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(69, 217, 255, 0.22) 28%,
-    rgba(244, 247, 255, 0.58) 50%,
-    rgba(255, 200, 87, 0.26) 72%,
-    transparent 100%
-  );
-  will-change: transform, opacity;
-  animation:
-    logo-shimmer-intro 0.4s steps(8, end) 0.8s 1 both,
-    logo-shimmer-loop 8s linear 1.2s infinite;
-}
-
-/* 08. PRESS START region aligned over existing text in IMG_2877_1c0dd6e3.png (1344x756) */
-.start-hotspot {
-  position: absolute;
-  left: 35.8%;
-  top: 89.2%;
-  width: 28.4%;
-  height: 6.5%;
-  display: block;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  outline: none;
-}
-
-/* Expanded invisible touch target so small landscape phones meet comfortable tap sizing */
-.start-hotspot::before {
-  content: "";
-  position: absolute;
-  inset: -12px -18px;
-}
-
-.start-highlight {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.92;
-  border: 2px solid var(--color-arcade-gold);
-  box-shadow:
-    inset 0 0 0 2px rgba(11, 16, 32, 0.75),
-    0 0 0 2px rgba(11, 16, 32, 0.75);
-  animation: start-blink 1.5s steps(2, end) infinite;
-}
-
-.start-corner {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  border-color: var(--color-arcade-cyan);
-  border-style: solid;
-  pointer-events: none;
-}
-
-.start-corner-tl {
-  top: -4px;
-  left: -4px;
-  border-width: 3px 0 0 3px;
-}
-
-.start-corner-tr {
-  top: -4px;
-  right: -4px;
-  border-width: 3px 3px 0 0;
-}
-
-.start-corner-bl {
-  bottom: -4px;
-  left: -4px;
-  border-width: 0 0 3px 3px;
-}
-
-.start-corner-br {
-  bottom: -4px;
-  right: -4px;
-  border-width: 0 3px 3px 0;
-}
-
-.start-hotspot:hover .start-highlight,
-.start-hotspot:focus-visible .start-highlight {
-  animation: none;
-  opacity: 1;
-  border-color: var(--color-arcade-cyan);
-  box-shadow:
-    inset 0 0 0 2px rgba(11, 16, 32, 0.85),
-    0 0 0 3px rgba(69, 217, 255, 0.5);
-}
-
-.start-hotspot:focus-visible .start-corner {
-  border-color: var(--color-arcade-white);
-}
-
-.start-hotspot:active .start-highlight {
-  opacity: 1;
-  border-color: var(--color-arcade-white);
-  transform: scale(0.985);
-}
-
-.start-hotspot-active .start-highlight {
-  animation: start-activate-flash 240ms steps(3, end) both;
-}
-
-.start-hotspot-active .start-corner {
-  border-color: var(--color-arcade-white);
-}
-
-/* Short pixel sparkle burst triggered when PRESS START is activated */
-.start-spark {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  margin-left: -3px;
-  margin-top: -3px;
-  border-radius: 0;
-  pointer-events: none;
-  background-color: var(--sp-color, #ffc857);
-  will-change: transform, opacity;
-  animation: spark-pop 280ms steps(5, end) both;
-}
 
 .pixel-button {
   display: inline-flex;
@@ -379,172 +1195,284 @@
     inset 0 2px 0 0 rgba(244, 247, 255, 0.1);
 }
 
-@keyframes title-fade-in {
-  from {
+@keyframes t1-caret-blink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
     opacity: 0;
   }
-  to {
+}
+
+@keyframes t1-start-confirm {
+  0% {
+    background-color: #ffe08a;
+    color: #14101c;
+    border-color: #ffffff;
+  }
+  50% {
+    background-color: #8f2626;
+    color: #fff8df;
+    border-color: #ffe08a;
+  }
+  100% {
+    background-color: #3a1720;
+    color: #ffe8a3;
+    border-color: #fff2b8;
+  }
+}
+
+@keyframes t2-pixel-open {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes t2-sky-open {
+  0% {
+    opacity: 0;
+  }
+  100% {
     opacity: 1;
   }
 }
 
-@keyframes ambient-reveal {
-  from {
+@keyframes t2-hero-enter {
+  0% {
     opacity: 0;
+    transform: translate3d(18px, 22px, 0);
   }
-  to {
+  100% {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
-@keyframes golden-ray-pulse {
-  0%,
-  100% {
-    opacity: 0.12;
-  }
-  50% {
-    opacity: 0.68;
-  }
-}
-
-@keyframes eye-energy-pulse {
-  0%,
-  100% {
-    opacity: 0.06;
-  }
-  50% {
-    opacity: 0.56;
-  }
-}
-
-@keyframes crystal-float {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-  }
-  25% {
-    transform: translate3d(0, -5px, 0) rotate(-3deg);
-  }
-  50% {
-    transform: translate3d(0, -8px, 0) rotate(0deg);
-  }
-  75% {
-    transform: translate3d(0, -3px, 0) rotate(3deg);
-  }
-}
-
-@keyframes particle-rise {
+@keyframes t2-backlight-bloom {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-  12% {
-    opacity: 0.72;
-  }
-  25% {
-    opacity: 0.35;
-  }
-  42% {
-    opacity: 0.78;
-  }
-  65% {
-    opacity: 0.28;
-  }
-  82% {
-    opacity: 0.6;
+    transform: scale(0.86);
   }
   100% {
-    opacity: 0;
-    transform: translate3d(0, -44px, 0);
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
-@keyframes logo-shimmer-intro {
+@keyframes t2-logo-enter {
   0% {
     opacity: 0;
-    transform: translate3d(-40%, 0, 0) skewX(-24deg);
+    transform: translate3d(0, -24px, 0) scale(0.96);
   }
-  25% {
-    opacity: 0.9;
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes t2-logo-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-30%, 0, 0) skewX(-22deg);
+  }
+  15% {
+    opacity: 1;
   }
   85% {
-    opacity: 0.85;
+    opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate3d(430%, 0, 0) skewX(-24deg);
+    transform: translate3d(610%, 0, 0) skewX(-22deg);
   }
 }
 
-@keyframes logo-shimmer-loop {
-  0%,
-  84% {
+@keyframes t2-sparkle-pop {
+  0% {
     opacity: 0;
-    transform: translate3d(-40%, 0, 0) skewX(-24deg);
+    transform: translate(-50%, -50%) scale(0.5);
   }
-  87% {
-    opacity: 0.9;
+  35% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.1);
   }
-  96% {
+  75% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+}
+
+@keyframes t2-start-reveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes t2-start-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes t3-sky-breath-anim {
+  0%,
+  100% {
+    opacity: 0.04;
+  }
+  50% {
+    opacity: 0.14;
+  }
+}
+
+@keyframes t3-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes t3-cloud-drift {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-384px);
+  }
+}
+
+@keyframes t3-parallax-far-sway {
+  0%,
+  100% {
+    transform: translateX(-5px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes t3-parallax-mid-sway {
+  0%,
+  100% {
+    transform: translateX(9px);
+  }
+  50% {
+    transform: translateX(-9px);
+  }
+}
+
+@keyframes t3-amber-pulse {
+  0%,
+  100% {
     opacity: 0.82;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes t3-haze-pulse {
+  0%,
+  100% {
+    opacity: 0.11;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+@keyframes t3-backlight-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes t3-mote-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  18% {
+    opacity: 0.7;
+  }
+  72% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-10px, -36px, 0);
+  }
+}
+
+@keyframes t3-hero-idle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes t3-armor-glint {
+  0%,
+  78% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  }
+  84% {
+    opacity: 1;
+  }
+  94% {
+    opacity: 0.85;
   }
   98%,
   100% {
     opacity: 0;
-    transform: translate3d(430%, 0, 0) skewX(-24deg);
+    transform: translate3d(380%, 0, 0) skewX(-20deg);
   }
 }
 
-@keyframes start-blink {
+@keyframes t3-logo-glint {
   0%,
-  52% {
-    opacity: 0.94;
+  82% {
+    opacity: 0;
+    transform: translate3d(-40%, 0, 0) skewX(-22deg);
   }
-  53%,
-  100% {
-    opacity: 0.24;
-  }
-}
-
-@keyframes start-activate-flash {
-  0% {
+  87% {
     opacity: 1;
-    border-color: #ffffff;
-    background-color: rgba(244, 247, 255, 0.35);
-    box-shadow:
-      inset 0 0 0 2px rgba(255, 200, 87, 0.95),
-      0 0 0 4px rgba(69, 217, 255, 0.65);
   }
-  50% {
+  95% {
     opacity: 0.85;
-    border-color: var(--color-arcade-gold);
-    background-color: rgba(255, 200, 87, 0.22);
-    box-shadow:
-      inset 0 0 0 2px rgba(244, 247, 255, 0.9),
-      0 0 0 3px rgba(255, 200, 87, 0.55);
   }
-  100% {
-    opacity: 1;
-    border-color: var(--color-arcade-cyan);
-    background-color: rgba(69, 217, 255, 0.12);
-    box-shadow:
-      inset 0 0 0 2px rgba(11, 16, 32, 0.8),
-      0 0 0 2px rgba(69, 217, 255, 0.4);
-  }
-}
-
-@keyframes spark-pop {
-  0% {
-    opacity: 1;
-    transform: translate3d(var(--sp-x0, 0px), var(--sp-y0, 0px), 0) scale(1);
-  }
-  70% {
-    opacity: 0.9;
-    transform: translate3d(var(--sp-x1, 0px), var(--sp-y1, 0px), 0) scale(1);
-  }
+  98%,
   100% {
     opacity: 0;
-    transform: translate3d(var(--sp-x1, 0px), var(--sp-y1, 0px), 0) scale(0.4);
+    transform: translate3d(610%, 0, 0) skewX(-22deg);
   }
 }
 
@@ -564,35 +1492,88 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .title-artwork-enter,
-  .ambient-layer,
-  .golden-rays-svg,
-  .rider-eyes-svg,
-  .pixel-crystal,
-  .pixel-particle,
-  .logo-shimmer-bar,
-  .start-highlight,
-  .start-hotspot-active .start-highlight,
-  .start-spark,
+  .t2-opening-veil,
+  .t2-logo-shine-layer,
+  .t2-sparkle-layer,
+  .t3-motes-layer,
+  .t3-hero-highlight-layer {
+    display: none !important;
+  }
+
+  .t2-opening-playing .t1-skyline-svg,
+  .t2-opening-playing .t1-parapet-bar,
+  .t2-opening-playing .t1-hero-layer,
+  .t2-opening-playing .t1-hero-backlight,
+  .t2-opening-playing .t1-brand-block,
+  .t2-opening-complete .t1-action-block,
+  .t2-opening-complete .t1-start-btn,
+  .t3-living .t3-sky-breath,
+  .t3-living .t3-stars-a,
+  .t3-living .t3-stars-b,
+  .t3-living .t3-clouds-upper,
+  .t3-living .t3-clouds-mid,
+  .t3-living .t3-parallax-far,
+  .t3-living .t3-parallax-mid,
+  .t3-living .t3-sun-halo,
+  .t3-living .t3-horizon-haze,
+  .t3-living .t1-hero-backlight,
+  .t3-living .t3-hero-idle-wrap,
+  .t3-ambient-mote,
+  .t3-hero-highlight-bar,
+  .t3-logo-ambient-bar,
+  .t1-start-caret,
+  .t1-start-btn-active,
   .rotate-icon-anim {
     animation: none !important;
   }
 
-  .title-artwork-enter,
-  .ambient-layer {
+  .t2-opening-playing .t1-skyline-svg,
+  .t2-opening-playing .t1-parapet-bar,
+  .t2-opening-playing .t1-hero-layer,
+  .t2-opening-playing .t1-hero-backlight,
+  .t2-opening-playing .t1-brand-block,
+  .t2-opening-complete .t1-action-block,
+  .t2-opening-complete .t1-start-btn,
+  .t1-start-caret {
     opacity: 1;
+    transform: none;
   }
 
-  .golden-rays-svg,
-  .rider-eyes-svg,
-  .logo-shimmer-bar,
-  .pixel-particle,
-  .start-spark {
-    display: none;
+  .t3-living .t3-parallax-far,
+  .t3-living .t3-parallax-mid,
+  .t3-living .t3-clouds-upper,
+  .t3-living .t3-clouds-mid,
+  .t3-living .t3-hero-idle-wrap {
+    transform: none;
   }
 
-  .start-highlight {
-    opacity: 0.9;
+  .t1-title-screen.t2-opening-complete.t4-entering-menu .t1-action-block,
+  .t1-title-screen.t2-opening-complete.t4-menu-open .t1-action-block,
+  .t4-entering-menu .t1-brand-block,
+  .t4-entering-menu .t4-menu-panel {
+    animation: none !important;
+  }
+
+  .t1-title-screen.t2-opening-complete.t4-entering-menu .t1-action-block,
+  .t1-title-screen.t2-opening-complete.t4-menu-open .t1-action-block {
+    opacity: 0;
+  }
+
+  .t4-entering-menu .t1-brand-block,
+  .t4-menu-open .t1-brand-block {
+    transform: translate3d(0, -6px, 0) scale(0.84);
+  }
+
+  .t4-entering-menu .t4-menu-panel {
+    opacity: 1;
+    transform: none;
+  }
+
+  .t4-menu-item,
+  .t4-menu-caret,
+  .t4-modal-btn,
+  .t4-toggle-btn {
+    transition-duration: 0.01ms !important;
   }
 
   .transition-fade {
