@@ -928,8 +928,10 @@ export const BattleFormation = memo(function BattleFormation({
                     <CinematicCharacterFocusFx
                       beltGlow={kuugaBattleSample.beltGlow}
                       fistFlame={kuugaBattleSample.fistFlame}
+                      fistFlameMode={activeAction?.phase === 'windup' ? 'gather' : 'trail'}
                       kickLegTrail={kuugaBattleSample.kickLegTrail}
                       facing={unit.facing}
+                      frameIndex={kuugaBattleSample.frameIndex}
                     />
                   )}
 

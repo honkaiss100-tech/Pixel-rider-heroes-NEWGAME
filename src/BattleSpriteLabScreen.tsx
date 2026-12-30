@@ -34,11 +34,13 @@ import UltimateCutIn, {
 import {
   KUUGA_SKILL_ANIMATION_CONFIG,
   buildSpriteSheetFrameOverride,
-  clampCameraPanToBounds,
-  sampleSkillAnimation,
+  getSequencePlaybackDurationMs,
+  mapCanonicalMsToPlaybackMs,
+  resolveCinematicCameraTransform,
+  sampleSkillAnimationForMode,
   useSkillCutsceneController,
 } from './skillAnimation';
-import type { SkillAnimationSequence } from './skillAnimation';
+import type { CinematicPlaybackMode, SkillAnimationSequence } from './skillAnimation';
 
 export interface BattleSpriteLabScreenProps {
   onClose: () => void;
@@ -73,6 +75,7 @@ export default function BattleSpriteLabScreen({
   const [labMode, setLabMode] = useState<'batch01' | 'kuugaAnim'>('batch01');
   const [animSeqKey, setAnimSeqKey] = useState<'basicAttack' | 'activeSkill' | 'ultimateSkill'>('basicAttack');
   const [animSpeed, setAnimSpeed] = useState<BattleSpeedMode>(1);
+  const [animMode, setAnimMode] = useState<CinematicPlaybackMode>('normal');
   const [showIdleCompare, setShowIdleCompare] = useState(true);
   const [passivePreviewActive, setPassivePreviewActive] = useState(false);
   const [passiveStackCount, setPassiveStackCount] = useState(0);
@@ -82,9 +85,11 @@ export default function BattleSpriteLabScreen({
 
   const activeSequence: SkillAnimationSequence =
     KUUGA_SKILL_ANIMATION_CONFIG.sequences[animSeqKey];
+  const totalPlaybackDurationMs = getSequencePlaybackDurationMs(activeSequence, animMode);
 
   const cutsceneCtrl = useSkillCutsceneController({
     externalSpeed: animSpeed,
+    externalMode: animMode,
   });
 
   const activeCutscene = cutsceneCtrl.active;
@@ -135,7 +140,7 @@ export default function BattleSpriteLabScreen({
     if (
       activeCutscene &&
       activeCutscene.sequence.id === activeSequence.id &&
-      activeCutscene.elapsedMs < activeSequence.previewDurationMs
+      activeCutscene.elapsedMs < totalPlaybackDurationMs
     ) {
       if (activeCutscene.isPaused) {
         cutsceneCtrl.setPaused(false);
@@ -146,6 +151,7 @@ export default function BattleSpriteLabScreen({
           sequence: activeSequence,
           targetLabel: 'Target',
           initialSpeed: animSpeed,
+          initialMode: animMode,
         });
         return;
       }
@@ -154,8 +160,9 @@ export default function BattleSpriteLabScreen({
       sequence: activeSequence,
       targetLabel: 'Target',
       initialSpeed: animSpeed,
+      initialMode: animMode,
     });
-  }, [activeCutscene, activeSequence, animSpeed, cutsceneCtrl]);
+  }, [activeCutscene, activeSequence, animMode, animSpeed, cutsceneCtrl, totalPlaybackDurationMs]);
 
   const handleCancelSequence = useCallback(() => {
     cutsceneCtrl.cancel();
@@ -178,8 +185,8 @@ export default function BattleSpriteLabScreen({
   }, [animSpeed, clearPassivePreview, passiveStackCount]);
 
   const sampledKuuga = useMemo(
-    () => sampleSkillAnimation(activeSequence, animElapsedMs),
-    [activeSequence, animElapsedMs]
+    () => sampleSkillAnimationForMode(activeSequence, animElapsedMs, animMode),
+    [activeSequence, animElapsedMs, animMode]
   );
 
   const kuugaSheetOverride = useMemo(
@@ -478,6 +485,18 @@ export default function BattleSpriteLabScreen({
               </button>
               <button
                 type="button"
+                onClick={() => setAnimMode((m) => (m === 'quick' ? 'normal' : 'quick'))}
+                aria-pressed={animMode === 'quick'}
+                className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+                  animMode === 'quick'
+                    ? 'border-[#D4B477] bg-[#A81C20] text-[#FAF5E8]'
+                    : 'border-[#303642] bg-[#0C0E12] text-[#D4B477]'
+                }`}
+              >
+                {animMode === 'quick' ? 'QUICK' : 'NORMAL'}
+              </button>
+              <button
+                type="button"
                 onClick={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
                 aria-pressed={animSpeed === 2}
                 className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
@@ -503,6 +522,7 @@ export default function BattleSpriteLabScreen({
                 showMinimalControls={true}
                 layout="contained"
                 onTogglePause={() => cutsceneCtrl.togglePause()}
+                onToggleMode={() => setAnimMode((m) => (m === 'quick' ? 'normal' : 'quick'))}
                 onToggleSpeed={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
                 onCancel={handleCancelSequence}
               />
@@ -517,12 +537,12 @@ export default function BattleSpriteLabScreen({
                   : sampledKuuga.camera.shake === 'micro'
                     ? 'battle-camera-shake-micro'
                     : '';
-            const safeZoom = Math.max(1.0, sampledKuuga.camera.zoom);
-            const clampedCam = clampCameraPanToBounds(
-              safeZoom,
-              -sampledKuuga.camera.panXRatio * 0.42 * dirSign,
-              sampledKuuga.camera.panYRatio * 0.36
-            );
+            const resolvedCam = resolveCinematicCameraTransform(sampledKuuga, {
+              facing,
+              minZoom: animSeqKey === 'basicAttack' || animSeqKey === 'ultimateSkill' ? 1.0 : 1.03,
+              stageWidthPx: 960,
+              stageHeightPx: 320,
+            });
             const kuugaTx = Math.round(sampledKuuga.dxRatio * canvasPx * dirSign);
             const kuugaTy = Math.round(sampledKuuga.dyRatio * canvasPx);
             const recoilClass =
@@ -543,6 +563,8 @@ export default function BattleSpriteLabScreen({
                 className={`relative mx-auto flex min-h-[320px] w-full items-end justify-center overflow-hidden border border-[#303642] px-6 pt-16 pb-10 ${
                   showChecker ? 'sprite-lab-checker' : 'bg-[#0C0E12]'
                 } ${shakeClass} ${animPaused ? 'battle-anim-paused' : ''}`}
+                data-playback-mode={animMode}
+                data-camera-shot={resolvedCam.shotType}
               >
                 {sampledKuuga.camera.dimOpacity > 0.01 && (
                   <div
@@ -553,14 +575,18 @@ export default function BattleSpriteLabScreen({
                 )}
 
                 {sampledKuuga.speedLines !== 'none' && (
-                  <CinematicSpeedLines mode={sampledKuuga.speedLines} facing={facing} />
+                  <CinematicSpeedLines
+                    mode={sampledKuuga.speedLines}
+                    facing={facing}
+                    shiftPx={sampledKuuga.speedLineShiftPx}
+                  />
                 )}
 
                 <div
                   className="relative z-10 flex w-full items-end justify-center"
                   style={{
-                    transform: `scale(${safeZoom.toFixed(4)}) translate3d(${(clampedCam.x * 100).toFixed(2)}%, ${(clampedCam.y * 100).toFixed(2)}%, 0)`,
-                    transformOrigin: '50% 68%',
+                    transform: `translate3d(${(resolvedCam.translateXPercent + (resolvedCam.shakeX / 960) * 100).toFixed(2)}%, ${(resolvedCam.translateYPercent + (resolvedCam.shakeY / 320) * 100).toFixed(2)}%, 0) scale(${resolvedCam.scale.toFixed(4)})`,
+                    transformOrigin: '50% 50%',
                     willChange: 'transform',
                   }}
                 >
@@ -675,13 +701,24 @@ export default function BattleSpriteLabScreen({
 
                         {(sampledKuuga.beltGlow ||
                           sampledKuuga.fistFlame ||
+                          sampledKuuga.kickFootCharge ||
                           sampledKuuga.kickLegTrail) && (
                           <CinematicCharacterFocusFx
                             beltGlow={sampledKuuga.beltGlow}
                             fistFlame={sampledKuuga.fistFlame}
+                            fistFlameMode={sampledKuuga.fistChargeMode === 'gather' ? 'gather' : 'trail'}
+                            fistFlameIntensity={
+                              sampledKuuga.fistChargeIntensity > 0
+                                ? sampledKuuga.fistChargeIntensity
+                                : 1
+                            }
+                            kickFootCharge={sampledKuuga.kickFootCharge}
+                            kickFootChargeIntensity={sampledKuuga.kickFootChargeIntensity}
                             kickLegTrail={sampledKuuga.kickLegTrail}
                             facing={facing}
-                            progress={sampledKuuga.localProgress}
+                            frameIndex={sampledKuuga.frameIndex}
+                            progress={sampledKuuga.vfxLoopProgress}
+                            paused={animPaused}
                           />
                         )}
 
@@ -689,6 +726,7 @@ export default function BattleSpriteLabScreen({
                           <CinematicGroundRing
                             kind="blast"
                             progress={sampledKuuga.localProgress}
+                            paused={animPaused}
                           />
                         )}
 
@@ -696,7 +734,9 @@ export default function BattleSpriteLabScreen({
                           <CinematicImpactBurst
                             kind={sampledKuuga.impact}
                             facing={facing}
+                            frameIndex={sampledKuuga.frameIndex}
                             progress={sampledKuuga.impactLocalProgress}
+                            paused={animPaused}
                           />
                         )}
 
@@ -726,6 +766,20 @@ export default function BattleSpriteLabScreen({
                           BURN
                         </div>
                       )}
+                      {sampledKuuga.delayedExplosion && (
+                        <div className="pointer-events-none absolute bottom-2 left-1/2 z-20 h-[112px] w-[112px] -translate-x-1/2">
+                          <PixelVfxCanvas
+                            kind="fire_explosion"
+                            progress={sampledKuuga.delayedExplosionProgress}
+                            durationMs={550}
+                            loop={false}
+                            paused={animPaused}
+                            intensity={0.96}
+                            seed={709}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      )}
                       <div
                         key={recoilClass ? `tgt_${sampledKuuga.sequenceId}_${sampledKuuga.stepIndex}` : 'tgt_idle'}
                         className={`flex h-20 w-10 items-center justify-center border border-dashed border-[#EF4444] bg-[#EF4444]/15 text-[8px] font-bold text-[#FCA5A5] ${recoilClass}`}
@@ -752,6 +806,11 @@ export default function BattleSpriteLabScreen({
                     subtitle={activeSequence.cutIn.subtitle}
                     accentColor={activeSequence.cutIn.accentColor}
                     secondaryColor={activeSequence.cutIn.secondaryColor}
+                    palette={activeSequence.cutIn.palette}
+                    eyeFocus={activeSequence.cutIn.eyeFocus}
+                    mode={animMode}
+                    phase={sampledKuuga.cutInPhase}
+                    phaseProgress={sampledKuuga.cutInPhaseProgress}
                     visible={true}
                     progress={sampledKuuga.cutInProgress}
                     isPaused={animPaused}
@@ -771,7 +830,7 @@ export default function BattleSpriteLabScreen({
                   {activeSequence.skillName.toUpperCase()}
                 </span>
                 <span className="tabular-nums text-[#E8E9ED]">
-                  {Math.round(animElapsedMs)}ms / {activeSequence.previewDurationMs}ms ({(activeSequence.previewDurationMs / 1000).toFixed(1)}s)
+                  {Math.round(animElapsedMs)}ms / {totalPlaybackDurationMs}ms ({(totalPlaybackDurationMs / 1000).toFixed(2)}s · {animMode.toUpperCase()})
                 </span>
                 <span className="text-[#9299A6]">·</span>
                 <span className="tabular-nums text-[#45D9FF]">
@@ -779,6 +838,15 @@ export default function BattleSpriteLabScreen({
                 </span>
                 <span className="text-[#9299A6]">·</span>
                 <span className="text-[#EAB308]">{sampledKuuga.phaseLabel}</span>
+                <span className="text-[#9299A6]">·</span>
+                <span className="tabular-nums text-[#D4B477]">
+                  Shot {sampledKuuga.cameraShot.type}
+                </span>
+                {sampledKuuga.cutInActive && (
+                  <span className="tabular-nums text-[#FCA5A5]">
+                    Cut-In {sampledKuuga.cutInPhase}
+                  </span>
+                )}
                 <span className="text-[#9299A6]">·</span>
                 <span className="tabular-nums text-[#9299A6]">
                   Cam {Math.round(sampledKuuga.camera.zoom * 100)}%
@@ -814,34 +882,87 @@ export default function BattleSpriteLabScreen({
               </div>
             </div>
 
-            {animSeqKey === 'ultimateSkill' && (
+            {animSeqKey === 'activeSkill' && (
               <div className="mt-2 flex flex-wrap gap-1.5 text-[9px] tabular-nums">
                 {(
                   [
-                    { label: '0.0–0.7s Cut-In', min: 0, max: 700 },
-                    { label: '0.7–1.2s Charge', min: 700, max: 1200 },
-                    { label: '1.2–1.8s Leap', min: 1200, max: 1800 },
-                    { label: '1.8–2.2s Flying Kick', min: 1800, max: 2200 },
-                    { label: '2.2–2.8s Impact', min: 2200, max: 2800 },
-                    { label: '2.8–3.5s Land', min: 2800, max: 3501 },
+                    { label: 'Gather', min: 0, max: 250 },
+                    { label: 'Dash', min: 250, max: 550 },
+                    { label: 'Impact', min: 550, max: 850 },
+                    { label: 'Embers', min: 850, max: 1100 },
+                    { label: 'Recover', min: 1100, max: 1501 },
                   ] as const
                 ).map((m) => {
-                  const active = animElapsedMs >= m.min && animElapsedMs < m.max;
+                  const startPlayMs = mapCanonicalMsToPlaybackMs(activeSequence, m.min, animMode);
+                  const endPlayMs = mapCanonicalMsToPlaybackMs(activeSequence, Math.min(m.max, activeSequence.previewDurationMs), animMode);
+                  const active =
+                    sampledKuuga.canonicalElapsedMs >= m.min &&
+                    sampledKuuga.canonicalElapsedMs < m.max;
                   return (
                     <button
                       key={m.label}
                       type="button"
                       onClick={() => {
                         if (activeCutscene && activeCutscene.sequence.id === activeSequence.id) {
-                          cutsceneCtrl.seek(m.min);
+                          cutsceneCtrl.seek(startPlayMs);
                         } else {
                           cutsceneCtrl.start({
                             sequence: activeSequence,
                             targetLabel: 'Target',
                             startPaused: true,
                             initialSpeed: animSpeed,
+                            initialMode: animMode,
                           });
-                          cutsceneCtrl.seek(m.min);
+                          cutsceneCtrl.seek(startPlayMs);
+                        }
+                      }}
+                      className={`cursor-pointer border px-1.5 py-0.5 ${
+                        active
+                          ? 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FDE68A]'
+                          : 'border-[#303642] bg-[#0C0E12] text-[#9299A6] hover:text-[#E8E9ED]'
+                      }`}
+                    >
+                      {(startPlayMs / 1000).toFixed(2)}–{(endPlayMs / 1000).toFixed(2)}s {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {animSeqKey === 'ultimateSkill' && (
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[9px] tabular-nums">
+                {(
+                  [
+                    { label: 'Cut-In', min: 0, max: 900 },
+                    { label: 'Foot Charge', min: 900, max: 1550 },
+                    { label: 'Foot Focus', min: 1550, max: 2050 },
+                    { label: 'Impact Pass', min: 2050, max: 2280 },
+                    { label: 'Landing', min: 2280, max: 2600 },
+                    { label: 'Delayed Blast', min: 2600, max: 3150 },
+                    { label: 'Restore', min: 3150, max: 3501 },
+                  ] as const
+                ).map((m) => {
+                  const startPlayMs = mapCanonicalMsToPlaybackMs(activeSequence, m.min, animMode);
+                  const endPlayMs = mapCanonicalMsToPlaybackMs(activeSequence, Math.min(m.max, activeSequence.previewDurationMs), animMode);
+                  const active =
+                    sampledKuuga.canonicalElapsedMs >= m.min &&
+                    sampledKuuga.canonicalElapsedMs < m.max;
+                  return (
+                    <button
+                      key={m.label}
+                      type="button"
+                      onClick={() => {
+                        if (activeCutscene && activeCutscene.sequence.id === activeSequence.id) {
+                          cutsceneCtrl.seek(startPlayMs);
+                        } else {
+                          cutsceneCtrl.start({
+                            sequence: activeSequence,
+                            targetLabel: 'Target',
+                            startPaused: true,
+                            initialSpeed: animSpeed,
+                            initialMode: animMode,
+                          });
+                          cutsceneCtrl.seek(startPlayMs);
                         }
                       }}
                       className={`cursor-pointer border px-1.5 py-0.5 ${
@@ -850,7 +971,7 @@ export default function BattleSpriteLabScreen({
                           : 'border-[#303642] bg-[#0C0E12] text-[#9299A6] hover:text-[#E8E9ED]'
                       }`}
                     >
-                      {m.label}
+                      {(startPlayMs / 1000).toFixed(2)}–{(endPlayMs / 1000).toFixed(2)}s {m.label}
                     </button>
                   );
                 })}
@@ -860,9 +981,9 @@ export default function BattleSpriteLabScreen({
             <input
               type="range"
               min={0}
-              max={activeSequence.previewDurationMs}
+              max={totalPlaybackDurationMs}
               step={10}
-              value={Math.round(animElapsedMs)}
+              value={Math.min(totalPlaybackDurationMs, Math.round(animElapsedMs))}
               onChange={(e) => {
                 const targetMs = Number(e.target.value);
                 if (activeCutscene && activeCutscene.sequence.id === activeSequence.id) {
@@ -873,6 +994,7 @@ export default function BattleSpriteLabScreen({
                     targetLabel: 'Target',
                     startPaused: true,
                     initialSpeed: animSpeed,
+                    initialMode: animMode,
                   });
                   cutsceneCtrl.seek(targetMs);
                 }

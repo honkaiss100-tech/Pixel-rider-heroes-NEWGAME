@@ -47,7 +47,7 @@ import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import { resolveDisplayRarity } from './HeroesScreen';
 import { RiderProgressionPanel } from './RiderProgressionPanel';
 import { BURNING_CHURCH_STAGE } from './battleData';
-import { getRiderSkillAnimationConfig, getSkillPreviewSequenceForSlot, useSkillCutsceneController, useSkillPreviewAssetValidation } from './skillAnimation';
+import { getRiderSkillAnimationConfig, getSequencePlaybackDurationMs, getSkillPreviewSequenceForSlot, useSkillCutsceneController, useSkillPreviewAssetValidation } from './skillAnimation';
 import { SkillCutsceneStage } from './UltimateCutIn';
 import { createEmptyInventory } from './progression/itemDatabase';
 import type { PlayerInventoryState } from './progression/itemDatabase';
@@ -650,7 +650,11 @@ export default function RiderDetailsScreen({
       } else if (e.key === ' ') {
         e.preventDefault();
         const cur = skillPreviewCtrl.active;
-        if (cur && !cur.isPlaying && cur.elapsedMs >= cur.sequence.previewDurationMs) {
+        if (
+          cur &&
+          !cur.isPlaying &&
+          cur.elapsedMs >= getSequencePlaybackDurationMs(cur.sequence, cur.mode)
+        ) {
           skillPreviewCtrl.replay();
         } else {
           skillPreviewCtrl.togglePause();
@@ -663,7 +667,8 @@ export default function RiderDetailsScreen({
     isSkillPreviewOpen,
     skillPreviewCtrl.active?.isPlaying,
     skillPreviewCtrl.active?.elapsedMs,
-    skillPreviewCtrl.active?.sequence.previewDurationMs,
+    skillPreviewCtrl.active?.mode,
+    skillPreviewCtrl.active?.sequence,
     skillPreviewCtrl.cancel,
     skillPreviewCtrl.replay,
     skillPreviewCtrl.togglePause,
@@ -2646,9 +2651,14 @@ export default function RiderDetailsScreen({
             stackLabel: t.skillPreviewStackLabel,
             fallbackNotice: t.skillPreviewFallbackNotice,
             previewTag: t.skillPreviewReadOnlyLabel,
+            modeNormal: t.skillPreviewModeNormal,
+            modeQuick: t.skillPreviewModeQuick,
           }}
           onReplay={() => skillPreviewCtrl.replay()}
           onTogglePause={() => skillPreviewCtrl.togglePause()}
+          onToggleMode={() =>
+            skillPreviewCtrl.setMode(skillPreviewCtrl.active?.mode === 'quick' ? 'normal' : 'quick')
+          }
           onToggleSpeed={() =>
             skillPreviewCtrl.setSpeed(skillPreviewCtrl.active?.speed === 1 ? 2 : 1)
           }

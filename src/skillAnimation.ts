@@ -4,15 +4,16 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Phase 04.9-P0.3 Premium Cinematic Combat Animation Core
+ * PIXEL RIDER HEROES — R1 Signature Cut-in & Cinematic Animation Core
  *
- * Centralized, reusable data-driven sprite-sheet animation, camera choreography,
- * afterimage sampling, visual hit-stop, and layered VFX timeline engine.
+ * Centralized, reusable data-driven sprite-sheet animation, shot-based camera
+ * choreography, Normal/Quick single-timeline playback, afterimage sampling,
+ * visual hit-stop, and layered procedural VFX engine.
  *
  * STRICT SCOPE:
  *  - Visual presentation ONLY — zero combat formulas, damage, targeting, or saves
  *  - Authoritative 600ms combat timing (200/100/300ms) is NEVER modified
- *  - Enabled strictly for Kuuga Mighty Form ('heisei_01_kuuga') in this prototype
+ *  - Enabled strictly for Kuuga Mighty Form ('heisei_01_kuuga') in this phase
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +21,7 @@ import type { BattleSpeedMode } from './battleData';
 import type { SkillSlotKey } from './skillDatabase';
 import { BATCH_01_SKILL_IDS } from './skillDatabase';
 import { COMBAT_TIMING_CONFIG } from './combatState';
+import { R5_GOLDEN_FIRE_PALETTE, sharedAdaptiveVfxMonitor } from './proceduralPixelVfx';
 
 // =============================================================================
 // REUSABLE TYPES
@@ -83,6 +85,138 @@ export type CameraShakeStrength = 'none' | 'micro' | 'light' | 'heavy';
 
 export type SkillCutsceneMode = 'inline' | 'mini' | 'fullscreen';
 
+export type CinematicPlaybackMode = 'normal' | 'quick';
+
+export type CinematicCameraShotType =
+  | 'wide'
+  | 'hero_closeup'
+  | 'limb_focus'
+  | 'dynamic_track'
+  | 'impact_zoom'
+  | 'wide_recovery';
+
+export type CinematicCameraFocusTarget =
+  | 'hero'
+  | 'belt'
+  | 'fist'
+  | 'foot'
+  | 'target'
+  | 'stage';
+
+export interface CinematicCameraShotSpec {
+  readonly type: CinematicCameraShotType;
+  readonly focusTarget: CinematicCameraFocusTarget;
+  /** Optional explicit normalized stage focal anchor (0..1, default derived from focusTarget). */
+  readonly focusX?: number;
+  readonly focusY?: number;
+  /** Optional camera easing curve for this shot (defaults to easeOutCubic). */
+  readonly easing?: AnimationEasingName;
+}
+
+export interface ResolvedCinematicCameraState {
+  readonly shotType: CinematicCameraShotType;
+  readonly focusTarget: CinematicCameraFocusTarget;
+  readonly scale: number;
+  /** Safe translate offsets in percent of container dimensions (with transform-origin: 50% 50%). */
+  readonly translateXPercent: number;
+  readonly translateYPercent: number;
+  /** Safe clamped shake offsets in px guaranteed not to exceed available zoom bleed margin. */
+  readonly shakeX: number;
+  readonly shakeY: number;
+  /** Always centered for mathematically edge-safe scaling. */
+  readonly originXPercent: 50;
+  readonly originYPercent: 50;
+  readonly dimOpacity: number;
+}
+
+export type CutInPhase =
+  | 'none'
+  | 'panel_enter'
+  | 'art_reveal'
+  | 'eye_focus'
+  | 'title_reveal'
+  | 'combined_reveal'
+  | 'exit';
+
+export interface CutInEyeFocusConfig {
+  /** Normalized horizontal center of the character's eyes inside the Full Art image (0..1). */
+  readonly centerX: number;
+  /** Normalized vertical center of the character's eyes inside the Full Art image (0..1). */
+  readonly centerY: number;
+  /** Zoom factor for the brief eye-focus beat before transitioning into battle. */
+  readonly zoom: number;
+  /** Subtle horizontal framing bias inside the stepped eye aperture (%). */
+  readonly framingBiasX?: number;
+}
+
+export interface CutInPaletteConfig {
+  readonly crimson: string;
+  readonly deepCrimson: string;
+  readonly antiqueGold: string;
+  readonly ivory: string;
+  readonly charcoal: string;
+}
+
+export const DEFAULT_SIGNATURE_CUTIN_PALETTE: CutInPaletteConfig = {
+  crimson: '#A81C20',
+  deepCrimson: '#4E0E13',
+  antiqueGold: '#D4B477',
+  ivory: '#F5EFE0',
+  charcoal: '#12151C',
+};
+
+/** Data-driven skill presentation tier reusable for future Riders. */
+export type SkillPresentationTier =
+  | 'none'
+  | 'compact_title'
+  | 'passive_notice'
+  | 'signature_cutin';
+
+export interface SkillPresentationConfig {
+  readonly tier: SkillPresentationTier;
+  readonly showBanner: boolean;
+  /** Display duration in ms (canonical time) for compact title or passive notice banners. */
+  readonly bannerDurationMs: number;
+  readonly bannerStyle: 'none' | 'compact_title' | 'passive_notice' | 'cutin';
+  readonly accentColor?: string;
+  readonly secondaryColor?: string;
+}
+
+export const DEFAULT_SKILL_PRESENTATION_BY_SLOT: Readonly<
+  Record<SkillSlotKey, SkillPresentationConfig>
+> = {
+  basicAttack: {
+    tier: 'none',
+    showBanner: false,
+    bannerDurationMs: 0,
+    bannerStyle: 'none',
+  },
+  activeSkill: {
+    tier: 'compact_title',
+    showBanner: true,
+    bannerDurationMs: 920,
+    bannerStyle: 'compact_title',
+    accentColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.crimson,
+    secondaryColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.antiqueGold,
+  },
+  passiveSkill: {
+    tier: 'passive_notice',
+    showBanner: true,
+    bannerDurationMs: 1100,
+    bannerStyle: 'passive_notice',
+    accentColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.antiqueGold,
+    secondaryColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.ivory,
+  },
+  ultimateSkill: {
+    tier: 'signature_cutin',
+    showBanner: true,
+    bannerDurationMs: 900,
+    bannerStyle: 'cutin',
+    accentColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.crimson,
+    secondaryColor: DEFAULT_SIGNATURE_CUTIN_PALETTE.antiqueGold,
+  },
+};
+
 export interface SkillAnimationStep {
   /** 1-based frame index in the sprite sheet (1..16). */
   readonly frame: number;
@@ -145,15 +279,68 @@ export interface SkillAnimationStep {
   readonly impactFlash?: boolean;
   /** Launch-spot burst when leaping off the stone floor. */
   readonly launchBurst?: boolean;
+  /** Optional reusable shot-based camera descriptor for the R1 cinematic camera system. */
+  readonly cameraShot?: CinematicCameraShotSpec;
+  /** Optional explicit shot identifier (e.g. 'SHOT 01'..'SHOT 07'). */
+  readonly shotId?: string;
+  /** Gathers golden embers & builds dense organic flame around the measured kicking boot. */
+  readonly kickFootCharge?: boolean;
+  /** Triggers the delayed cosmetic explosion on the target sprite (strictly visual, zero damage). */
+  readonly delayedExplosion?: boolean;
+  /** Optional explicit Quick Mode duration (ms) for exact multi-shot Quick rhythm. */
+  readonly quickDurationMs?: number;
+  /** Signature high-contrast impact frame displayed for ~1–2 frames at 60 FPS (R8). */
+  readonly impactFrame?: ImpactFrameKind;
+  /** Duration (ms) of the signature impact frame (default 32ms ≈ 2 frames @ 60 FPS). */
+  readonly impactFrameDurationMs?: number;
+  /** Fist energy gathering/ignition sub-mode for Mighty Assault (R8). */
+  readonly fistChargeMode?: 'gather' | 'ignite' | 'trail';
+  /** Marks grounded foot-contact frames in running shots (R8). */
+  readonly footstepFire?: boolean;
+  /** Optional full-screen cinematic splash artwork displayed right before the diving strike. */
+  readonly splashAsset?: string;
+}
+
+export type ImpactFrameKind = 'none' | 'contact' | 'explosion';
+
+export interface FootstepFireEvent {
+  readonly id: string;
+  /** Canonical timeline timestamp (ms) when Kuuga's grounded foot strikes the stone floor. */
+  readonly spawnMs: number;
+  /** Lifetime (ms) in canonical timeline time before flame fades completely. */
+  readonly durationMs: number;
+  /** Fixed battlefield world offset (ratio of canvasPx) where the flame remains planted. */
+  readonly dxRatio: number;
+  /** Deterministic seed for organic flame shape variation. */
+  readonly seed: number;
+}
+
+export interface ActiveFootstepFire {
+  readonly id: string;
+  readonly dxRatio: number;
+  readonly progress: number;
+  readonly seed: number;
 }
 
 export interface SkillCutInConfig {
-  /** Duration of the Full Art cut-in before movement starts (ms, at 1x speed). */
+  /** Duration of the Full Art cut-in in Normal mode before movement starts (ms, at 1x speed). */
   readonly durationMs: number;
+  /** Condensed cut-in duration in Quick mode (target 300–450ms at 1x speed). */
+  readonly quickDurationMs?: number;
+  /** Optional canonical start timestamp (ms) for mid-air cut-ins (defaults to 0). */
+  readonly startMs?: number;
+  /** Optional shot label owning this cut-in (defaults to 'SHOT 01'). */
+  readonly shotId?: string;
+  /** Optional supplied Attack Cut-in artwork path (defaults to Rider fullArt). */
+  readonly artAsset?: string;
   readonly skillName: string;
   readonly subtitle: string;
   readonly accentColor: string;
   readonly secondaryColor: string;
+  /** Optional original JRPG motion-graphic palette (defaults to Crimson/Gold/Ivory/Charcoal). */
+  readonly palette?: CutInPaletteConfig;
+  /** Optional eye-focus close-up coordinates inside the Rider's existing Full Art. */
+  readonly eyeFocus?: CutInEyeFocusConfig;
 }
 
 export interface SkillAnimationSequence {
@@ -165,8 +352,12 @@ export interface SkillAnimationSequence {
   readonly skillName: string;
   /** Presentation mode: inline battlefield VFX, mini focused cutscene, or fullscreen cinematic. */
   readonly cutsceneMode: SkillCutsceneMode;
+  /** Optional R2 data-driven presentation hierarchy override (defaults by skillSlot). */
+  readonly presentation?: SkillPresentationConfig;
   /** Total preview duration in ms at 1x speed (includes cut-in if configured). */
   readonly previewDurationMs: number;
+  /** Optional explicit Quick Mode total duration (ms) for sequences without cut-ins. */
+  readonly quickDurationMs?: number;
   /** Exact ordered frame sequence requested for the prototype. */
   readonly frameOrder: readonly number[];
   /** Optional cinematic Full Art cut-in played before sprite movement begins. */
@@ -185,6 +376,20 @@ export interface SkillAnimationSequence {
   readonly passiveMaxStacks?: number;
   /** Optional per-stack bonus label displayed during passive preview demonstration. */
   readonly passiveStackBonusLabel?: string;
+  /** R8: Optional stationary world-anchored footstep fire spawn events (grounded frames only). */
+  readonly footstepFireEvents?: readonly FootstepFireEvent[];
+}
+
+/** Resolves effective skill presentation hierarchy for any Rider skill sequence. */
+export function resolveSkillPresentation(
+  sequence: Pick<SkillAnimationSequence, 'skillSlot' | 'presentation' | 'cutIn'>
+): SkillPresentationConfig {
+  if (sequence.presentation) return sequence.presentation;
+  const base = DEFAULT_SKILL_PRESENTATION_BY_SLOT[sequence.skillSlot];
+  if (base.tier === 'signature_cutin' && !sequence.cutIn) {
+    return DEFAULT_SKILL_PRESENTATION_BY_SLOT.activeSkill;
+  }
+  return base;
 }
 
 export interface PassiveAuraAnimationConfig {
@@ -248,6 +453,13 @@ export interface SampledSkillAnimationState {
   readonly beltGlow: boolean;
   readonly fistFlame: boolean;
   readonly kickLegTrail: boolean;
+  readonly kickFootCharge: boolean;
+  /** Smooth ramp [0..1] for golden boot flame buildup across gather → launch → dive. */
+  readonly kickFootChargeIntensity: number;
+  readonly delayedExplosion: boolean;
+  /** Normalized progress [0..1] across the delayed cosmetic explosion beat. */
+  readonly delayedExplosionProgress: number;
+  readonly shotId: string | null;
   readonly groundRing: 'none' | 'charge' | 'blast';
   readonly speedLines: 'none' | 'dash' | 'dive';
   readonly afterimages: readonly AfterimageSample[];
@@ -269,7 +481,46 @@ export interface SampledSkillAnimationState {
   readonly vfxLoopProgress: number;
   readonly cutInActive: boolean;
   readonly cutInProgress: number;
+  /** R2 signature cut-in sub-phase ('panel_enter' | 'art_reveal' | 'eye_focus' | 'title_reveal' | 'combined_reveal' | 'exit' | 'none'). */
+  readonly cutInPhase: CutInPhase;
+  /** Normalized progress [0..1] within the active cut-in sub-phase. */
+  readonly cutInPhaseProgress: number;
+  /** Active camera shot descriptor for reusable tracking & debug inspection. */
+  readonly cameraShot: CinematicCameraShotSpec;
+  /** Playback mode used to sample this state ('normal' | 'quick'). */
+  readonly playbackMode: CinematicPlaybackMode;
+  /** Canonical timeline timestamp (0..sequence.previewDurationMs) backing this sample. */
+  readonly canonicalElapsedMs: number;
   readonly isComplete: boolean;
+  /** Active fist flame sub-mode ('gather' | 'ignite' | 'trail') and smooth ramp [0..1] (R8). */
+  readonly fistChargeMode: 'gather' | 'ignite' | 'trail';
+  readonly fistChargeIntensity: number;
+  /** Signature high-contrast impact frame state (~1–2 frames @ 60 FPS) (R8). */
+  readonly isImpactFrameActive: boolean;
+  readonly impactFrameKind: ImpactFrameKind;
+  readonly impactFrameProgress: number;
+  /** Stationary world-anchored footstep fire clusters active at this timestamp (R8). */
+  readonly activeFootstepFires: readonly ActiveFootstepFire[];
+  /** Active full-screen pre-dive splash artwork path & normalized progress [0..1]. */
+  readonly splashAsset: string | null;
+  readonly splashProgress: number;
+}
+
+export interface PlaybackTimelineSegment {
+  readonly kind: 'cutIn' | 'step';
+  readonly stepIndex: number;
+  readonly canonicalStartMs: number;
+  readonly canonicalEndMs: number;
+  readonly playbackStartMs: number;
+  readonly playbackEndMs: number;
+  readonly weight: number;
+}
+
+export interface PlaybackTimelineMapping {
+  readonly mode: CinematicPlaybackMode;
+  readonly canonicalDurationMs: number;
+  readonly playbackDurationMs: number;
+  readonly segments: readonly PlaybackTimelineSegment[];
 }
 
 // =============================================================================
@@ -358,8 +609,8 @@ export const KUUGA_FRAME_ANCHORS: Readonly<Record<number, FrameAnchorSet>> = {
   10: { belt: { x: 0.503, y: 0.535 }, fist: { x: 0.730, y: 0.650 }, kickFoot: { x: 0.710, y: 0.895 } },
   11: { belt: { x: 0.517, y: 0.557 }, fist: { x: 0.793, y: 0.197 }, kickFoot: { x: 0.560, y: 0.720 } },
   12: { belt: { x: 0.523, y: 0.582 }, fist: { x: 0.773, y: 0.507 }, kickFoot: { x: 0.520, y: 0.790 } },
-  13: { belt: { x: 0.471, y: 0.569 }, fist: { x: 0.760, y: 0.440 }, kickFoot: { x: 0.871, y: 0.768 } },
-  14: { belt: { x: 0.462, y: 0.565 }, fist: { x: 0.750, y: 0.435 }, kickFoot: { x: 0.879, y: 0.736 } },
+  13: { belt: { x: 0.471, y: 0.569 }, fist: { x: 0.760, y: 0.440 }, kickFoot: { x: 0.845, y: 0.768 } },
+  14: { belt: { x: 0.462, y: 0.565 }, fist: { x: 0.750, y: 0.435 }, kickFoot: { x: 0.858, y: 0.732 } },
   15: { belt: { x: 0.490, y: 0.705 }, fist: { x: 0.560, y: 0.900 }, kickFoot: { x: 0.816, y: 0.907 } },
   16: { belt: { x: 0.454, y: 0.562 }, fist: { x: 0.781, y: 0.397 }, kickFoot: { x: 0.730, y: 0.895 } },
 };
@@ -415,6 +666,197 @@ export function clampCameraPanToBounds(
   };
 }
 
+/**
+ * Resolves a cut-in normalized progress [0..1] into explicit R2 choreographed phases.
+ *
+ * NORMAL (900ms exact rhythm):
+ *   0–120ms   : panel_enter  (dynamic stepped graphic panel entrance)
+ *   120–300ms : art_reveal   (character Full Art reveal)
+ *   300–500ms : eye_focus    (cinematic helmet & eye visor focus)
+ *   500–750ms : title_reveal (bold skill title reveal + golden energy sweep)
+ *   750–900ms : exit         (seamless transition into battle cinematic)
+ *
+ * QUICK (400ms bespoke rhythm — NOT accelerated Normal):
+ *   0–80ms    : panel_enter     (rapid stepped graphic entrance)
+ *   80–320ms  : combined_reveal (character + skill title reveal simultaneously)
+ *   320–400ms : exit            (seamless transition into combat)
+ */
+export function resolveCutInPhase(
+  progress: number,
+  mode: CinematicPlaybackMode = 'normal'
+): { readonly phase: CutInPhase; readonly phaseProgress: number } {
+  const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  if (mode === 'quick') {
+    const enterEnd = 80 / 400; // 0.20
+    const revealEnd = 320 / 400; // 0.80
+    if (p < enterEnd) {
+      return { phase: 'panel_enter', phaseProgress: p / enterEnd };
+    }
+    if (p < revealEnd) {
+      return { phase: 'combined_reveal', phaseProgress: (p - enterEnd) / (revealEnd - enterEnd) };
+    }
+    return { phase: 'exit', phaseProgress: (p - revealEnd) / (1 - revealEnd) };
+  }
+
+  const enterEnd = 120 / 900; // 0.1333
+  const artEnd = 300 / 900; // 0.3333
+  const eyeEnd = 500 / 900; // 0.5556
+  const titleEnd = 750 / 900; // 0.8333
+  if (p < enterEnd) {
+    return { phase: 'panel_enter', phaseProgress: p / enterEnd };
+  }
+  if (p < artEnd) {
+    return { phase: 'art_reveal', phaseProgress: (p - enterEnd) / (artEnd - enterEnd) };
+  }
+  if (p < eyeEnd) {
+    return { phase: 'eye_focus', phaseProgress: (p - artEnd) / (eyeEnd - artEnd) };
+  }
+  if (p < titleEnd) {
+    return { phase: 'title_reveal', phaseProgress: (p - eyeEnd) / (titleEnd - eyeEnd) };
+  }
+  return { phase: 'exit', phaseProgress: (p - titleEnd) / (1 - titleEnd) };
+}
+
+/**
+ * Mathematically edge-safe cinematic camera resolver.
+ * Uses centered transform-origin (50% 50%) with `translate3d(tx%, ty%, 0) scale(s)`.
+ * For ANY scale s >= 1, clamping |tx|, |ty| <= (s - 1) / 2 guarantees zero blank
+ * black edges at every aspect ratio, zoom, pan, and damped impact shake.
+ */
+export function resolveCinematicCameraTransform(
+  sampled: Pick<
+    SampledSkillAnimationState,
+    'camera' | 'cameraShot' | 'shakeOffsetX' | 'shakeOffsetY' | 'dxRatio' | 'dyRatio'
+  > & { readonly frameIndex?: number },
+  options: {
+    readonly facing?: 'left' | 'right';
+    readonly isPassive?: boolean;
+    readonly minZoom?: number;
+    readonly stageWidthPx?: number;
+    readonly stageHeightPx?: number;
+  } = {}
+): ResolvedCinematicCameraState {
+  const dirSign = options.facing === 'left' ? -1 : 1;
+  const isPassive = Boolean(options.isPassive);
+  const stageW = Math.max(320, options.stageWidthPx ?? 960);
+  const stageH = Math.max(200, options.stageHeightPx ?? 540);
+  const shot = sampled.cameraShot;
+
+  // Exact neutral battlefield restoration when wide camera settles to 1.00x with zero shake/pan
+  if (
+    !isPassive &&
+    sampled.camera.shake === 'none' &&
+    sampled.camera.zoom <= 1.0005 &&
+    Math.abs(sampled.camera.panXRatio) < 1e-4 &&
+    Math.abs(sampled.camera.panYRatio) < 1e-4 &&
+    (options.minZoom ?? 1.03) <= 1.0005 &&
+    shot.type === 'wide_recovery'
+  ) {
+    return {
+      shotType: shot.type,
+      focusTarget: shot.focusTarget,
+      scale: 1,
+      translateXPercent: 0,
+      translateYPercent: 0,
+      shakeX: 0,
+      shakeY: 0,
+      originXPercent: 50,
+      originYPercent: 50,
+      dimOpacity: sampled.camera.dimOpacity,
+    };
+  }
+
+  const shakeBleedMargin =
+    sampled.camera.shake === 'heavy'
+      ? 14
+      : sampled.camera.shake === 'light'
+        ? 8
+        : sampled.camera.shake === 'micro'
+          ? 5
+          : 2;
+  const minBleedZoom = 1 + (shakeBleedMargin * 2) / Math.min(stageW, stageH);
+  const scale = Math.max(options.minZoom ?? 1.03, minBleedZoom, sampled.camera.zoom);
+
+  // Base focal bias per shot type (normalized displacement from stage center)
+  let baseFocusBiasX = 0;
+  let baseFocusBiasY = 0;
+
+  if (!isPassive) {
+    if (typeof shot.focusX === 'number') {
+      baseFocusBiasX = (0.5 - shot.focusX) * 0.48 * dirSign;
+    } else {
+      switch (shot.focusTarget) {
+        case 'hero':
+          baseFocusBiasX = 0.08 * dirSign;
+          break;
+        case 'belt':
+          baseFocusBiasX = 0.07 * dirSign;
+          baseFocusBiasY = -0.02;
+          break;
+        case 'fist':
+          baseFocusBiasX = (0.06 - sampled.dxRatio * 0.08) * dirSign;
+          baseFocusBiasY = 0.02;
+          break;
+        case 'foot': {
+          // Track frame-specific measured boot anchor tightly so burning boot stays centered in close-up zoom
+          const fIdx = sampled.frameIndex ?? 14;
+          const anchor = (KUUGA_FRAME_ANCHORS[fIdx] ?? KUUGA_FRAME_ANCHORS[14]).kickFoot;
+          const baseline = KUUGA_FRAME_BASELINES[fIdx] ?? KUUGA_SKILL_SHEET_CONFIG.baselineY;
+          const footLocalX = (anchor.x - KUUGA_SKILL_SHEET_CONFIG.anchorX) * KUUGA_SKILL_SHEET_CONFIG.renderScale;
+          const footLocalY = (anchor.y - baseline / KUUGA_SKILL_SHEET_CONFIG.frameHeight) * KUUGA_SKILL_SHEET_CONFIG.renderScale;
+          baseFocusBiasX = (0.16 - (sampled.dxRatio + footLocalX * 0.9) * 0.28) * dirSign;
+          baseFocusBiasY = -(0.09 + (sampled.dyRatio + footLocalY * 0.65) * 0.28);
+          break;
+        }
+        case 'target':
+          baseFocusBiasX = -0.1 * dirSign;
+          break;
+        case 'stage':
+        default:
+          baseFocusBiasX = 0;
+          break;
+      }
+    }
+    if (typeof shot.focusY === 'number') {
+      baseFocusBiasY = (0.5 - shot.focusY) * 0.4;
+    }
+  }
+
+  // Combine shot framing bias with timeline pan ratio (never inverted blindly)
+  const rawTx = isPassive ? 0 : baseFocusBiasX + -sampled.camera.panXRatio * 0.42 * dirSign;
+  const rawTy = isPassive ? 0 : baseFocusBiasY + sampled.camera.panYRatio * 0.36;
+
+  // Strict edge-safe bounds under translate3d(tx%, ty%, 0) scale(s) around 50% 50%
+  const maxSafeFraction = Math.max(0, (scale - 1) / 2);
+  // Reserve pixel bleed room for shake so even peak shake stays strictly inside the artwork
+  const reserveX = Math.min(maxSafeFraction * 0.35, Math.abs(sampled.shakeOffsetX) / stageW);
+  const reserveY = Math.min(maxSafeFraction * 0.35, Math.abs(sampled.shakeOffsetY) / stageH);
+  const panCapX = Math.max(0, maxSafeFraction - reserveX);
+  const panCapY = Math.max(0, maxSafeFraction - reserveY);
+
+  const clampedTx = Math.max(-panCapX, Math.min(panCapX, rawTx));
+  const clampedTy = Math.max(-panCapY, Math.min(panCapY, rawTy));
+
+  // Clamp shake strictly within remaining edge bleed margin (zero black edges ever)
+  const availShakePxX = Math.max(0, (maxSafeFraction - Math.abs(clampedTx)) * stageW);
+  const availShakePxY = Math.max(0, (maxSafeFraction - Math.abs(clampedTy)) * stageH);
+  const shakeX = Math.max(-availShakePxX, Math.min(availShakePxX, sampled.shakeOffsetX));
+  const shakeY = Math.max(-availShakePxY, Math.min(availShakePxY, sampled.shakeOffsetY));
+
+  return {
+    shotType: shot.type,
+    focusTarget: shot.focusTarget,
+    scale,
+    translateXPercent: clampedTx * 100,
+    translateYPercent: clampedTy * 100,
+    shakeX,
+    shakeY,
+    originXPercent: 50,
+    originYPercent: 50,
+    dimOpacity: sampled.camera.dimOpacity,
+  };
+}
+
 const AUTHORITATIVE_ACTION_MS = COMBAT_TIMING_CONFIG.basicAttackDurationMs; // 600ms
 
 /**
@@ -430,18 +872,21 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
   skillSlot: 'basicAttack',
   skillName: 'Mighty Punch',
   cutsceneMode: 'inline',
+  presentation: DEFAULT_SKILL_PRESENTATION_BY_SLOT.basicAttack,
   previewDurationMs: 800,
+  quickDurationMs: 500,
   frameOrder: [1, 2, 3, 5, 6, 7, 8, 1],
   cutIn: null,
   impactStepIndex: 4, // Frame 6 (peak horizontal punch reach!)
   fitsAuthoritativeCombatWindow: 800 <= AUTHORITATIVE_ACTION_MS,
   timingCompatibilityNote:
-    '0.80s preview exceeds the authoritative 0.60s Basic Attack window (200/100/300ms). Full eased preview runs independently; live Battle Test synchronizes windup/hit/recovery directly to authoritative 0.60s phases without altering combat timing.',
+    '0.80s Normal / 0.50s Quick preview. Full eased anticipation, dash, impact (55ms hit-stop, 1.00–1.05x camera zoom), and recovery run independently without altering authoritative 0.60s combat timing.',
   steps: [
     {
       frame: 1,
       startMs: 0,
       endMs: 65,
+      quickDurationMs: 40,
       dxStart: 0.0,
       dxEnd: -0.05,
       dyStart: 0,
@@ -449,14 +894,16 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       easing: 'easeOutCubic',
       phaseLabel: 'COIL',
       camZoomStart: 1.0,
-      camZoomEnd: 1.03,
+      camZoomEnd: 1.01,
       camPanXStart: 0,
-      camPanXEnd: -0.015,
+      camPanXEnd: -0.01,
+      cameraShot: { type: 'hero_closeup', focusTarget: 'hero' },
     },
     {
       frame: 2,
       startMs: 65,
       endMs: 165,
+      quickDurationMs: 65,
       dxStart: -0.05,
       dxEnd: 0.34,
       dyStart: 0,
@@ -467,15 +914,17 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       speedLines: 'dash',
       afterimageCount: 1,
       afterimageTint: '#FDE68A',
-      camZoomStart: 1.03,
-      camZoomEnd: 1.05,
-      camPanXStart: -0.015,
-      camPanXEnd: 0.05,
+      camZoomStart: 1.01,
+      camZoomEnd: 1.02,
+      camPanXStart: -0.01,
+      camPanXEnd: 0.02,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero' },
     },
     {
       frame: 3,
       startMs: 165,
       endMs: 265,
+      quickDurationMs: 65,
       dxStart: 0.34,
       dxEnd: 0.68,
       dyStart: -0.02,
@@ -484,31 +933,35 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       phaseLabel: 'STRIDE',
       speedLines: 'dash',
       afterimageCount: 2,
-      afterimageTint: '#FFC857',
-      camZoomStart: 1.05,
-      camZoomEnd: 1.06,
-      camPanXStart: 0.05,
-      camPanXEnd: 0.11,
+      afterimageTint: '#FFD166',
+      camZoomStart: 1.02,
+      camZoomEnd: 1.03,
+      camPanXStart: 0.02,
+      camPanXEnd: 0.03,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero' },
     },
     {
       frame: 5,
       startMs: 265,
       endMs: 350,
+      quickDurationMs: 50,
       dxStart: 0.68,
       dxEnd: 0.72,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeInQuad',
       phaseLabel: 'WINDUP',
-      camZoomStart: 1.06,
-      camZoomEnd: 1.07,
-      camPanXStart: 0.11,
-      camPanXEnd: 0.13,
+      camZoomStart: 1.03,
+      camZoomEnd: 1.04,
+      camPanXStart: 0.03,
+      camPanXEnd: 0.035,
+      cameraShot: { type: 'limb_focus', focusTarget: 'fist', easing: 'easeInQuad' },
     },
     {
       frame: 6,
       startMs: 350,
       endMs: 495,
+      quickDurationMs: 105,
       dxStart: 0.72,
       dxEnd: 0.88,
       dyStart: 0,
@@ -516,35 +969,39 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       easing: 'easeOutExpo',
       phaseLabel: 'IMPACT',
       impact: 'punch_flash',
-      hitStopMs: 44,
+      hitStopMs: 55,
       cameraShake: 'micro',
       enemyRecoil: 'light',
       afterimageCount: 1,
-      afterimageTint: '#FFF7D6',
-      camZoomStart: 1.07,
-      camZoomEnd: 1.08,
-      camPanXStart: 0.13,
-      camPanXEnd: 0.15,
+      afterimageTint: '#FFF6CC',
+      camZoomStart: 1.04,
+      camZoomEnd: 1.05,
+      camPanXStart: 0.035,
+      camPanXEnd: 0.045,
+      cameraShot: { type: 'impact_zoom', focusTarget: 'target', easing: 'easeOutExpo' },
     },
     {
       frame: 7,
       startMs: 495,
       endMs: 585,
+      quickDurationMs: 55,
       dxStart: 0.88,
       dxEnd: 0.90,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeOutCubic',
       phaseLabel: 'FOLLOW',
-      camZoomStart: 1.08,
-      camZoomEnd: 1.06,
-      camPanXStart: 0.15,
-      camPanXEnd: 0.14,
+      camZoomStart: 1.05,
+      camZoomEnd: 1.03,
+      camPanXStart: 0.045,
+      camPanXEnd: 0.025,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
     {
       frame: 8,
       startMs: 585,
       endMs: 705,
+      quickDurationMs: 70,
       dxStart: 0.90,
       dxEnd: 0.24,
       dyStart: 0,
@@ -554,15 +1011,17 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       phaseLabel: 'RETURN',
       afterimageCount: 1,
       afterimageTint: '#E5E7EB',
-      camZoomStart: 1.06,
+      camZoomStart: 1.03,
       camZoomEnd: 1.01,
-      camPanXStart: 0.14,
-      camPanXEnd: 0.02,
+      camPanXStart: 0.025,
+      camPanXEnd: 0.01,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
     {
       frame: 1,
       startMs: 705,
       endMs: 800,
+      quickDurationMs: 50,
       dxStart: 0.24,
       dxEnd: 0.0,
       dyStart: 0,
@@ -571,18 +1030,26 @@ const KUUGA_MIGHTY_PUNCH_SEQUENCE: SkillAnimationSequence = {
       phaseLabel: 'READY',
       camZoomStart: 1.01,
       camZoomEnd: 1.0,
-      camPanXStart: 0.02,
+      camPanXStart: 0.01,
       camPanXEnd: 0,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
   ],
 };
 
 /**
- * Mighty Assault — Active (1.5s)
+ * Mighty Assault — Active (1.50s Normal / 0.90s Quick)
  * Frames: 9 → 2 → 3 → 5 → 6 → 7 → 4 → 8 → 1
- * Synchronized charging pose (belt + F09 fist flame), running strides (F02/F03),
- * windup flame pulled behind shoulder (F05), peak-reach flaming punch impact (F06),
- * follow-through (F07), braking plant (F04), smooth recovery (F08 → F01).
+ *   0–250ms   : Golden energy gathers around attacking fist + compact skill title (F09)
+ *   250–550ms : Dynamic dash with smooth camera tracking (F02 → F03 → F05)
+ *   550–850ms : Synchronized blazing punch impact + 85ms hit-stop (F06, <= 1.18x zoom)
+ * Mighty Assault — R8 Delayed Energy Charge & Impact Frame Sequence
+ * Normal: 2400ms | Quick: 1200ms (independent crafted Quick profile)
+ *      0– 680ms (Q:   0– 300ms): Clean run toward target (no fire, aura, speed lines, or rings)
+ *    680–1330ms (Q: 300– 620ms): Stop in front of target; gather embers → ignite golden fist flame
+ *   1330–1520ms (Q: 620– 800ms): Punch impact + contact impact frame + 85ms hit-stop + light shake
+ *   1520–1850ms (Q: 800– 980ms): Release golden embers from contact point
+ *   1850–2400ms (Q: 980–1200ms): Restore character position and camera (1.00x)
  */
 const KUUGA_MIGHTY_ASSAULT_SEQUENCE: SkillAnimationSequence = {
   id: 'kuuga_mighty_assault',
@@ -592,108 +1059,135 @@ const KUUGA_MIGHTY_ASSAULT_SEQUENCE: SkillAnimationSequence = {
   skillSlot: 'activeSkill',
   skillName: 'Mighty Assault',
   cutsceneMode: 'mini',
-  previewDurationMs: 1500,
-  frameOrder: [9, 2, 3, 5, 6, 7, 4, 8, 1],
+  presentation: {
+    tier: 'compact_title',
+    showBanner: true,
+    bannerDurationMs: 780,
+    bannerStyle: 'compact_title',
+    accentColor: '#A81C20',
+    secondaryColor: '#D4B477',
+  },
+  previewDurationMs: 2400,
+  quickDurationMs: 1200,
+  frameOrder: [2, 3, 4, 5, 5, 6, 7, 8, 1],
   cutIn: null,
-  impactStepIndex: 4, // Frame 6 (peak horizontal reach contact!)
-  fitsAuthoritativeCombatWindow: 1500 <= AUTHORITATIVE_ACTION_MS,
+  impactStepIndex: 5, // Frame 6 (1330–1520ms peak punch contact)
+  fitsAuthoritativeCombatWindow: 2400 <= AUTHORITATIVE_ACTION_MS,
   timingCompatibilityNote:
-    '1.50s preview exceeds the authoritative 0.60s action window (200/100/300ms). Full camera-zoom & flaming punch sequence runs independently; live Battle Test syncs cleanly without altering combat timing.',
+    '2.40s Normal / 1.20s Quick R8 sequence (0–680 clean run, 680–1330 delayed fist charge, 1330–1520 impact + 32ms impact frame + 85ms hit-stop, 1520–1850 embers, 1850–2400 restore to 1.00x) without altering authoritative 0.60s combat timing.',
   steps: [
-    {
-      frame: 9,
-      startMs: 0,
-      endMs: 320,
-      dxStart: 0.0,
-      dxEnd: -0.07,
-      dyStart: 0,
-      dyEnd: 0,
-      easing: 'easeOutCubic',
-      phaseLabel: 'CHARGE',
-      aura: 'energy_charge',
-      fistFlame: true,
-      beltGlow: true,
-      groundRing: 'charge',
-      embers: 'low',
-      camZoomStart: 1.0,
-      camZoomEnd: 1.11,
-      camPanXStart: 0,
-      camPanXEnd: -0.025,
-      dimStart: 0,
-      dimEnd: 0.24,
-    },
+    // 0–680ms (Q: 0–300ms): Clean run toward target — ZERO fire, aura, speedLines, or ground rings
     {
       frame: 2,
-      startMs: 320,
-      endMs: 455,
-      dxStart: -0.07,
-      dxEnd: 0.32,
+      startMs: 0,
+      endMs: 220,
+      quickDurationMs: 95,
+      dxStart: 0.0,
+      dxEnd: 0.24,
       dyStart: 0,
-      dyEnd: -0.025,
-      arcLiftY: -0.035,
-      easing: 'easeInQuad',
-      phaseLabel: 'IGNITE DASH',
-      aura: 'energy_charge',
-      fistFlame: true,
-      launchBurst: true,
-      speedLines: 'dash',
-      afterimageCount: 2,
-      afterimageTint: '#F97316',
-      embers: 'high',
-      camZoomStart: 1.11,
-      camZoomEnd: 1.12,
-      camPanXStart: -0.025,
-      camPanXEnd: 0.05,
-      dimStart: 0.24,
-      dimEnd: 0.28,
+      dyEnd: 0,
+      easing: 'linear',
+      phaseLabel: 'RUN',
+      embers: 'none',
+      camZoomStart: 1.0,
+      camZoomEnd: 1.0,
+      camPanXStart: 0,
+      camPanXEnd: 0.015,
+      dimStart: 0,
+      dimEnd: 0.04,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero' },
     },
     {
       frame: 3,
-      startMs: 455,
-      endMs: 585,
-      dxStart: 0.32,
-      dxEnd: 0.68,
-      dyStart: -0.025,
+      startMs: 220,
+      endMs: 450,
+      quickDurationMs: 105,
+      dxStart: 0.24,
+      dxEnd: 0.50,
+      dyStart: 0,
+      dyEnd: 0,
+      easing: 'linear',
+      phaseLabel: 'RUN',
+      embers: 'none',
+      camZoomStart: 1.0,
+      camZoomEnd: 1.0,
+      camPanXStart: 0.015,
+      camPanXEnd: 0.035,
+      dimStart: 0.04,
+      dimEnd: 0.08,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero' },
+    },
+    {
+      frame: 4,
+      startMs: 450,
+      endMs: 680,
+      quickDurationMs: 100,
+      dxStart: 0.50,
+      dxEnd: 0.72,
+      dyStart: 0,
       dyEnd: 0,
       easing: 'easeOutCubic',
-      phaseLabel: 'BLAZE RUN',
-      aura: 'energy_charge',
+      phaseLabel: 'APPROACH',
+      embers: 'none',
+      camZoomStart: 1.0,
+      camZoomEnd: 1.02,
+      camPanXStart: 0.035,
+      camPanXEnd: 0.055,
+      dimStart: 0.08,
+      dimEnd: 0.14,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero' },
+    },
+    // 680–1330ms (Q: 300–620ms): Stop in front of target, gather golden embers → form organic fist flame
+    {
+      frame: 5,
+      startMs: 680,
+      endMs: 1030,
+      quickDurationMs: 170,
+      dxStart: 0.72,
+      dxEnd: 0.72,
+      dyStart: 0,
+      dyEnd: 0,
+      easing: 'easeOutCubic',
+      phaseLabel: 'GATHER',
       fistFlame: true,
-      speedLines: 'dash',
-      afterimageCount: 2,
-      afterimageTint: '#EF4444',
-      embers: 'high',
-      camZoomStart: 1.12,
-      camZoomEnd: 1.13,
-      camPanXStart: 0.05,
-      camPanXEnd: 0.11,
-      dimStart: 0.28,
-      dimEnd: 0.3,
+      fistChargeMode: 'gather',
+      embers: 'none',
+      camZoomStart: 1.02,
+      camZoomEnd: 1.08,
+      camPanXStart: 0.055,
+      camPanXEnd: 0.08,
+      dimStart: 0.14,
+      dimEnd: 0.24,
+      cameraShot: { type: 'limb_focus', focusTarget: 'fist', easing: 'easeOutCubic' },
     },
     {
       frame: 5,
-      startMs: 585,
-      endMs: 695,
-      dxStart: 0.68,
+      startMs: 1030,
+      endMs: 1330,
+      quickDurationMs: 150,
+      dxStart: 0.72,
       dxEnd: 0.72,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeInQuad',
-      phaseLabel: 'WINDUP',
-      aura: 'energy_charge',
+      phaseLabel: 'IGNITE FIST',
       fistFlame: true,
-      embers: 'high',
-      camZoomStart: 1.13,
-      camZoomEnd: 1.14,
-      camPanXStart: 0.11,
-      camPanXEnd: 0.13,
-      dimStart: 0.3,
-      dimEnd: 0.34,
+      fistChargeMode: 'ignite',
+      embers: 'none',
+      camZoomStart: 1.08,
+      camZoomEnd: 1.13,
+      camPanXStart: 0.08,
+      camPanXEnd: 0.095,
+      dimStart: 0.24,
+      dimEnd: 0.30,
+      cameraShot: { type: 'limb_focus', focusTarget: 'fist', easing: 'easeInQuad' },
     },
+    // 1330–1520ms (Q: 620–800ms): Synchronized punch + contact impact frame + 85ms hit-stop + controlled shake
     {
       frame: 6,
-      startMs: 695,
-      endMs: 965,
+      startMs: 1330,
+      endMs: 1520,
+      quickDurationMs: 180,
       dxStart: 0.72,
       dxEnd: 0.89,
       dyStart: 0,
@@ -701,104 +1195,96 @@ const KUUGA_MIGHTY_ASSAULT_SEQUENCE: SkillAnimationSequence = {
       easing: 'easeOutExpo',
       phaseLabel: 'BLAZE IMPACT',
       impact: 'fiery_punch',
-      hitStopMs: 68,
+      hitStopMs: 85,
       impactFlash: true,
-      groundRing: 'blast',
-      landingDust: true,
-      embers: 'high',
+      embers: 'none',
       cameraShake: 'light',
       enemyRecoil: 'medium',
-      camZoomStart: 1.14,
+      camZoomStart: 1.13,
       camZoomEnd: 1.16,
-      camPanXStart: 0.13,
-      camPanXEnd: 0.15,
-      dimStart: 0.34,
-      dimEnd: 0.36,
+      camPanXStart: 0.095,
+      camPanXEnd: 0.11,
+      dimStart: 0.30,
+      dimEnd: 0.32,
+      cameraShot: { type: 'impact_zoom', focusTarget: 'target', easing: 'easeOutExpo' },
     },
+    // 1520–1850ms (Q: 800–980ms): Release golden embers from contact point
     {
       frame: 7,
-      startMs: 965,
-      endMs: 1110,
+      startMs: 1520,
+      endMs: 1850,
+      quickDurationMs: 180,
       dxStart: 0.89,
-      dxEnd: 0.90,
+      dxEnd: 0.84,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeOutCubic',
-      phaseLabel: 'FOLLOW',
+      phaseLabel: 'EMBERS',
       embers: 'fade',
       camZoomStart: 1.16,
-      camZoomEnd: 1.1,
-      camPanXStart: 0.15,
-      camPanXEnd: 0.12,
-      dimStart: 0.36,
-      dimEnd: 0.24,
-    },
-    {
-      frame: 4,
-      startMs: 1110,
-      endMs: 1245,
-      dxStart: 0.90,
-      dxEnd: 0.60,
-      dyStart: 0,
-      dyEnd: 0,
-      easing: 'easeOutCubic',
-      phaseLabel: 'BRAKE',
-      landingDust: true,
-      embers: 'fade',
-      camZoomStart: 1.1,
-      camZoomEnd: 1.06,
-      camPanXStart: 0.12,
+      camZoomEnd: 1.07,
+      camPanXStart: 0.11,
       camPanXEnd: 0.06,
-      dimStart: 0.24,
-      dimEnd: 0.14,
+      dimStart: 0.32,
+      dimEnd: 0.16,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
+    // 1850–2400ms (Q: 980–1200ms): Restore character position and camera (1.00x)
     {
       frame: 8,
-      startMs: 1245,
-      endMs: 1385,
-      dxStart: 0.60,
-      dxEnd: 0.22,
+      startMs: 1850,
+      endMs: 2160,
+      quickDurationMs: 120,
+      dxStart: 0.84,
+      dxEnd: 0.24,
       dyStart: 0,
       dyEnd: 0,
-      arcLiftY: -0.05,
+      arcLiftY: -0.04,
       easing: 'easeInOutQuart',
       phaseLabel: 'RETURN',
-      embers: 'fade',
-      camZoomStart: 1.06,
+      embers: 'none',
+      camZoomStart: 1.07,
       camZoomEnd: 1.02,
       camPanXStart: 0.06,
-      camPanXEnd: 0.02,
-      dimStart: 0.14,
-      dimEnd: 0.04,
+      camPanXEnd: 0.015,
+      dimStart: 0.16,
+      dimEnd: 0.05,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
     {
       frame: 1,
-      startMs: 1385,
-      endMs: 1500,
-      dxStart: 0.22,
+      startMs: 2160,
+      endMs: 2400,
+      quickDurationMs: 100,
+      dxStart: 0.24,
       dxEnd: 0.0,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeOutCubic',
       phaseLabel: 'READY',
+      embers: 'none',
       camZoomStart: 1.02,
       camZoomEnd: 1.0,
-      camPanXStart: 0.02,
+      camPanXStart: 0.015,
       camPanXEnd: 0,
-      dimStart: 0.04,
+      dimStart: 0.05,
       dimEnd: 0,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
   ],
 };
 
 /**
- * Mighty Kick — Ultimate (3.5s)
- *  0.0–0.7s: Premium Full Art Cut-In (diagonal panels, red-gold lighting, metallic MIGHTY KICK)
- *  0.7–1.2s: Dim battlefield, illuminate belt & kicking leg, expanding ground energy ring (F9)
- *  1.2–1.8s: Explosive leap (F10→F11→F12), dynamic camera tracking, rising particles
- *  1.8–2.2s: Diagonal airborne flying kick (F13→F14), flaming trail, afterimages, speed lines
- *  2.2–2.8s: Finishing impact (F14), visual hit-stop, multi-layer fire explosion, shockwave, dust, debris, shake
- *  2.8–3.5s: Heroic landing (F15), fading embers, smooth camera reset, return to F16
+ * Mighty Kick — 8-Shot Ultimate Multi-Shot Cinematic
+ * Normal: 4800ms | Quick: 2200ms (independent crafted Quick profile)
+ *   SHOT 01 |    0– 900ms (Q:   0– 400ms): Full-body Kuuga Full Art Cut-in (eye-focus visor beat)
+ *   SHOT 02 |  900–1620ms (Q: 400– 690ms): Clean run + stationary procedural footstep fire
+ *   SHOT 03 | 1620–2020ms (Q: 690– 870ms): Rising jump (F11 → F12 tucked apex, zero body flames)
+ *   SHOT 04 | 2020–2660ms (Q: 870–1220ms): Pre-dive full-screen Kick Splash Cut (attached pixel art)
+ *   SHOT 05 | 2660–3220ms (Q:1220–1500ms): Diving burning-boot focus zoom (1.24→1.62x, F13 → F14)
+ *   SHOT 06 | 3220–3520ms (Q:1500–1680ms): Contact & pass-through + 110ms hit-stop (constant 1.62x)
+ *   SHOT 07 | 3520–3960ms (Q:1680–1870ms): Landing pose + smooth zoom-out (1.62→1.04x)
+ *   SHOT 08 | 3960–4800ms (Q:1870–2200ms): Delayed organic pixel explosion & exact 1.00x restore
  */
 const KUUGA_MIGHTY_KICK_SEQUENCE: SkillAnimationSequence = {
   id: 'kuuga_mighty_kick',
@@ -808,243 +1294,328 @@ const KUUGA_MIGHTY_KICK_SEQUENCE: SkillAnimationSequence = {
   skillSlot: 'ultimateSkill',
   skillName: 'Mighty Kick',
   cutsceneMode: 'fullscreen',
-  previewDurationMs: 3500,
-  frameOrder: [9, 10, 11, 12, 13, 14, 15, 16],
+  presentation: {
+    tier: 'signature_cutin',
+    showBanner: true,
+    bannerDurationMs: 900,
+    bannerStyle: 'cutin',
+    accentColor: '#A81C20',
+    secondaryColor: '#D4B477',
+  },
+  previewDurationMs: 4800,
+  quickDurationMs: 2200,
+  frameOrder: [2, 3, 4, 11, 12, 12, 13, 14, 14, 15, 15, 16],
+  footstepFireEvents: [
+    { id: 'step_1', spawnMs: 960, durationMs: 560, dxRatio: 0.04, seed: 311 },
+    { id: 'step_2', spawnMs: 1140, durationMs: 560, dxRatio: 0.18, seed: 419 },
+    { id: 'step_3', spawnMs: 1320, durationMs: 560, dxRatio: 0.32, seed: 523 },
+    { id: 'step_4', spawnMs: 1500, durationMs: 560, dxRatio: 0.45, seed: 641 },
+  ],
   cutIn: {
-    durationMs: 700,
+    startMs: 0,
+    shotId: 'SHOT 01',
+    durationMs: 900,
+    quickDurationMs: 400,
+    // Uses Kuuga's full-body Full Art (rider.assets.fullArt) with eye-focus visor animation
     skillName: 'MIGHTY KICK',
     subtitle: 'KUUGA MIGHTY FORM',
-    accentColor: '#EF4444',
-    secondaryColor: '#FFC857',
+    accentColor: '#A81C20',
+    secondaryColor: '#D4B477',
+    palette: {
+      crimson: '#A81C20',
+      deepCrimson: '#4E0E13',
+      antiqueGold: '#D4B477',
+      ivory: '#F5EFE0',
+      charcoal: '#12151C',
+    },
+    eyeFocus: {
+      centerX: 0.36,
+      centerY: 0.19,
+      zoom: 2.35,
+      framingBiasX: 4,
+    },
   },
-  impactStepIndex: 6, // Finishing impact step (Frame 14 at 2.2–2.8s)
-  fitsAuthoritativeCombatWindow: 3500 <= AUTHORITATIVE_ACTION_MS,
+  impactStepIndex: 8, // SHOT 06 contact & pass-through step (Frame 14 at 3220–3520ms)
+  fitsAuthoritativeCombatWindow: 4800 <= AUTHORITATIVE_ACTION_MS,
   timingCompatibilityNote:
-    '3.50s Ultimate cinematic (0.70s cut-in + 2.80s action & impact) exceeds the authoritative 0.60s action window (~5.8x longer). Full cinematic plays cleanly via Sprite Lab / Dev Ultimate Preview without altering combat timing or creating duplicate damage.',
+    '4.80s Normal / 2.20s Quick 8-shot Ultimate cinematic (full-body Full Art cut-in, footstep fire run, jump, full-screen pre-dive kick splash art, burning-boot dive zoom 1.24–1.62x, 110ms hit-stop, zoom-out landing, delayed explosion, full 1.00x restore; zero impact frames) without altering authoritative 0.60s combat timing.',
   steps: [
-    // 0.7–1.2s: Dim battlefield, illuminate Arcle belt & kicking leg, expanding ground energy ring
+    // SHOT 02 (900–1620ms | Q: 400–690ms): Clean run — stationary procedural footstep fire only
     {
-      frame: 9,
-      startMs: 700,
-      endMs: 1200,
+      frame: 2,
+      shotId: 'SHOT 02',
+      startMs: 900,
+      endMs: 1140,
+      quickDurationMs: 95,
       dxStart: 0.0,
-      dxEnd: -0.06,
+      dxEnd: 0.18,
       dyStart: 0,
       dyEnd: 0,
-      easing: 'easeOutCubic',
-      phaseLabel: 'AWAKEN CHARGE',
-      aura: 'red_gold_charge',
-      beltGlow: true,
-      kickLegTrail: false,
-      groundRing: 'charge',
-      embers: 'high',
-      camZoomStart: 1.04,
-      camZoomEnd: 1.16,
-      camPanXStart: -0.02,
-      camPanXEnd: -0.04,
-      camPanYStart: 0.02,
-      camPanYEnd: 0.03,
-      dimStart: 0.24,
-      dimEnd: 0.54,
+      easing: 'linear',
+      phaseLabel: 'RUN',
+      footstepFire: true,
+      embers: 'none',
+      camZoomStart: 1.0,
+      camZoomEnd: 1.02,
+      camPanXStart: 0,
+      camPanXEnd: 0.015,
+      dimStart: 0.12,
+      dimEnd: 0.14,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero', easing: 'linear' },
     },
-    // 1.2–1.40s: Deep crouch coil (F10) — zero premature flying trail
     {
-      frame: 10,
-      startMs: 1200,
-      endMs: 1400,
-      dxStart: -0.06,
-      dxEnd: -0.04,
+      frame: 3,
+      shotId: 'SHOT 02',
+      startMs: 1140,
+      endMs: 1380,
+      quickDurationMs: 95,
+      dxStart: 0.18,
+      dxEnd: 0.36,
       dyStart: 0,
-      dyEnd: 0.01,
-      easing: 'easeInQuad',
-      phaseLabel: 'COIL',
-      aura: 'red_gold_charge',
-      beltGlow: true,
-      kickLegTrail: false,
-      groundRing: 'charge',
-      embers: 'high',
-      camZoomStart: 1.16,
-      camZoomEnd: 1.14,
-      camPanXStart: -0.04,
-      camPanXEnd: -0.02,
-      dimStart: 0.54,
-      dimEnd: 0.56,
+      dyEnd: 0,
+      easing: 'linear',
+      phaseLabel: 'RUN',
+      footstepFire: true,
+      embers: 'none',
+      camZoomStart: 1.02,
+      camZoomEnd: 1.04,
+      camPanXStart: 0.015,
+      camPanXEnd: 0.03,
+      dimStart: 0.14,
+      dimEnd: 0.18,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero', easing: 'linear' },
     },
-    // 1.40–1.60s: Explosive takeoff leap upward (F11)
+    {
+      frame: 4,
+      shotId: 'SHOT 02',
+      startMs: 1380,
+      endMs: 1620,
+      quickDurationMs: 100,
+      dxStart: 0.36,
+      dxEnd: 0.54,
+      dyStart: 0,
+      dyEnd: 0,
+      easing: 'linear',
+      phaseLabel: 'SPRINT',
+      footstepFire: true,
+      embers: 'none',
+      camZoomStart: 1.04,
+      camZoomEnd: 1.06,
+      camPanXStart: 0.03,
+      camPanXEnd: 0.04,
+      dimStart: 0.18,
+      dimEnd: 0.22,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero', easing: 'linear' },
+    },
+    // SHOT 03 (1620–2020ms | Q: 690–870ms): Rising jump (F11 takeoff -> F12 tucked apex, zero flame!)
     {
       frame: 11,
-      startMs: 1400,
-      endMs: 1600,
-      dxStart: -0.04,
-      dxEnd: 0.20,
-      dyStart: 0.01,
-      dyEnd: -0.52,
-      arcLiftY: -0.08,
-      easing: 'easeOutExpo',
-      phaseLabel: 'TAKEOFF',
-      launchBurst: true,
-      aura: 'red_gold_charge',
-      kickLegTrail: false,
-      speedLines: 'dash',
-      afterimageCount: 2,
-      afterimageTint: '#FFC857',
-      embers: 'high',
-      camZoomStart: 1.14,
-      camZoomEnd: 1.14,
-      camPanXStart: -0.02,
-      camPanXEnd: 0.04,
-      camPanYStart: 0,
-      camPanYEnd: 0.12,
-      dimStart: 0.56,
-      dimEnd: 0.52,
-    },
-    // 1.60–1.80s: Airborne apex tuck (F12)
-    {
-      frame: 12,
-      startMs: 1600,
-      endMs: 1800,
-      dxStart: 0.20,
-      dxEnd: 0.34,
-      dyStart: -0.52,
-      dyEnd: -0.66,
+      shotId: 'SHOT 03',
+      startMs: 1620,
+      endMs: 1830,
+      quickDurationMs: 110,
+      dxStart: 0.54,
+      dxEnd: 0.40,
+      dyStart: 0,
+      dyEnd: -0.36,
+      arcLiftY: -0.05,
       easing: 'easeOutCubic',
-      phaseLabel: 'APEX',
-      aura: 'red_gold_charge',
-      beltGlow: true,
-      kickLegTrail: false,
-      afterimageCount: 1,
-      afterimageTint: '#EF4444',
-      embers: 'high',
-      camZoomStart: 1.14,
+      phaseLabel: 'JUMP',
+      embers: 'none',
+      camZoomStart: 1.06,
       camZoomEnd: 1.16,
       camPanXStart: 0.04,
-      camPanXEnd: 0.07,
-      camPanYStart: 0.12,
-      camPanYEnd: 0.15,
-      dimStart: 0.52,
-      dimEnd: 0.56,
+      camPanXEnd: 0.02,
+      dimStart: 0.22,
+      dimEnd: 0.32,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero', easing: 'easeOutCubic' },
     },
-    // 1.80–2.02s: Diagonal airborne flying kick entry (F13) — trail locked strictly to kicking foot!
+    {
+      frame: 12,
+      shotId: 'SHOT 03',
+      startMs: 1830,
+      endMs: 2020,
+      quickDurationMs: 70,
+      dxStart: 0.40,
+      dxEnd: 0.30,
+      dyStart: -0.36,
+      dyEnd: -0.60,
+      easing: 'easeOutCubic',
+      phaseLabel: 'APEX',
+      embers: 'none',
+      camZoomStart: 1.16,
+      camZoomEnd: 1.26,
+      camPanXStart: 0.02,
+      camPanXEnd: 0.01,
+      dimStart: 0.32,
+      dimEnd: 0.44,
+      cameraShot: { type: 'dynamic_track', focusTarget: 'hero', easing: 'easeOutCubic' },
+    },
+    // SHOT 04 (2020–2660ms | Q: 870–1220ms): Full-screen pre-dive Kick Splash Cut (attached pixel art!)
+    {
+      frame: 12,
+      shotId: 'SHOT 04',
+      startMs: 2020,
+      endMs: 2660,
+      quickDurationMs: 350,
+      dxStart: 0.30,
+      dxEnd: 0.30,
+      dyStart: -0.60,
+      dyEnd: -0.56,
+      easing: 'easeOutCubic',
+      phaseLabel: 'KICK SPLASH',
+      splashAsset: '/assets/aistudio/6C50912B-D740-4362-BF58-F82DFA35A00D_2091073a.jpeg',
+      embers: 'none',
+      camZoomStart: 1.26,
+      camZoomEnd: 1.24,
+      camPanXStart: 0.01,
+      camPanXEnd: 0.02,
+      dimStart: 0.44,
+      dimEnd: 0.46,
+      cameraShot: { type: 'hero_closeup', focusTarget: 'hero', easing: 'easeOutCubic' },
+    },
+    // SHOT 05 (2660–3220ms | Q: 1220–1500ms): Dynamic burning-boot focus zoom 1.24→1.62x (F13 -> F14)
     {
       frame: 13,
-      startMs: 1800,
-      endMs: 2020,
-      dxStart: 0.34,
+      shotId: 'SHOT 05',
+      startMs: 2660,
+      endMs: 2920,
+      quickDurationMs: 130,
+      dxStart: 0.30,
       dxEnd: 0.62,
-      dyStart: -0.66,
-      dyEnd: -0.38,
+      dyStart: -0.56,
+      dyEnd: -0.28,
       easing: 'easeInQuad',
-      phaseLabel: 'FLYING KICK',
-      aura: 'red_gold_charge',
+      phaseLabel: 'FOOT FOCUS',
       kickLegTrail: true,
-      speedLines: 'dive',
-      afterimageCount: 2,
-      afterimageTint: '#F97316',
-      embers: 'high',
-      camZoomStart: 1.16,
-      camZoomEnd: 1.18,
-      camPanXStart: 0.07,
-      camPanXEnd: 0.12,
-      camPanYStart: 0.15,
-      camPanYEnd: 0.09,
-      dimStart: 0.56,
-      dimEnd: 0.58,
+      embers: 'low',
+      camZoomStart: 1.24,
+      camZoomEnd: 1.44,
+      camPanXStart: 0.02,
+      camPanXEnd: 0.07,
+      dimStart: 0.46,
+      dimEnd: 0.50,
+      cameraShot: { type: 'limb_focus', focusTarget: 'foot', easing: 'easeInQuad' },
     },
-    // 2.02–2.20s: Full-extension diving kick approach (F14)
     {
       frame: 14,
-      startMs: 2020,
-      endMs: 2200,
+      shotId: 'SHOT 05',
+      startMs: 2920,
+      endMs: 3220,
+      quickDurationMs: 150,
       dxStart: 0.62,
       dxEnd: 0.86,
-      dyStart: -0.38,
+      dyStart: -0.28,
       dyEnd: -0.05,
       easing: 'easeInQuad',
       phaseLabel: 'MIGHTY DIVE',
-      aura: 'red_gold_charge',
       kickLegTrail: true,
-      speedLines: 'dive',
-      afterimageCount: 2,
-      afterimageTint: '#EF4444',
-      embers: 'high',
-      camZoomStart: 1.18,
-      camZoomEnd: 1.2,
-      camPanXStart: 0.12,
-      camPanXEnd: 0.16,
-      camPanYStart: 0.09,
-      camPanYEnd: 0.02,
-      dimStart: 0.58,
-      dimEnd: 0.6,
+      embers: 'low',
+      camZoomStart: 1.44,
+      camZoomEnd: 1.62,
+      camPanXStart: 0.07,
+      camPanXEnd: 0.12,
+      dimStart: 0.50,
+      dimEnd: 0.54,
+      cameraShot: { type: 'limb_focus', focusTarget: 'foot', easing: 'easeInQuad' },
     },
-    // 2.20–2.80s: Finishing impact (F14) with 110ms hit-stop, pixel explosion, shockwave, controlled shake
+    // SHOT 06 (3220–3520ms | Q: 1500–1680ms): Contact & pass-through + 110ms hit-stop (constant 1.62x, NO impact frame)
     {
       frame: 14,
-      startMs: 2200,
-      endMs: 2800,
+      shotId: 'SHOT 06',
+      startMs: 3220,
+      endMs: 3520,
+      quickDurationMs: 180,
       dxStart: 0.86,
-      dxEnd: 0.90,
+      dxEnd: 1.06,
       dyStart: -0.05,
       dyEnd: 0,
       easing: 'easeOutCubic',
-      phaseLabel: 'MIGHTY IMPACT',
-      impact: 'kick_explosion',
+      phaseLabel: 'IMPACT PASS',
+      impact: 'punch_flash',
       hitStopMs: 110,
       impactFlash: true,
-      groundRing: 'blast',
-      landingDust: true,
-      embers: 'high',
-      cameraShake: 'heavy',
-      enemyRecoil: 'heavy',
-      camZoomStart: 1.2,
-      camZoomEnd: 1.13,
-      camPanXStart: 0.16,
-      camPanXEnd: 0.13,
-      camPanYStart: 0.02,
-      camPanYEnd: 0,
-      dimStart: 0.6,
-      dimEnd: 0.34,
+      kickLegTrail: true,
+      embers: 'low',
+      cameraShake: 'light',
+      enemyRecoil: 'medium',
+      camZoomStart: 1.62,
+      camZoomEnd: 1.62,
+      camPanXStart: 0.12,
+      camPanXEnd: 0.12,
+      dimStart: 0.54,
+      dimEnd: 0.40,
+      cameraShot: { type: 'impact_zoom', focusTarget: 'foot', easing: 'easeOutExpo' },
     },
-    // 2.80–3.24s: Heroic 3-point landing (F15) with fading embers & smooth camera reset
+    // SHOT 07 (3520–3960ms | Q: 1680–1870ms): Landing pose + smooth zoom-out 1.62→1.04x
     {
       frame: 15,
-      startMs: 2800,
-      endMs: 3240,
-      dxStart: 0.90,
-      dxEnd: 0.28,
+      shotId: 'SHOT 07',
+      startMs: 3520,
+      endMs: 3960,
+      quickDurationMs: 190,
+      dxStart: 1.06,
+      dxEnd: 0.14,
       dyStart: 0,
       dyEnd: 0,
       arcLiftY: -0.06,
       easing: 'easeOutCubic',
       phaseLabel: 'HEROIC LAND',
-      landingDust: true,
-      embers: 'fade',
-      camZoomStart: 1.13,
-      camZoomEnd: 1.02,
-      camPanXStart: 0.13,
-      camPanXEnd: 0.02,
-      camPanYStart: 0,
-      camPanYEnd: 0,
-      dimStart: 0.34,
-      dimEnd: 0.05,
+      embers: 'none',
+      camZoomStart: 1.62,
+      camZoomEnd: 1.04,
+      camPanXStart: 0.12,
+      camPanXEnd: 0.0,
+      dimStart: 0.40,
+      dimEnd: 0.22,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage', easing: 'easeOutCubic' },
     },
-    // 3.24–3.50s: Rise back to ready stance (F16)
+    // SHOT 08 (3960–4800ms | Q: 1870–2200ms): Delayed organic pixel explosion (NO impact frame) & exact 1.00x restore
+    {
+      frame: 15,
+      shotId: 'SHOT 08',
+      startMs: 3960,
+      endMs: 4460,
+      quickDurationMs: 220,
+      dxStart: 0.14,
+      dxEnd: 0.04,
+      dyStart: 0,
+      dyEnd: 0,
+      easing: 'easeOutCubic',
+      phaseLabel: 'DELAYED BLAST',
+      delayedExplosion: true,
+      impactFlash: true,
+      embers: 'fade',
+      cameraShake: 'light',
+      enemyRecoil: 'heavy',
+      camZoomStart: 1.04,
+      camZoomEnd: 1.02,
+      camPanXStart: 0,
+      camPanXEnd: 0,
+      dimStart: 0.22,
+      dimEnd: 0.10,
+      cameraShot: { type: 'wide', focusTarget: 'stage', easing: 'easeOutCubic' },
+    },
     {
       frame: 16,
-      startMs: 3240,
-      endMs: 3500,
-      dxStart: 0.28,
+      shotId: 'SHOT 08',
+      startMs: 4460,
+      endMs: 4800,
+      quickDurationMs: 110,
+      dxStart: 0.04,
       dxEnd: 0.0,
       dyStart: 0,
       dyEnd: 0,
       easing: 'easeOutCubic',
-      phaseLabel: 'READY',
-      embers: 'fade',
+      phaseLabel: 'RESTORE',
+      embers: 'none',
       camZoomStart: 1.02,
       camZoomEnd: 1.0,
-      camPanXStart: 0.02,
+      camPanXStart: 0,
       camPanXEnd: 0,
-      dimStart: 0.05,
+      dimStart: 0.10,
       dimEnd: 0,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage', easing: 'easeOutCubic' },
     },
   ],
 };
@@ -1078,22 +1649,32 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
   skillSlot: 'passiveSkill',
   skillName: 'Ancient Warrior',
   cutsceneMode: 'fullscreen',
+  presentation: {
+    tier: 'passive_notice',
+    showBanner: true,
+    bannerDurationMs: 1100,
+    bannerStyle: 'passive_notice',
+    accentColor: '#D4B477',
+    secondaryColor: '#F5EFE0',
+  },
   previewDurationMs: 1800,
+  quickDurationMs: 800,
   frameOrder: [1, 9, 10, 9, 1],
   cutIn: null,
   impactStepIndex: 2,
   fitsAuthoritativeCombatWindow: false,
   timingCompatibilityNote:
-    'Isolated read-only passive demonstration showcasing golden energy absorption and Stack activation (1–5). Does not modify combat state or trigger damage.',
+    'Isolated read-only passive demonstration (1.80s Normal / 0.80s Quick) showcasing golden energy absorption and Stack activation (1–5). Does not modify combat state or trigger damage.',
   isPassivePreview: true,
   passiveMaxStacks: 5,
   passiveStackBonusLabel: 'ATK +5%',
   steps: [
-    // 0.0–0.45s: Calm stance as golden light gathers at feet
+    // 0.0–0.45s (Quick: 0.18s): Calm stance as golden light gathers at feet
     {
       frame: 1,
       startMs: 0,
       endMs: 450,
+      quickDurationMs: 180,
       dxStart: 0,
       dxEnd: 0,
       dyStart: 0,
@@ -1103,16 +1684,18 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
       aura: 'ancient_warrior_gold',
       groundRing: 'charge',
       embers: 'low',
-      camZoomStart: 1.0,
+      camZoomStart: 1.02,
       camZoomEnd: 1.08,
       dimStart: 0.14,
       dimEnd: 0.38,
+      cameraShot: { type: 'wide', focusTarget: 'hero' },
     },
-    // 0.45–0.92s: Focus stance — belt ignites, Stack 1 absorbs
+    // 0.45–0.92s (Quick: 0.22s): Focus stance — belt ignites, Stack 1 absorbs
     {
       frame: 9,
       startMs: 450,
       endMs: 920,
+      quickDurationMs: 220,
       dxStart: 0,
       dxEnd: 0,
       dyStart: 0,
@@ -1124,15 +1707,17 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
       groundRing: 'charge',
       embers: 'high',
       camZoomStart: 1.08,
-      camZoomEnd: 1.16,
+      camZoomEnd: 1.18,
       dimStart: 0.38,
       dimEnd: 0.5,
+      cameraShot: { type: 'hero_closeup', focusTarget: 'belt' },
     },
-    // 0.92–1.35s: Low crouch power surge — Stack burst & shockwave
+    // 0.92–1.35s (Quick: 0.20s): Low crouch power surge — Stack burst & shockwave
     {
       frame: 10,
       startMs: 920,
       endMs: 1350,
+      quickDurationMs: 200,
       dxStart: 0,
       dxEnd: 0,
       dyStart: 0,
@@ -1146,16 +1731,18 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
       embers: 'high',
       cameraShake: 'micro',
       impactFlash: true,
-      camZoomStart: 1.16,
-      camZoomEnd: 1.12,
+      camZoomStart: 1.18,
+      camZoomEnd: 1.14,
       dimStart: 0.5,
       dimEnd: 0.42,
+      cameraShot: { type: 'impact_zoom', focusTarget: 'hero' },
     },
-    // 1.35–1.60s: Rise heroically with sustained golden aura
+    // 1.35–1.60s (Quick: 0.12s): Rise heroically with sustained golden aura
     {
       frame: 9,
       startMs: 1350,
       endMs: 1600,
+      quickDurationMs: 120,
       dxStart: 0,
       dxEnd: 0,
       dyStart: 0.015,
@@ -1165,16 +1752,18 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
       aura: 'ancient_warrior_gold',
       beltGlow: true,
       embers: 'fade',
-      camZoomStart: 1.12,
-      camZoomEnd: 1.04,
+      camZoomStart: 1.14,
+      camZoomEnd: 1.06,
       dimStart: 0.42,
       dimEnd: 0.24,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
-    // 1.60–1.80s: Return to poised ready stance
+    // 1.60–1.80s (Quick: 0.08s): Return to poised ready stance
     {
       frame: 1,
       startMs: 1600,
       endMs: 1800,
+      quickDurationMs: 80,
       dxStart: 0,
       dxEnd: 0,
       dyStart: 0,
@@ -1183,10 +1772,11 @@ const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
       phaseLabel: 'READY',
       aura: 'ancient_warrior_gold',
       embers: 'fade',
-      camZoomStart: 1.04,
-      camZoomEnd: 1.0,
+      camZoomStart: 1.06,
+      camZoomEnd: 1.03,
       dimStart: 0.24,
       dimEnd: 0.08,
+      cameraShot: { type: 'wide_recovery', focusTarget: 'stage' },
     },
   ],
 };
@@ -1202,6 +1792,89 @@ export const KUUGA_SKILL_ANIMATION_CONFIG: RiderSkillAnimationConfig = {
     ultimateSkill: KUUGA_MIGHTY_KICK_SEQUENCE,
   },
   passive: KUUGA_ANCIENT_WARRIOR_PASSIVE,
+};
+
+export interface RiderVfxPaletteConfig {
+  readonly hotCore: string;
+  readonly brightEnergy: string;
+  readonly goldenFlame: string;
+  readonly outerFlame: string;
+  readonly darkEdge: string;
+}
+
+/**
+ * Universal data-driven Rider Animation Template (R7).
+ * Standardizes character sprite sheets, per-frame anchors, cut-in themes,
+ * procedural VFX palettes, camera sequences, and independent Normal/Quick
+ * timing profiles so future Riders plug into the shared framework with zero
+ * engine duplication. No additional Riders are implemented in R7.
+ */
+export interface RiderAnimationTemplate {
+  readonly riderId: string;
+  readonly formId: string;
+  readonly displayName: string;
+  readonly sheet: SpriteSheetGridConfig;
+  readonly frameAnchors: Readonly<
+    Record<
+      number,
+      {
+        readonly belt: { readonly x: number; readonly y: number };
+        readonly fist: { readonly x: number; readonly y: number };
+        readonly kickFoot: { readonly x: number; readonly y: number };
+      }
+    >
+  >;
+  readonly cutInTheme: CutInPaletteConfig;
+  readonly vfxPalette: RiderVfxPaletteConfig;
+  readonly timingProfiles: {
+    readonly basicAttack: { readonly normalMs: number; readonly quickMs: number };
+    readonly activeSkill: { readonly normalMs: number; readonly quickMs: number };
+    readonly ultimateSkill: { readonly normalMs: number; readonly quickMs: number };
+    readonly passive: { readonly normalMs: number; readonly quickMs: number };
+  };
+  readonly sequences: RiderSkillAnimationConfig['sequences'];
+  readonly passive: PassiveAuraAnimationConfig;
+}
+
+/** Builds a validated runtime profile bundle from a universal Rider template. */
+export function createRiderAnimationProfileFromTemplate(template: RiderAnimationTemplate): {
+  readonly config: RiderSkillAnimationConfig;
+  readonly cutInTheme: CutInPaletteConfig;
+  readonly vfxPalette: RiderVfxPaletteConfig;
+  readonly frameAnchors: RiderAnimationTemplate['frameAnchors'];
+} {
+  return {
+    config: {
+      riderId: template.riderId,
+      formId: template.formId,
+      displayName: template.displayName,
+      sheet: template.sheet,
+      sequences: template.sequences,
+      passive: template.passive,
+    },
+    cutInTheme: template.cutInTheme,
+    vfxPalette: template.vfxPalette,
+    frameAnchors: template.frameAnchors,
+  };
+}
+
+/** Reference universal template derived directly from Kuuga Mighty Form's approved R1–R6 data. */
+export const KUUGA_RIDER_ANIMATION_TEMPLATE: RiderAnimationTemplate = {
+  riderId: KUUGA_SKILL_ANIMATION_CONFIG.riderId,
+  formId: KUUGA_SKILL_ANIMATION_CONFIG.formId,
+  displayName: KUUGA_SKILL_ANIMATION_CONFIG.displayName,
+  sheet: KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+  frameAnchors: KUUGA_FRAME_ANCHORS,
+  cutInTheme: DEFAULT_SIGNATURE_CUTIN_PALETTE,
+  vfxPalette: R5_GOLDEN_FIRE_PALETTE,
+  timingProfiles: {
+    basicAttack: { normalMs: 800, quickMs: 500 },
+    activeSkill: { normalMs: 2400, quickMs: 1200 },
+    ultimateSkill: { normalMs: 4800, quickMs: 2200 },
+    passive: { normalMs: 1800, quickMs: 800 },
+  },
+  sequences: KUUGA_SKILL_ANIMATION_CONFIG.sequences,
+  passive: KUUGA_SKILL_ANIMATION_CONFIG.passive,
 };
 
 export const SKILL_ANIMATION_PROTOTYPE_REGISTRY: Readonly<Record<string, RiderSkillAnimationConfig>> = {
@@ -1302,8 +1975,14 @@ export function sampleSkillAnimation(
   const totalMs = Math.max(1, sequence.previewDurationMs);
   const clampedMs = Math.max(0, Math.min(totalMs, elapsedMs));
   const cutInMs = sequence.cutIn ? sequence.cutIn.durationMs : 0;
+  const cutInStartMs = sequence.cutIn?.startMs ?? 0;
+  const cutInEndMs = cutInStartMs + cutInMs;
+  const fallbackShot: CinematicCameraShotSpec =
+    sequence.steps[0]?.cameraShot ?? { type: 'wide', focusTarget: 'hero' };
 
-  if (cutInMs > 0 && clampedMs < cutInMs) {
+  if (cutInMs > 0 && clampedMs >= cutInStartMs && clampedMs < cutInEndMs) {
+    const cutInProgress = (clampedMs - cutInStartMs) / cutInMs;
+    const resolvedPhase = resolveCutInPhase(cutInProgress, 'normal');
     return {
       sequenceId: sequence.id,
       frameIndex: sequence.steps[0]?.frame ?? 1,
@@ -1312,40 +1991,58 @@ export function sampleSkillAnimation(
       elapsedMs: clampedMs,
       totalDurationMs: totalMs,
       progress: clampedMs / totalMs,
-      localProgress: clampedMs / cutInMs,
+      localProgress: cutInProgress,
       dxRatio: 0,
       dyRatio: 0,
       isHitStopActive: false,
       camera: {
-        zoom: 1.0,
+        zoom: 1.04,
         panXRatio: 0,
         panYRatio: 0,
         dimOpacity: 0.25,
         shake: 'none',
       },
-      aura: 'red_gold_charge',
+      aura: 'none',
       impact: 'none',
       impactLocalProgress: 0,
       beltGlow: false,
       fistFlame: false,
       kickLegTrail: false,
+      kickFootCharge: false,
+      kickFootChargeIntensity: 0,
+      delayedExplosion: false,
+      delayedExplosionProgress: 0,
+      shotId: sequence.cutIn?.shotId ?? 'SHOT 01',
       groundRing: 'none',
       speedLines: 'none',
       afterimages: [],
       landingDust: false,
       launchBurst: false,
-      embers: 'low',
+      embers: 'none',
       enemyRecoil: 'none',
       impactFlash: false,
       flashOpacity: 0,
       recoilFactor: 0,
       shakeOffsetX: 0,
       shakeOffsetY: 0,
-      speedLineShiftPx: (clampedMs * 0.85) % 120,
+      speedLineShiftPx: 0,
       vfxLoopProgress: (clampedMs % 360) / 360,
       cutInActive: true,
-      cutInProgress: clampedMs / cutInMs,
+      cutInProgress,
+      cutInPhase: resolvedPhase.phase,
+      cutInPhaseProgress: resolvedPhase.phaseProgress,
+      cameraShot: fallbackShot,
+      playbackMode: 'normal',
+      canonicalElapsedMs: clampedMs,
       isComplete: false,
+      fistChargeMode: 'trail',
+      fistChargeIntensity: 0,
+      isImpactFrameActive: false,
+      impactFrameKind: 'none',
+      impactFrameProgress: 0,
+      activeFootstepFires: resolveActiveFootstepFires(sequence, clampedMs),
+      splashAsset: null,
+      splashProgress: 0,
     };
   }
 
@@ -1455,6 +2152,15 @@ export function sampleSkillAnimation(
     beltGlow: Boolean(step.beltGlow),
     fistFlame: Boolean(step.fistFlame),
     kickLegTrail: Boolean(step.kickLegTrail),
+    kickFootCharge: Boolean(step.kickFootCharge),
+    kickFootChargeIntensity: step.kickFootCharge
+      ? step.shotId === 'SHOT 02'
+        ? Math.min(1, 0.36 + Math.max(0, (clampedMs - cutInMs) / 650) * 0.64)
+        : 1
+      : 0,
+    delayedExplosion: Boolean(step.delayedExplosion),
+    delayedExplosionProgress: step.delayedExplosion ? rawLocalT : 0,
+    shotId: step.shotId ?? null,
     groundRing: step.groundRing ?? 'none',
     speedLines: step.speedLines ?? 'none',
     afterimages,
@@ -1471,7 +2177,273 @@ export function sampleSkillAnimation(
     vfxLoopProgress: (clampedMs % 360) / 360,
     cutInActive: false,
     cutInProgress: cutInMs > 0 ? 1 : 0,
+    cutInPhase: 'none',
+    cutInPhaseProgress: 0,
+    cameraShot: step.cameraShot ?? fallbackShot,
+    playbackMode: 'normal',
+    canonicalElapsedMs: clampedMs,
     isComplete: clampedMs >= totalMs,
+    fistChargeMode: step.fistChargeMode ?? 'trail',
+    fistChargeIntensity: step.fistFlame
+      ? step.fistChargeMode === 'gather'
+        ? 0.34 + rawLocalT * 0.38
+        : step.fistChargeMode === 'ignite'
+          ? 0.72 + rawLocalT * 0.28
+          : 1
+      : 0,
+    isImpactFrameActive: false,
+    impactFrameKind: 'none',
+    impactFrameProgress: 0,
+    activeFootstepFires: resolveActiveFootstepFires(sequence, clampedMs),
+    splashAsset: step.splashAsset ?? null,
+    splashProgress: step.splashAsset ? rawLocalT : 0,
+  };
+}
+
+/**
+ * Pure helper returning all stationary world-anchored footstep flames alive at
+ * canonicalElapsedMs. Zero timers, zero character-attached trails, automatically
+ * stops emitting when airborne or cancelled.
+ */
+export function resolveActiveFootstepFires(
+  sequence: SkillAnimationSequence,
+  canonicalElapsedMs: number
+): readonly ActiveFootstepFire[] {
+  const events = sequence.footstepFireEvents;
+  if (!events || events.length === 0) return [];
+  const active: ActiveFootstepFire[] = [];
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (canonicalElapsedMs < ev.spawnMs) continue;
+    const progress = (canonicalElapsedMs - ev.spawnMs) / Math.max(1, ev.durationMs);
+    if (progress >= 0 && progress < 1) {
+      active.push({
+        id: ev.id,
+        dxRatio: ev.dxRatio,
+        progress,
+        seed: ev.seed,
+      });
+    }
+  }
+  return active;
+}
+
+// =============================================================================
+// SHARED NORMAL / QUICK SINGLE-TIMELINE MAPPING (R1)
+// =============================================================================
+
+const timelineMappingCache = new Map<string, PlaybackTimelineMapping>();
+
+/**
+ * Builds a monotonic piecewise-linear mapping between playback mode time
+ * (`normal` or `quick`) and the sequence's canonical timeline.
+ * Both modes traverse the EXACT same steps and combat event indices.
+ */
+export function buildPlaybackTimelineMapping(
+  sequence: SkillAnimationSequence,
+  mode: CinematicPlaybackMode
+): PlaybackTimelineMapping {
+  const cutInStartMs = sequence.cutIn?.startMs ?? 0;
+  const cacheKey = `${sequence.id}:${mode}:${sequence.previewDurationMs}:${sequence.quickDurationMs ?? 0}:${sequence.cutIn?.durationMs ?? 0}:${sequence.cutIn?.quickDurationMs ?? 0}:${cutInStartMs}`;
+  const cached = timelineMappingCache.get(cacheKey);
+  if (cached) return cached;
+
+  const segments: PlaybackTimelineSegment[] = [];
+  let cursor = 0;
+
+  const pushCutInSegment = () => {
+    if (!sequence.cutIn || sequence.cutIn.durationMs <= 0) return;
+    const canonDur = sequence.cutIn.durationMs;
+    const playDur =
+      mode === 'quick'
+        ? Math.max(
+            300,
+            Math.min(450, Math.round(sequence.cutIn.quickDurationMs ?? 360))
+          )
+        : canonDur;
+    segments.push({
+      kind: 'cutIn',
+      stepIndex: -1,
+      canonicalStartMs: cutInStartMs,
+      canonicalEndMs: cutInStartMs + canonDur,
+      playbackStartMs: cursor,
+      playbackEndMs: cursor + playDur,
+      weight: playDur / canonDur,
+    });
+    cursor += playDur;
+  };
+
+  let cutInInserted = false;
+  if (sequence.cutIn && sequence.cutIn.durationMs > 0 && cutInStartMs <= 0) {
+    pushCutInSegment();
+    cutInInserted = true;
+  }
+
+  const rawDurs: number[] = [];
+  const hasExplicitQuickSteps =
+    mode === 'quick' && sequence.steps.every((st) => typeof st.quickDurationMs === 'number' && st.quickDurationMs > 0);
+
+  for (let i = 0; i < sequence.steps.length; i++) {
+    const step = sequence.steps[i];
+    const canonDur = Math.max(1, step.endMs - step.startMs);
+    if (hasExplicitQuickSteps) {
+      rawDurs.push(Math.round(step.quickDurationMs!));
+      continue;
+    }
+    let weight = 1;
+    if (mode === 'quick') {
+      if (i === sequence.impactStepIndex) {
+        weight = 0.7;
+      } else if (i === sequence.impactStepIndex + 1) {
+        weight = 0.48;
+      } else if (step.cameraShot?.type === 'dynamic_track' || step.kickLegTrail) {
+        weight = 0.42;
+      } else if (step.cameraShot?.type === 'limb_focus') {
+        weight = 0.4;
+      } else {
+        weight = 0.3;
+      }
+    }
+    rawDurs.push(canonDur * weight);
+  }
+
+  const useExactQuickTotal =
+    mode === 'quick' &&
+    !hasExplicitQuickSteps &&
+    (!sequence.cutIn || sequence.cutIn.durationMs <= 0) &&
+    typeof sequence.quickDurationMs === 'number' &&
+    sequence.quickDurationMs > 0;
+
+  let finalDurs: number[];
+  if (useExactQuickTotal) {
+    const targetTotal = Math.max(sequence.steps.length, Math.round(sequence.quickDurationMs!));
+    const rawSum = rawDurs.reduce((acc, v) => acc + v, 0) || 1;
+    const scaleFactor = targetTotal / rawSum;
+    finalDurs = rawDurs.map((d) => Math.max(1, Math.round(d * scaleFactor)));
+    const diff = targetTotal - finalDurs.reduce((acc, v) => acc + v, 0);
+    if (diff !== 0) {
+      const adjustIdx = Math.max(0, Math.min(finalDurs.length - 1, sequence.impactStepIndex));
+      finalDurs[adjustIdx] = Math.max(1, finalDurs[adjustIdx] + diff);
+    }
+  } else {
+    finalDurs = rawDurs.map((d) => Math.max(1, Math.round(d)));
+  }
+
+  for (let i = 0; i < sequence.steps.length; i++) {
+    const step = sequence.steps[i];
+    if (!cutInInserted && sequence.cutIn && sequence.cutIn.durationMs > 0 && step.startMs >= cutInStartMs) {
+      pushCutInSegment();
+      cutInInserted = true;
+    }
+    const canonDur = Math.max(1, step.endMs - step.startMs);
+    const playDur = finalDurs[i];
+    segments.push({
+      kind: 'step',
+      stepIndex: i,
+      canonicalStartMs: step.startMs,
+      canonicalEndMs: step.endMs,
+      playbackStartMs: cursor,
+      playbackEndMs: cursor + playDur,
+      weight: playDur / canonDur,
+    });
+    cursor += playDur;
+  }
+
+  if (!cutInInserted && sequence.cutIn && sequence.cutIn.durationMs > 0) {
+    pushCutInSegment();
+  }
+
+  const mapping: PlaybackTimelineMapping = {
+    mode,
+    canonicalDurationMs: sequence.previewDurationMs,
+    playbackDurationMs: Math.max(1, cursor),
+    segments,
+  };
+  timelineMappingCache.set(cacheKey, mapping);
+  return mapping;
+}
+
+export function getSequencePlaybackDurationMs(
+  sequence: SkillAnimationSequence,
+  mode: CinematicPlaybackMode = 'normal'
+): number {
+  if (mode === 'normal') return Math.max(1, sequence.previewDurationMs);
+  return buildPlaybackTimelineMapping(sequence, mode).playbackDurationMs;
+}
+
+export function mapPlaybackMsToCanonicalMs(
+  sequence: SkillAnimationSequence,
+  playbackMs: number,
+  mode: CinematicPlaybackMode
+): number {
+  if (mode === 'normal') {
+    return Math.max(0, Math.min(sequence.previewDurationMs, playbackMs));
+  }
+  const mapping = buildPlaybackTimelineMapping(sequence, mode);
+  const clamped = Math.max(0, Math.min(mapping.playbackDurationMs, playbackMs));
+  for (let i = 0; i < mapping.segments.length; i++) {
+    const seg = mapping.segments[i];
+    if (clamped <= seg.playbackEndMs || i === mapping.segments.length - 1) {
+      const span = Math.max(1, seg.playbackEndMs - seg.playbackStartMs);
+      const t = Math.max(0, Math.min(1, (clamped - seg.playbackStartMs) / span));
+      return seg.canonicalStartMs + (seg.canonicalEndMs - seg.canonicalStartMs) * t;
+    }
+  }
+  return mapping.canonicalDurationMs;
+}
+
+export function mapCanonicalMsToPlaybackMs(
+  sequence: SkillAnimationSequence,
+  canonicalMs: number,
+  mode: CinematicPlaybackMode
+): number {
+  if (mode === 'normal') {
+    return Math.max(0, Math.min(sequence.previewDurationMs, canonicalMs));
+  }
+  const mapping = buildPlaybackTimelineMapping(sequence, mode);
+  const clamped = Math.max(0, Math.min(mapping.canonicalDurationMs, canonicalMs));
+  for (let i = 0; i < mapping.segments.length; i++) {
+    const seg = mapping.segments[i];
+    if (clamped <= seg.canonicalEndMs || i === mapping.segments.length - 1) {
+      const span = Math.max(1, seg.canonicalEndMs - seg.canonicalStartMs);
+      const t = Math.max(0, Math.min(1, (clamped - seg.canonicalStartMs) / span));
+      return seg.playbackStartMs + (seg.playbackEndMs - seg.playbackStartMs) * t;
+    }
+  }
+  return mapping.playbackDurationMs;
+}
+
+/**
+ * Unified sampler for BOTH Normal and Quick playback modes.
+ * Zero duplicate timelines — Quick mode maps playback elapsedMs onto the
+ * canonical sequence before calling sampleSkillAnimation().
+ */
+export function sampleSkillAnimationForMode(
+  sequence: SkillAnimationSequence,
+  playbackElapsedMs: number,
+  mode: CinematicPlaybackMode = 'normal'
+): SampledSkillAnimationState {
+  if (mode === 'normal') {
+    return sampleSkillAnimation(sequence, playbackElapsedMs);
+  }
+  const totalPlaybackMs = getSequencePlaybackDurationMs(sequence, mode);
+  const clampedPlaybackMs = Math.max(0, Math.min(totalPlaybackMs, playbackElapsedMs));
+  const canonicalMs = mapPlaybackMsToCanonicalMs(sequence, clampedPlaybackMs, mode);
+  const base = sampleSkillAnimation(sequence, canonicalMs);
+  const resolvedPhase = base.cutInActive
+    ? resolveCutInPhase(base.cutInProgress, mode)
+    : { phase: 'none' as CutInPhase, phaseProgress: 0 };
+
+  return {
+    ...base,
+    elapsedMs: clampedPlaybackMs,
+    totalDurationMs: totalPlaybackMs,
+    progress: clampedPlaybackMs / totalPlaybackMs,
+    cutInPhase: resolvedPhase.phase,
+    cutInPhaseProgress: resolvedPhase.phaseProgress,
+    playbackMode: mode,
+    canonicalElapsedMs: canonicalMs,
+    isComplete: clampedPlaybackMs >= totalPlaybackMs,
   };
 }
 
@@ -1680,6 +2652,8 @@ export interface SkillCutsceneRequest {
   readonly startPaused?: boolean;
   /** Initial speed override (defaults to controller external speed). */
   readonly initialSpeed?: BattleSpeedMode;
+  /** Initial playback mode override (defaults to controller mode). */
+  readonly initialMode?: CinematicPlaybackMode;
   /** Optional callback fired once when cutscene completes naturally. */
   readonly onComplete?: () => void;
   /** Optional callback fired once when cutscene is cancelled/skipped. */
@@ -1692,10 +2666,12 @@ export interface ActiveSkillCutsceneState {
   readonly targetLabel: string;
   readonly targetAccentColor: string;
   readonly targetVariant: 'front' | 'upper' | 'lower';
+  /** Elapsed time in active playback mode ms (0 .. getSequencePlaybackDurationMs(sequence, mode)). */
   readonly elapsedMs: number;
   readonly isPlaying: boolean;
   readonly isPaused: boolean;
   readonly speed: BattleSpeedMode;
+  readonly mode: CinematicPlaybackMode;
 }
 
 export interface UseSkillCutsceneControllerOptions {
@@ -1703,10 +2679,99 @@ export interface UseSkillCutsceneControllerOptions {
   readonly externalPaused?: boolean;
   /** External speed (e.g. BattleScreen combatSession.battleSpeed). */
   readonly externalSpeed?: BattleSpeedMode;
+  /** External playback mode ('normal' | 'quick'). */
+  readonly externalMode?: CinematicPlaybackMode;
   /** Called once when ANY active cutscene completes naturally. */
   readonly onCutsceneComplete?: (state: ActiveSkillCutsceneState) => void;
   /** Called once when ANY active cutscene is cancelled or skipped. */
   readonly onCutsceneCancel?: (state: ActiveSkillCutsceneState) => void;
+}
+
+export type CriticalTimelineEventKind =
+  | 'cut_in'
+  | 'footstep_fire'
+  | 'impact'
+  | 'impact_frame'
+  | 'impact_flash'
+  | 'landing_dust'
+  | 'delayed_explosion'
+  | 'complete';
+
+export interface CriticalTimelineEvent {
+  readonly kind: CriticalTimelineEventKind;
+  readonly playbackMs: number;
+  readonly stepIndex: number;
+}
+
+/**
+ * Pure zero-skip event detector across arbitrary frame intervals [prevMs, nextMs].
+ * Guarantees critical cinematic milestones (cut-in, footstep fire, impact, impact frame,
+ * flash, landing dust, delayed explosion, completion) are never dropped even under stalls.
+ */
+export function collectTriggeredTimelineEvents(
+  sequence: SkillAnimationSequence,
+  prevPlaybackMs: number,
+  nextPlaybackMs: number,
+  mode: CinematicPlaybackMode
+): readonly CriticalTimelineEvent[] {
+  if (nextPlaybackMs < prevPlaybackMs) return [];
+  const mapping = buildPlaybackTimelineMapping(sequence, mode);
+  const events: CriticalTimelineEvent[] = [];
+  const isFirstTick = prevPlaybackMs <= 0 && nextPlaybackMs >= 0;
+
+  for (let s = 0; s < mapping.segments.length; s++) {
+    const seg = mapping.segments[s];
+    const startMs = seg.playbackStartMs;
+    const crossed = isFirstTick
+      ? startMs === 0 || (startMs > 0 && startMs <= nextPlaybackMs)
+      : startMs > prevPlaybackMs && startMs <= nextPlaybackMs;
+    if (!crossed) continue;
+
+    if (seg.kind === 'cutIn') {
+      events.push({ kind: 'cut_in', playbackMs: startMs, stepIndex: -1 });
+      continue;
+    }
+
+    const step = sequence.steps[seg.stepIndex];
+    if (!step) continue;
+
+    if (step.impact && step.impact !== 'none') {
+      events.push({ kind: 'impact', playbackMs: startMs, stepIndex: seg.stepIndex });
+    }
+    if (step.impactFrame && step.impactFrame !== 'none') {
+      events.push({ kind: 'impact_frame', playbackMs: startMs, stepIndex: seg.stepIndex });
+    }
+    if (step.impactFlash) {
+      events.push({ kind: 'impact_flash', playbackMs: startMs, stepIndex: seg.stepIndex });
+    }
+    if (step.landingDust) {
+      events.push({ kind: 'landing_dust', playbackMs: startMs, stepIndex: seg.stepIndex });
+    }
+    if (step.delayedExplosion) {
+      events.push({ kind: 'delayed_explosion', playbackMs: startMs, stepIndex: seg.stepIndex });
+    }
+  }
+
+  // Grounded footstep fire triggers checked directly against canonical timestamps
+  if (sequence.footstepFireEvents && sequence.footstepFireEvents.length > 0) {
+    for (let i = 0; i < sequence.footstepFireEvents.length; i++) {
+      const f = sequence.footstepFireEvents[i];
+      const fPlayMs = mapCanonicalMsToPlaybackMs(sequence, f.spawnMs, mode);
+      const crossed = isFirstTick
+        ? fPlayMs >= 0 && fPlayMs <= nextPlaybackMs
+        : fPlayMs > prevPlaybackMs && fPlayMs <= nextPlaybackMs;
+      if (crossed) {
+        events.push({ kind: 'footstep_fire', playbackMs: fPlayMs, stepIndex: 0 });
+      }
+    }
+  }
+
+  const totalMs = mapping.playbackDurationMs;
+  if ((prevPlaybackMs < totalMs || isFirstTick) && nextPlaybackMs >= totalMs) {
+    events.push({ kind: 'complete', playbackMs: totalMs, stepIndex: sequence.steps.length - 1 });
+  }
+
+  return events;
 }
 
 /**
@@ -1722,6 +2787,7 @@ export function useSkillCutsceneController(
   const {
     externalPaused = false,
     externalSpeed,
+    externalMode,
     onCutsceneComplete,
     onCutsceneCancel,
   } = options;
@@ -1764,6 +2830,19 @@ export function useSkillCutsceneController(
     );
   }, [externalSpeed]);
 
+  // Keep external playback mode synced seamlessly (preserving canonical position!)
+  useEffect(() => {
+    if (externalMode === undefined) return;
+    setActive((prev) => {
+      if (!prev || prev.mode === externalMode) return prev;
+      const canonicalMs = mapPlaybackMsToCanonicalMs(prev.sequence, elapsedRef.current, prev.mode);
+      const nextElapsed = mapCanonicalMsToPlaybackMs(prev.sequence, canonicalMs, externalMode);
+      elapsedRef.current = nextElapsed;
+      lastTsRef.current = null;
+      return { ...prev, mode: externalMode, elapsedMs: nextElapsed };
+    });
+  }, [externalMode]);
+
   // Visibility suspension so switching browser tabs pauses cleanly
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1786,19 +2865,23 @@ export function useSkillCutsceneController(
     }
 
     const token = sessionTokenRef.current;
-    const totalMs = active.sequence.previewDurationMs;
 
     const tick = (ts: number) => {
       if (token !== sessionTokenRef.current || completedRef.current) return;
       if (hiddenRef.current) {
         lastTsRef.current = null;
+        sharedAdaptiveVfxMonitor.resetClock();
         rafRef.current = requestAnimationFrame(tick);
         return;
       }
       if (lastTsRef.current === null) {
         lastTsRef.current = ts;
       }
-      const deltaMs = Math.min(80, Math.max(0, ts - lastTsRef.current));
+      const rawDeltaMs = Math.max(0, ts - lastTsRef.current);
+      if (rawDeltaMs > 0) {
+        sharedAdaptiveVfxMonitor.recordFrame(rawDeltaMs, ts);
+      }
+      const deltaMs = Math.min(80, rawDeltaMs);
       lastTsRef.current = ts;
 
       const cur = activeRef.current;
@@ -1807,6 +2890,7 @@ export function useSkillCutsceneController(
         return;
       }
 
+      const totalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
       const nextMs = elapsedRef.current + deltaMs * cur.speed;
       if (nextMs >= totalMs) {
         completedRef.current = true;
@@ -1835,7 +2919,7 @@ export function useSkillCutsceneController(
 
     rafRef.current = requestAnimationFrame(tick);
     return stopRaf;
-  }, [active?.isPlaying, active?.isPaused, active?.sequence.id, active?.actionId, externalPaused, stopRaf]);
+  }, [active?.isPlaying, active?.isPaused, active?.sequence.id, active?.actionId, active?.mode, externalPaused, stopRaf]);
 
   // Guaranteed cleanup on unmount
   useEffect(() => {
@@ -1851,6 +2935,7 @@ export function useSkillCutsceneController(
       sessionTokenRef.current += 1;
       const token = sessionTokenRef.current;
       stopRaf();
+      sharedAdaptiveVfxMonitor.resetClock();
       elapsedRef.current = 0;
       completedRef.current = false;
       lastRequestRef.current = req;
@@ -1860,6 +2945,7 @@ export function useSkillCutsceneController(
         onCancel: req.onCancel,
       };
       const initialSpeed = req.initialSpeed ?? externalSpeed ?? 1;
+      const initialMode = req.initialMode ?? externalMode ?? activeRef.current?.mode ?? 'normal';
       setActive({
         sequence: req.sequence,
         actionId: req.actionId ?? `preview_${token}`,
@@ -1870,9 +2956,10 @@ export function useSkillCutsceneController(
         isPlaying: !req.startPaused,
         isPaused: Boolean(req.startPaused),
         speed: initialSpeed,
+        mode: initialMode,
       });
     },
-    [externalSpeed, stopRaf]
+    [externalMode, externalSpeed, stopRaf]
   );
 
   const replay = useCallback(() => {
@@ -1882,9 +2969,11 @@ export function useSkillCutsceneController(
     sessionTokenRef.current += 1;
     const token = sessionTokenRef.current;
     stopRaf();
+    sharedAdaptiveVfxMonitor.resetClock();
     elapsedRef.current = 0;
     completedRef.current = false;
     const currentSpeed = prev?.speed ?? req?.initialSpeed ?? externalSpeed ?? 1;
+    const currentMode = prev?.mode ?? req?.initialMode ?? externalMode ?? 'normal';
     const seq = prev?.sequence ?? req!.sequence;
     requestCallbacksRef.current = {
       token,
@@ -1901,20 +2990,23 @@ export function useSkillCutsceneController(
       isPlaying: true,
       isPaused: false,
       speed: currentSpeed,
+      mode: currentMode,
     });
-  }, [externalSpeed, stopRaf]);
+  }, [externalMode, externalSpeed, stopRaf]);
 
   const setPaused = useCallback((paused: boolean) => {
     lastTsRef.current = null;
+    if (paused) sharedAdaptiveVfxMonitor.resetClock();
     setActive((prev) => (prev ? { ...prev, isPaused: paused } : prev));
   }, []);
 
   const togglePause = useCallback(() => {
     lastTsRef.current = null;
+    sharedAdaptiveVfxMonitor.resetClock();
     setActive((prev) => {
       if (!prev) return prev;
-      // If already finished playing, pressing play/resume restarts cleanly
-      if (!prev.isPlaying && prev.elapsedMs >= prev.sequence.previewDurationMs) {
+      const totalMs = getSequencePlaybackDurationMs(prev.sequence, prev.mode);
+      if (!prev.isPlaying && prev.elapsedMs >= totalMs) {
         return prev;
       }
       return { ...prev, isPaused: !prev.isPaused };
@@ -1925,13 +3017,25 @@ export function useSkillCutsceneController(
     setActive((prev) => (prev ? { ...prev, speed } : prev));
   }, []);
 
+  const setMode = useCallback((mode: CinematicPlaybackMode) => {
+    lastTsRef.current = null;
+    setActive((prev) => {
+      if (!prev || prev.mode === mode) return prev;
+      const canonicalMs = mapPlaybackMsToCanonicalMs(prev.sequence, elapsedRef.current, prev.mode);
+      const nextElapsed = mapCanonicalMsToPlaybackMs(prev.sequence, canonicalMs, mode);
+      elapsedRef.current = nextElapsed;
+      return { ...prev, mode, elapsedMs: nextElapsed };
+    });
+  }, []);
+
   const seek = useCallback((ms: number) => {
     sessionTokenRef.current += 1;
     stopRaf();
     completedRef.current = false;
     setActive((prev) => {
       if (!prev) return prev;
-      const clamped = Math.max(0, Math.min(prev.sequence.previewDurationMs, ms));
+      const totalMs = getSequencePlaybackDurationMs(prev.sequence, prev.mode);
+      const clamped = Math.max(0, Math.min(totalMs, ms));
       elapsedRef.current = clamped;
       return { ...prev, elapsedMs: clamped, isPlaying: false };
     });
@@ -1941,7 +3045,9 @@ export function useSkillCutsceneController(
     sessionTokenRef.current += 1;
     const prevToken = requestCallbacksRef.current.token;
     stopRaf();
+    sharedAdaptiveVfxMonitor.resetClock();
     completedRef.current = true;
+    elapsedRef.current = 0;
     const prev = activeRef.current;
     const reqCb = requestCallbacksRef.current.onCancel;
     requestCallbacksRef.current = { token: -1 };
@@ -1956,6 +3062,7 @@ export function useSkillCutsceneController(
   const clear = useCallback(() => {
     sessionTokenRef.current += 1;
     stopRaf();
+    sharedAdaptiveVfxMonitor.resetClock();
     completedRef.current = false;
     elapsedRef.current = 0;
     requestCallbacksRef.current = { token: -1 };
@@ -1970,6 +3077,7 @@ export function useSkillCutsceneController(
     setPaused,
     togglePause,
     setSpeed,
+    setMode,
     seek,
     cancel,
     clear,

@@ -10,23 +10,35 @@ import type { BattleSpeedMode } from './battleData';
 import { BattleSprite } from './BattleSprite';
 import {
   DEFAULT_READY_ASSET_VALIDATION,
+  DEFAULT_SIGNATURE_CUTIN_PALETTE,
   KUUGA_FRAME_ANCHORS,
   KUUGA_SKILL_ANIMATION_CONFIG,
+  applyEasing,
   buildSpriteSheetFrameOverride,
-  clampCameraPanToBounds,
+  getRiderSkillAnimationConfig,
+  getSequencePlaybackDurationMs,
+  resolveCinematicCameraTransform,
+  resolveCutInPhase,
+  resolveSkillPresentation,
   resolveSpritePointToCanvasPercent,
-  sampleSkillAnimation,
+  sampleSkillAnimationForMode,
 } from './skillAnimation';
 import type {
   ActiveSkillCutsceneState,
+  CinematicPlaybackMode,
+  CutInEyeFocusConfig,
+  CutInPaletteConfig,
+  CutInPhase,
   SkillImpactVfxKind,
+  SkillPresentationConfig,
   SkillPreviewAssetValidation,
 } from './skillAnimation';
 import {
   PROCEDURAL_VFX_SPECS,
   renderProceduralPixelVfx,
+  sharedAdaptiveVfxMonitor,
 } from './proceduralPixelVfx';
-import type { ProceduralPixelVfxKind } from './proceduralPixelVfx';
+import type { AdaptiveVfxQualityTier, ProceduralPixelVfxKind } from './proceduralPixelVfx';
 
 // =============================================================================
 // LOCALIZED CONTROL LABELS (THAI & ENGLISH)
@@ -43,6 +55,8 @@ export interface SkillCutsceneLabels {
   readonly stackLabel?: string;
   readonly fallbackNotice?: string;
   readonly previewTag?: string;
+  readonly modeNormal?: string;
+  readonly modeQuick?: string;
 }
 
 // =============================================================================
@@ -62,10 +76,22 @@ export interface UltimateCutInProps {
   skipLabel?: string;
   /** Set false when validation reports Full Art is missing to render clean fallback. */
   allowFullArt?: boolean;
+  /** Optional R8 Attack Cut-in artwork path (replaces default Rider Full Art, disables standing eye-focus crop). */
+  artAsset?: string;
   /** Primary slash/accent hex color. */
   accentColor?: string;
   /** Secondary highlight hex color. */
   secondaryColor?: string;
+  /** Optional R1 motion-graphic palette (defaults to crimson/antique-gold/ivory/charcoal). */
+  palette?: CutInPaletteConfig;
+  /** Optional eye-focus framing coordinates inside the Rider's existing Full Art. */
+  eyeFocus?: CutInEyeFocusConfig;
+  /** Playback mode ('normal' = full signature cut-in, 'quick' = compact ~0.38s cut-in). */
+  mode?: CinematicPlaybackMode;
+  /** Optional pre-resolved phase from shared timeline sampler. */
+  phase?: CutInPhase;
+  /** Optional pre-resolved sub-phase progress [0..1]. */
+  phaseProgress?: number;
   /** Whether the cut-in overlay is currently active. */
   visible: boolean;
   /** Normalized progress [0..1] for deterministic timeline / scrubber sync. */
@@ -79,9 +105,17 @@ export interface UltimateCutInProps {
 }
 
 /**
- * Reusable Cinematic Ultimate Full Art Cut-In Overlay (Phase 04.9-P0.5).
- * Dual animated diagonal slash panels, crimson-gold rim lighting, layered parallax
- * speed lines, crisp Rider Full Art portrait with safe fallback, and beveled metallic typography.
+ * Original Signature JRPG Motion-Graphics Cut-In (R1).
+ *
+ * Palette: Crimson, Antique Gold, Ivory, Charcoal.
+ * Features:
+ *  - Asymmetrical stepped architectural panels (original tokusatsu crest geometry)
+ *  - Crisp pure-CSS pixel halftone textures
+ *  - Independent parallax motion for backdrop, stepped panels, artwork, typography,
+ *    and golden highlights driven purely by the single timeline clock
+ *  - Brief eye-focus visor beat with deterministic procedural pixel glint sweep
+ *    before transitioning cleanly into battle
+ *  - Normal (full ~0.70s) & Quick (compact ~0.38s) support at ×1 and ×2 speed
  */
 export const UltimateCutIn = memo(function UltimateCutIn({
   riderId,
@@ -90,8 +124,14 @@ export const UltimateCutIn = memo(function UltimateCutIn({
   kickerLabel = 'ULTIMATE FINISH',
   skipLabel = 'SKIP',
   allowFullArt = true,
-  accentColor = '#EF4444',
-  secondaryColor = '#FFC857',
+  artAsset,
+  accentColor = DEFAULT_SIGNATURE_CUTIN_PALETTE.crimson,
+  secondaryColor = DEFAULT_SIGNATURE_CUTIN_PALETTE.antiqueGold,
+  palette = DEFAULT_SIGNATURE_CUTIN_PALETTE,
+  eyeFocus,
+  mode = 'normal',
+  phase: phaseProp,
+  phaseProgress: phaseProgressProp,
   visible,
   progress,
   isPaused = false,
@@ -101,120 +141,285 @@ export const UltimateCutIn = memo(function UltimateCutIn({
   const [imgFailed, setImgFailed] = useState(false);
 
   const rider = getRiderById(riderId);
-  const fullArtSrc = allowFullArt && !imgFailed ? rider?.assets.fullArt ?? null : null;
+  const isAttackArt = Boolean(artAsset);
+  const fullArtSrc = allowFullArt && !imgFailed ? artAsset ?? rider?.assets.fullArt ?? null : null;
 
   useEffect(() => {
     setImgFailed(false);
-  }, [riderId, allowFullArt]);
+  }, [riderId, artAsset, allowFullArt, visible]);
 
   if (!visible) return null;
 
   const resolvedSubtitle = subtitle ?? rider?.baseForm.toUpperCase() ?? '';
+  const isQuick = mode === 'quick';
 
   const p =
     typeof progress === 'number' && Number.isFinite(progress)
       ? Math.max(0, Math.min(1, progress))
-      : null;
+      : 0.42;
 
+  const resolvedPhaseObj =
+    phaseProp && phaseProp !== 'none' && typeof phaseProgressProp === 'number'
+      ? { phase: phaseProp, phaseProgress: Math.max(0, Math.min(1, phaseProgressProp)) }
+      : resolveCutInPhase(p, mode);
+  const cutInPhase = resolvedPhaseObj.phase;
+  const pt = resolvedPhaseObj.phaseProgress;
+
+  // Independent layer kinematics (pure functions of single timeline progress p)
+  // NORMAL (900ms): panel_enter (0-120) -> art_reveal (120-300) -> eye_focus (300-500) -> title_reveal (500-750) -> exit (750-900)
+  // QUICK  (400ms): panel_enter (0-80)  -> combined_reveal (80-320) -> exit (320-400)
+  const driftT = applyEasing('linear', p);
   let overlayOpacity = 1;
-  let slashTopX = 0;
-  let slashBotX = 0;
+  let upperSlabX = 0;
+  let lowerSlabX = 0;
+  let goldRailX = 0;
+  let halftoneShiftX = -driftT * 32;
+  let speedLineOffsetPx = -driftT * (isQuick ? 140 : 220);
+  let speedLineOpacity = 0.72;
   let portraitX = 0;
+  let portraitY = 0;
   let portraitScale = 1;
-  let portraitOpacity = 1;
-  let bannerX = 0;
-  let bannerOpacity = 1;
-  let sweepX = -120;
+  let portraitOpacity = 0;
+  let typeX = 0;
+  let typeY = 0;
+  let typeOpacity = 0;
+  let typeLetterSpacing = isQuick ? 0.08 : 0.09;
+  let highlightSweepX = -120;
+  let goldBarScale = 0;
+  let bracketSpread = 0; // px outward
+  let eyeApertureOpen = 0; // [0..1]
+  let eyeFocusOpacity = 0;
+  let eyeImageScale = 1;
+  let eyeGlintProgress = 0;
+  let flashBloomOpacity = 0;
+  let titleGlintProgress = 0;
 
-  if (p !== null) {
-    if (p < 0.22) {
-      const t = p / 0.22;
-      const e = 1 - Math.pow(1 - t, 3);
-      overlayOpacity = e;
-      slashTopX = (1 - e) * -32;
-      slashBotX = (1 - e) * 32;
-      portraitX = (1 - e) * -48;
-      portraitScale = 1.08 - 0.08 * e;
-      portraitOpacity = e;
-      bannerX = (1 - e) * 56;
-      bannerOpacity = e;
-      sweepX = -120 + t * 80;
-    } else if (p > 0.8) {
-      const t = (p - 0.8) / 0.2;
-      const e = t * t;
-      overlayOpacity = 1 - e;
-      slashTopX = e * 24;
-      slashBotX = e * -24;
-      portraitX = e * 28;
-      portraitScale = 1 + e * 0.06;
-      portraitOpacity = 1 - e;
-      bannerX = e * -36;
-      bannerOpacity = 1 - e;
-      sweepX = 120;
-    } else {
-      const holdT = (p - 0.22) / 0.58;
-      overlayOpacity = 1;
-      slashTopX = holdT * 2.5;
-      slashBotX = holdT * -2.5;
-      portraitX = holdT * 4;
-      portraitScale = 1 + holdT * 0.028;
-      portraitOpacity = 1;
-      bannerX = holdT * -2.5;
-      bannerOpacity = 1;
-      sweepX = -40 + holdT * 170;
+  if (cutInPhase === 'panel_enter') {
+    const e = applyEasing('easeOutExpo', pt);
+    overlayOpacity = Math.min(1, pt * 3.0);
+    upperSlabX = (1 - e) * (isQuick ? -48 : -54);
+    lowerSlabX = (1 - e) * (isQuick ? 48 : 56);
+    goldRailX = (1 - e) * (isQuick ? -64 : -76);
+    bracketSpread = (1 - e) * 18;
+    speedLineOpacity = 0.35 + e * 0.45;
+    portraitOpacity = isQuick ? e * 0.25 : 0;
+    portraitX = -26;
+    typeOpacity = 0;
+    goldBarScale = pt * 0.14;
+    flashBloomOpacity = (1 - pt) * (isQuick ? 0.3 : 0.22);
+  } else if (cutInPhase === 'art_reveal') {
+    // Normal 120–300ms: Full Art hero entrance (typography held back for clean focal hierarchy)
+    const e = applyEasing('easeOutExpo', pt);
+    const eSoft = applyEasing('easeOutCubic', pt);
+    overlayOpacity = 1;
+    upperSlabX = eSoft * 1.6;
+    lowerSlabX = -eSoft * 1.8;
+    goldRailX = eSoft * 3.0;
+    bracketSpread = (1 - eSoft) * 4;
+    portraitX = (1 - e) * -26;
+    portraitY = (1 - e) * 5;
+    portraitScale = 1.11 - e * 0.11;
+    portraitOpacity = Math.min(1, e * 1.25);
+    typeOpacity = 0;
+    speedLineOpacity = 0.78;
+    goldBarScale = 0.14 + pt * 0.18;
+    flashBloomOpacity = pt < 0.28 ? (1 - pt / 0.28) * 0.16 : 0;
+  } else if (cutInPhase === 'eye_focus') {
+    // Normal 300–500ms: Cinematic helmet & eye visor beat
+    const openE = applyEasing('easeOutExpo', Math.min(1, pt * 2.4));
+    const closeE = pt > 0.8 ? applyEasing('easeInQuad', (pt - 0.8) / 0.2) : 0;
+    overlayOpacity = 1;
+    upperSlabX = 1.6 + pt * 3.2;
+    lowerSlabX = -1.8 - pt * 3.4;
+    goldRailX = 3.0 + pt * 6.0;
+    portraitX = pt * 2.4;
+    portraitScale = 1.0 + pt * 0.04;
+    portraitOpacity = Math.max(0.28, 1 - openE * 0.65);
+    typeOpacity = 0;
+    speedLineOpacity = 0.48;
+    eyeApertureOpen = openE * (1 - closeE * 0.28);
+    eyeFocusOpacity = Math.min(1, pt * 4.5) * (1 - closeE * 0.2);
+    eyeImageScale = 0.96 + pt * 0.13;
+    eyeGlintProgress = Math.max(0, Math.min(1, (pt - 0.06) / 0.88));
+    goldBarScale = 0.32 + pt * 0.24;
+    flashBloomOpacity = pt < 0.2 ? (1 - pt / 0.2) * 0.28 : 0;
+  } else if (cutInPhase === 'title_reveal') {
+    // Normal 500–750ms: Bold skill title reveal + sweeping golden energy highlight
+    const eType = applyEasing('easeOutExpo', Math.min(1, pt * 1.4));
+    const eArt = applyEasing('easeOutCubic', pt);
+    overlayOpacity = 1;
+    upperSlabX = 4.8 + eArt * 2.8;
+    lowerSlabX = -5.2 - eArt * 3.0;
+    goldRailX = 9.0 + eArt * 4.2;
+    portraitX = -2.0 + eArt * 2.0;
+    portraitY = -eArt * 1.0;
+    portraitScale = 1.0 + eArt * 0.035;
+    portraitOpacity = 0.72 + Math.min(0.28, pt * 1.1);
+    typeX = (1 - eType) * 30;
+    typeY = (1 - eType) * -2;
+    typeOpacity = Math.min(1, eType * 1.2);
+    typeLetterSpacing = 0.17 - eType * 0.08;
+    highlightSweepX = -120 + applyEasing('easeOutCubic', pt) * 285;
+    titleGlintProgress = Math.min(1, pt * 1.15);
+    speedLineOpacity = 0.84;
+    eyeApertureOpen = Math.max(0, (1 - Math.min(1, pt * 4.2)) * 0.72);
+    eyeFocusOpacity = Math.max(0, 1 - Math.min(1, pt * 4.5));
+    goldBarScale = 0.56 + pt * 0.44;
+    flashBloomOpacity = pt < 0.18 ? (1 - pt / 0.18) * 0.2 : 0;
+  } else if (cutInPhase === 'combined_reveal') {
+    // Quick 80–320ms: Simultaneous character + skill title reveal (bespoke dual-focal layout)
+    const eIn = applyEasing('easeOutExpo', Math.min(1, pt * 2.1));
+    const eDrift = applyEasing('linear', pt);
+    overlayOpacity = 1;
+    upperSlabX = eDrift * 3.4;
+    lowerSlabX = -eDrift * 3.6;
+    goldRailX = eDrift * 6.8;
+    portraitX = (1 - eIn) * -20 + eDrift * 2.2;
+    portraitY = (1 - eIn) * 3;
+    portraitScale = 1.08 - eIn * 0.08 + eDrift * 0.03;
+    portraitOpacity = Math.min(1, 0.25 + eIn * 0.75);
+    typeX = (1 - eIn) * 24 - eDrift * 1.8;
+    typeY = 0;
+    typeOpacity = Math.min(1, eIn * 1.25);
+    typeLetterSpacing = 0.14 - eIn * 0.06;
+    highlightSweepX = -115 + applyEasing('easeOutCubic', pt) * 270;
+    titleGlintProgress = pt;
+    speedLineOpacity = 0.88;
+    goldBarScale = 0.14 + pt * 0.86;
+    flashBloomOpacity = pt < 0.22 ? (1 - pt / 0.22) * 0.22 : 0;
+  } else {
+    // Exit transition (Normal 750–900ms, Quick 320–400ms): seamless split into battle stage
+    const e = applyEasing('easeInQuad', pt);
+    overlayOpacity = Math.max(0, 1 - e);
+    upperSlabX = (isQuick ? 3.4 : 7.6) + e * 30;
+    lowerSlabX = (isQuick ? -3.6 : -8.2) - e * 30;
+    goldRailX = (isQuick ? 6.8 : 13.2) + e * 40;
+    bracketSpread = e * 16;
+    portraitX = (isQuick ? 2.2 : 0) + e * 16;
+    portraitScale = (isQuick ? 1.03 : 1.035) + e * 0.08;
+    portraitOpacity = Math.max(0, 1 - e * 1.15);
+    typeX = (isQuick ? -1.8 : 0) - e * 16;
+    typeOpacity = Math.max(0, 1 - e * 1.3);
+    speedLineOpacity = Math.max(0, 0.8 * (1 - e));
+    goldBarScale = 1;
+    flashBloomOpacity = (1 - pt) * (isQuick ? 0.26 : 0.22);
+  }
+
+  // Resolved eye-focus crop geometry (default tuned for Kuuga's Full Art helmet + eyes)
+  const resolvedEyeFocus: CutInEyeFocusConfig = eyeFocus ?? {
+    centerX: 0.36,
+    centerY: 0.19,
+    zoom: 2.35,
+    framingBiasX: 4,
+  };
+  const eyeLeftPct = (50 + (resolvedEyeFocus.framingBiasX ?? 0) - resolvedEyeFocus.centerX * 100 * resolvedEyeFocus.zoom).toFixed(2);
+  const eyeTopPct = (50 - resolvedEyeFocus.centerY * 100 * resolvedEyeFocus.zoom).toFixed(2);
+  const eyeSizePct = (resolvedEyeFocus.zoom * 100).toFixed(2);
+
+  // R8: When rendering supplied mid-air Attack Cut-in artwork, keep full diving pose framed with smooth motion zoom
+  if (isAttackArt && cutInPhase !== 'panel_enter' && cutInPhase !== 'exit') {
+    const attackZoomE = applyEasing('easeOutCubic', p);
+    portraitOpacity = Math.max(portraitOpacity, 0.96);
+    portraitScale = 1.0 + attackZoomE * 0.14;
+    portraitX = (1 - attackZoomE) * -10;
+    portraitY = (1 - attackZoomE) * 6;
+    if (cutInPhase === 'eye_focus') {
+      typeOpacity = Math.max(typeOpacity, Math.min(1, pt * 1.4));
+      typeX = (1 - applyEasing('easeOutExpo', Math.min(1, pt * 1.4))) * 18;
+      highlightSweepX = -90 + pt * 180;
     }
   }
 
+  const showEyeFocus = !isAttackArt && eyeFocusOpacity > 0.02;
+
   return (
     <div
-      className={`ultimate-cutin-overlay ${isPaused ? 'battle-anim-paused' : ''}`}
+      className={`ultimate-cutin-overlay ${isQuick ? 'is-quick' : 'is-normal'} ${
+        isPaused ? 'battle-anim-paused' : ''
+      }`}
       data-rider-id={riderId}
       data-skill-name={skillName}
+      data-cutin-mode={mode}
+      data-cutin-phase={cutInPhase}
       data-speed={speed}
       role="presentation"
-      aria-label={`Ultimate cut-in: ${skillName}`}
+      aria-label={`Signature cut-in: ${skillName}`}
       style={{
+        ['--cutin-crimson' as string]: palette.crimson,
+        ['--cutin-deep-crimson' as string]: palette.deepCrimson,
+        ['--cutin-gold' as string]: palette.antiqueGold,
+        ['--cutin-ivory' as string]: palette.ivory,
+        ['--cutin-charcoal' as string]: palette.charcoal,
         ['--cutin-accent' as string]: accentColor,
         ['--cutin-secondary' as string]: secondaryColor,
-        opacity: p !== null ? overlayOpacity : undefined,
+        opacity: overlayOpacity,
       }}
     >
-      <div className="ultimate-cutin-vignette" aria-hidden="true" />
-      <div
-        className="ultimate-cutin-panel-back"
-        style={p !== null ? { transform: `translate3d(${slashTopX}%, -50%, 0) skewY(-4.5deg)` } : undefined}
-        aria-hidden="true"
-      />
-      <div
-        className="ultimate-cutin-band"
-        style={p !== null ? { transform: `translate3d(${slashBotX}%, -50%, 0) skewY(-3.2deg)` } : undefined}
-        aria-hidden="true"
-      >
+      {/* Layer 1: Charcoal Matte Backdrop + Pixel Halftone Field (parallax depth 1) */}
+      <div className="ultimate-cutin-backdrop" aria-hidden="true">
         <div
-          className="ultimate-cutin-streaks"
-          style={{ animationDuration: `${Math.round(280 / speed)}ms` }}
+          className="ultimate-cutin-halftone"
+          style={{
+            transform: `translate3d(${halftoneShiftX.toFixed(2)}px, 0, 0)`,
+          }}
         />
-        <div
-          className="ultimate-cutin-streaks-fast"
-          style={{ animationDuration: `${Math.round(170 / speed)}ms` }}
-        />
-        <div className="ultimate-cutin-edge-top" />
-        <div className="ultimate-cutin-edge-bottom" />
-        <div className="ultimate-cutin-rim-light" />
+        <div className="ultimate-cutin-vignette" />
       </div>
 
+      {/* Layer 2: Upper-Left Asymmetrical Stepped Charcoal/Crimson Slab (parallax depth 2) */}
       <div
-        className="ultimate-cutin-portrait-wrap"
-        style={
-          p !== null
-            ? {
-                transform: `translate3d(${portraitX}%, 0, 0) scale(${portraitScale})`,
-                opacity: portraitOpacity,
-              }
-            : undefined
-        }
+        className="ultimate-cutin-slab-upper"
+        style={{
+          transform: `translate3d(${upperSlabX.toFixed(2)}%, 0, 0)`,
+        }}
         aria-hidden="true"
       >
+        <div className="ultimate-cutin-slab-halftone" />
+        <div className="ultimate-cutin-slab-gold-trim" />
+      </div>
+
+      {/* Layer 3: Lower-Right Asymmetrical Stepped Crimson/Charcoal Slab (parallax depth 3) */}
+      <div
+        className="ultimate-cutin-slab-lower"
+        style={{
+          transform: `translate3d(${lowerSlabX.toFixed(2)}%, 0, 0)`,
+        }}
+        aria-hidden="true"
+      >
+        <div className="ultimate-cutin-slab-halftone is-ivory" />
+        <div className="ultimate-cutin-slab-gold-trim is-lower" />
+      </div>
+
+      {/* Layer 4: Midground Stepped Antique Gold Architectural Rail (parallax depth 4) */}
+      <div
+        className="ultimate-cutin-gold-rail"
+        style={{
+          transform: `translate3d(${goldRailX.toFixed(2)}%, -50%, 0)`,
+        }}
+        aria-hidden="true"
+      >
+        <div className="ultimate-cutin-gold-rail-inner" />
+        <div
+          className="ultimate-cutin-streaks"
+          style={{
+            backgroundPosition: `${speedLineOffsetPx.toFixed(1)}px 0px`,
+            opacity: Number(speedLineOpacity.toFixed(2)),
+          }}
+        />
+        <div className="ultimate-cutin-ivory-pin is-top" />
+        <div className="ultimate-cutin-ivory-pin is-bottom" />
+      </div>
+
+      {/* Layer 5: Character Full Art Portrait Chamber (independent animation) */}
+      <div
+        className={`ultimate-cutin-portrait-wrap ${isAttackArt ? 'is-attack-art' : ''}`}
+        style={{
+          transform: `translate3d(${portraitX.toFixed(2)}%, ${portraitY.toFixed(2)}%, 0) scale(${portraitScale.toFixed(4)})`,
+          opacity: portraitOpacity,
+        }}
+        aria-hidden="true"
+      >
+        <div className="ultimate-cutin-portrait-frame" />
         <div className="ultimate-cutin-portrait-backlight" />
         {fullArtSrc ? (
           <img
@@ -233,39 +438,143 @@ export const UltimateCutIn = memo(function UltimateCutIn({
         )}
       </div>
 
+      {/* Layer 6: Independent Typography Block & Sweeping Antique Gold Highlights */}
       <div
         className="ultimate-cutin-banner"
-        style={
-          p !== null
-            ? {
-                transform: `translate3d(${bannerX}%, 0, 0)`,
-                opacity: bannerOpacity,
-              }
-            : undefined
-        }
+        style={{
+          transform: `translate3d(${typeX.toFixed(2)}%, ${typeY.toFixed(2)}%, 0)`,
+          opacity: typeOpacity,
+        }}
       >
         <div className="ultimate-cutin-kicker">
-          <span className="ultimate-cutin-kicker-dot" />
-          {kickerLabel}
+          <span className="ultimate-cutin-kicker-crest" aria-hidden="true" />
+          <span>{kickerLabel}</span>
+          {isQuick && <span className="ultimate-cutin-kicker-mode">QUICK</span>}
         </div>
         <div className="ultimate-cutin-title-wrap">
-          <div className="ultimate-cutin-title font-pixel">{skillName}</div>
+          <div
+            className="ultimate-cutin-title font-pixel"
+            style={{ letterSpacing: `${typeLetterSpacing.toFixed(3)}em` }}
+          >
+            {skillName}
+          </div>
           <div
             className="ultimate-cutin-title-sheen"
-            style={p !== null ? { transform: `translate3d(${sweepX}%, 0, 0) skewX(-22deg)` } : undefined}
+            style={{
+              transform: `translate3d(${highlightSweepX.toFixed(2)}%, 0, 0) skewX(-18deg)`,
+            }}
             aria-hidden="true"
           />
         </div>
         {resolvedSubtitle && (
-          <div className="ultimate-cutin-subtitle">{resolvedSubtitle}</div>
+          <div className="ultimate-cutin-subtitle-row">
+            <span className="ultimate-cutin-subtitle-tick" aria-hidden="true" />
+            <span className="ultimate-cutin-subtitle">{resolvedSubtitle}</span>
+          </div>
         )}
-        <div className="ultimate-cutin-bar">
+        <div className="ultimate-cutin-bar" aria-hidden="true">
           <div
             className="ultimate-cutin-bar-fill"
-            style={p !== null ? { transform: `scaleX(${Math.min(1, p / 0.85)})` } : undefined}
+            style={{ transform: `scaleX(${goldBarScale.toFixed(3)})` }}
           />
         </div>
+        {/* Deterministic procedural pixel crest flash sweeping across typography */}
+        {cutInPhase !== 'eye_focus' && titleGlintProgress > 0.05 && (
+          <div className="ultimate-cutin-title-fx" aria-hidden="true">
+            <PixelVfxCanvas
+              kind="signature_flash"
+              progress={Math.min(1, titleGlintProgress)}
+              intensity={isQuick ? 0.92 : 1.0}
+              seed={701}
+              className="h-full w-full"
+            />
+          </div>
+        )}
       </div>
+
+      {/* Layer 7: Independent Stepped Gold Corner Crest Brackets */}
+      <div
+        className="ultimate-cutin-brackets"
+        style={{
+          inset: `clamp(12px, 3vh, 26px) clamp(14px, 3vw, 30px)`,
+          transform: `scale(${(1 + bracketSpread / 360).toFixed(4)})`,
+        }}
+        aria-hidden="true"
+      >
+        <span className="ultimate-cutin-bracket is-tl" />
+        <span className="ultimate-cutin-bracket is-tr" />
+        <span className="ultimate-cutin-bracket is-bl" />
+        <span className="ultimate-cutin-bracket is-br" />
+      </div>
+
+      {/* Layer 8: Brief Eye-Focus Visor Aperture (reuses exact existing Full Art) */}
+      {showEyeFocus && (
+        <div
+          className="ultimate-cutin-eyefocus-stage"
+          style={{ opacity: eyeFocusOpacity }}
+          aria-hidden="true"
+        >
+          <div className="ultimate-cutin-eyefocus-backdrop" />
+          <div
+            className="ultimate-cutin-eyefocus-aperture"
+            style={{
+              transform: `translate3d(0, -50%, 0) scaleY(${Math.max(0.08, eyeApertureOpen).toFixed(4)})`,
+            }}
+          >
+            <div className="ultimate-cutin-eyefocus-halftone" />
+            {fullArtSrc ? (
+              <div
+                className="ultimate-cutin-eyefocus-art-wrap"
+                style={{
+                  transform: `scale(${eyeImageScale.toFixed(4)})`,
+                }}
+              >
+                <img
+                  src={fullArtSrc}
+                  alt=""
+                  draggable={false}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="pixel-art ultimate-cutin-eyefocus-art"
+                  style={{
+                    width: `${eyeSizePct}%`,
+                    height: 'auto',
+                    maxWidth: 'none',
+                    left: `${eyeLeftPct}%`,
+                    top: `${eyeTopPct}%`,
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="ultimate-cutin-eyefocus-fallback font-pixel">
+                {rider?.name?.toUpperCase() ?? 'HERO'}
+              </div>
+            )}
+            <div className="ultimate-cutin-eyefocus-shade" />
+            {/* Deterministic ivory-gold pixel visor glint directly across the compound eyes */}
+            <div className="ultimate-cutin-eyefocus-glint">
+              <PixelVfxCanvas
+                kind="signature_flash"
+                progress={eyeGlintProgress}
+                intensity={1.2}
+                seed={919}
+                className="h-full w-full"
+              />
+            </div>
+            <div className="ultimate-cutin-eyefocus-trim is-top" />
+            <div className="ultimate-cutin-eyefocus-trim is-bottom" />
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Ivory-Gold Snap Flash on Entry / Eye Focus Lock / Battle Transition */}
+      {flashBloomOpacity > 0.01 && (
+        <div
+          className="ultimate-cutin-snap-flash"
+          style={{ opacity: Number(flashBloomOpacity.toFixed(3)) }}
+          aria-hidden="true"
+        />
+      )}
 
       {onCancel && (
         <button
@@ -276,6 +585,91 @@ export const UltimateCutIn = memo(function UltimateCutIn({
         >
           {skipLabel}
         </button>
+      )}
+    </div>
+  );
+});
+
+// =============================================================================
+// 1B. REUSABLE SKILL PRESENTATION HIERARCHY BANNER (R2)
+// Basic: none · Active: compact title · Passive: minimal notice · Ultimate: cut-in
+// =============================================================================
+
+export interface SkillPresentationBannerProps {
+  presentation: SkillPresentationConfig;
+  skillName: string;
+  kickerLabel?: string;
+  /** Canonical elapsed time in ms (keeps pause/resume/scrub/×1/×2/Quick synced). */
+  canonicalElapsedMs: number;
+}
+
+export const SkillPresentationBanner = memo(function SkillPresentationBanner({
+  presentation,
+  skillName,
+  kickerLabel,
+  canonicalElapsedMs,
+}: SkillPresentationBannerProps) {
+  if (
+    !presentation.showBanner ||
+    presentation.tier === 'none' ||
+    presentation.tier === 'signature_cutin'
+  ) {
+    return null;
+  }
+
+  const dur = Math.max(240, presentation.bannerDurationMs);
+  if (canonicalElapsedMs < 0 || canonicalElapsedMs >= dur) {
+    return null;
+  }
+
+  const t = canonicalElapsedMs / dur;
+  const enterEnd = 0.16;
+  const exitStart = 0.8;
+  let opacity = 1;
+  let shiftX = 0;
+
+  if (t < enterEnd) {
+    const e = applyEasing('easeOutExpo', t / enterEnd);
+    opacity = e;
+    shiftX = (1 - e) * -18;
+  } else if (t > exitStart) {
+    const e = applyEasing('easeInQuad', (t - exitStart) / (1 - exitStart));
+    opacity = Math.max(0, 1 - e);
+    shiftX = e * 10;
+  }
+
+  const isPassiveNotice = presentation.tier === 'passive_notice';
+
+  return (
+    <div
+      className={`skill-presentation-banner ${
+        isPassiveNotice ? 'is-passive-notice' : 'is-compact-title'
+      }`}
+      data-presentation-tier={presentation.tier}
+      style={{
+        ['--spb-accent' as string]:
+          presentation.accentColor ?? DEFAULT_SIGNATURE_CUTIN_PALETTE.crimson,
+        ['--spb-gold' as string]:
+          presentation.secondaryColor ?? DEFAULT_SIGNATURE_CUTIN_PALETTE.antiqueGold,
+        opacity: Number(opacity.toFixed(3)),
+        transform: `translate3d(${shiftX.toFixed(1)}px, 0, 0)`,
+      }}
+      aria-hidden="true"
+    >
+      <span className="skill-presentation-crest" />
+      <div className="skill-presentation-copy">
+        {isPassiveNotice && kickerLabel && (
+          <span className="skill-presentation-kicker font-pixel">{kickerLabel}</span>
+        )}
+        <span className="skill-presentation-name font-pixel">
+          {skillName.toUpperCase()}
+        </span>
+      </div>
+      {!isPassiveNotice && (
+        <span
+          className="skill-presentation-underline"
+          style={{ transform: `scaleX(${Math.min(1, t / 0.72).toFixed(3)})` }}
+        />
       )}
     </div>
   );
@@ -302,6 +696,8 @@ export interface PixelVfxCanvasProps {
   paused?: boolean;
   /** Tone override for aura effects ('gold' | 'crimson'). */
   tone?: 'gold' | 'crimson';
+  /** Flame/ember behavior mode for directional/chargeable VFX. */
+  mode?: 'gather' | 'trail' | 'impact';
   /** Intensity multiplier [0.1..1.5]. */
   intensity?: number;
   /** Deterministic seed for visual variation across instances. */
@@ -310,6 +706,8 @@ export interface PixelVfxCanvasProps {
   mirrorX?: boolean;
   /** Optional rotation angle (degrees). */
   rotateDeg?: number;
+  /** Optional adaptive VFX quality tier ('full' | 'reduced'). */
+  qualityTier?: AdaptiveVfxQualityTier;
   /** Extra classes for positioning and sizing. */
   className?: string;
   /** Extra inline styles. */
@@ -328,10 +726,12 @@ export const PixelVfxCanvas = memo(function PixelVfxCanvas({
   loop = true,
   paused = false,
   tone = 'gold',
+  mode,
   intensity = 1,
   seed = 101,
   mirrorX = false,
   rotateDeg = 0,
+  qualityTier,
   className = '',
   style,
 }: PixelVfxCanvasProps) {
@@ -350,11 +750,13 @@ export const PixelVfxCanvas = memo(function PixelVfxCanvas({
     renderProceduralPixelVfx(ctx, kind, {
       progress: progress!,
       tone,
+      mode,
       intensity,
       seed,
       mirrorX,
+      qualityTier,
     });
-  }, [isDeterministic, kind, progress, tone, intensity, seed, mirrorX]);
+  }, [isDeterministic, kind, progress, tone, mode, intensity, seed, mirrorX, qualityTier]);
 
   // Live ambient mode (BattleArena idle/charge aura when progress is omitted)
   useEffect(() => {
@@ -376,9 +778,11 @@ export const PixelVfxCanvas = memo(function PixelVfxCanvas({
       renderProceduralPixelVfx(ctx, kind, {
         progress: p,
         tone,
+        mode,
         intensity,
         seed,
         mirrorX,
+        qualityTier,
       });
       if (!disposed && !paused && (loop || raw < 1)) {
         rafId = requestAnimationFrame(drawAt);
@@ -396,7 +800,7 @@ export const PixelVfxCanvas = memo(function PixelVfxCanvas({
       if (rafId) cancelAnimationFrame(rafId);
       ctx.clearRect(0, 0, spec.width, spec.height);
     };
-  }, [isDeterministic, kind, durationMs, loop, paused, tone, intensity, seed, mirrorX, spec.width, spec.height]);
+  }, [isDeterministic, kind, durationMs, loop, paused, tone, mode, intensity, seed, mirrorX, qualityTier, spec.width, spec.height]);
 
   const transformStyle = rotateDeg !== 0 ? `rotate(${rotateDeg}deg)` : undefined;
   const mergedStyle: CSSProperties = transformStyle
@@ -490,10 +894,12 @@ export const CinematicEmberBurst = memo(function CinematicEmberBurst({
   intensity,
   progress,
   paused = false,
+  qualityTier,
 }: {
   intensity: 'low' | 'high' | 'fade';
   progress?: number;
   paused?: boolean;
+  qualityTier?: AdaptiveVfxQualityTier;
 }) {
   const level = intensity === 'high' ? 1.1 : intensity === 'fade' ? 0.55 : 0.78;
   return (
@@ -505,6 +911,7 @@ export const CinematicEmberBurst = memo(function CinematicEmberBurst({
         loop={true}
         paused={paused}
         intensity={level}
+        qualityTier={qualityTier}
         className="h-full w-full"
       />
     </div>
@@ -514,19 +921,29 @@ export const CinematicEmberBurst = memo(function CinematicEmberBurst({
 export const CinematicCharacterFocusFx = memo(function CinematicCharacterFocusFx({
   beltGlow,
   fistFlame,
+  fistFlameMode = 'trail',
+  fistFlameIntensity = 1,
   kickLegTrail,
+  kickFootCharge = false,
+  kickFootChargeIntensity = 0.75,
   facing = 'right',
   frameIndex = 1,
   progress,
   paused = false,
+  qualityTier,
 }: {
   beltGlow: boolean;
   fistFlame: boolean;
+  fistFlameMode?: 'gather' | 'trail';
+  fistFlameIntensity?: number;
   kickLegTrail: boolean;
+  kickFootCharge?: boolean;
+  kickFootChargeIntensity?: number;
   facing?: 'left' | 'right';
   frameIndex?: number;
   progress?: number;
   paused?: boolean;
+  qualityTier?: AdaptiveVfxQualityTier;
 }) {
   const isLeft = facing === 'left';
   const anchors = KUUGA_FRAME_ANCHORS[frameIndex] ?? KUUGA_FRAME_ANCHORS[1];
@@ -571,9 +988,9 @@ export const CinematicCharacterFocusFx = memo(function CinematicCharacterFocusFx
       )}
       {fistFlame && (
         <div
-          className="vfx-fist-flame"
+          className={`vfx-fist-flame ${isLeft ? 'is-mirrored' : ''}`}
           style={{
-            left: `${(fistPos.leftPct + (isLeft ? 8 : -8)).toFixed(2)}%`,
+            left: `${fistPos.leftPct.toFixed(2)}%`,
             top: `${fistPos.topPct.toFixed(2)}%`,
           }}
           aria-hidden="true"
@@ -584,18 +1001,44 @@ export const CinematicCharacterFocusFx = memo(function CinematicCharacterFocusFx
             durationMs={320}
             loop={true}
             paused={paused}
+            mode={fistFlameMode}
             mirrorX={isLeft}
-            intensity={flamePulse}
+            intensity={Math.max(0.32, Math.min(1.2, fistFlameIntensity)) * flamePulse}
+            qualityTier={qualityTier}
+            className="h-full w-full"
+          />
+        </div>
+      )}
+      {kickFootCharge && !kickLegTrail && (
+        <div
+          className={`vfx-kick-foot-charge ${isLeft ? 'is-mirrored' : ''}`}
+          style={{
+            left: `${footPos.leftPct.toFixed(2)}%`,
+            top: `${footPos.topPct.toFixed(2)}%`,
+          }}
+          aria-hidden="true"
+        >
+          <PixelVfxCanvas
+            kind="flame_trail"
+            progress={progress !== undefined ? (progress * 1.4) % 1 : undefined}
+            durationMs={340}
+            loop={true}
+            paused={paused}
+            mode="gather"
+            mirrorX={isLeft}
+            intensity={Math.max(0.32, Math.min(1, kickFootChargeIntensity)) * flamePulse}
+            seed={407}
+            qualityTier={qualityTier}
             className="h-full w-full"
           />
         </div>
       )}
       {kickLegTrail && (
         <div
-          className="vfx-kick-flame-trail"
+          className={`vfx-kick-flame-trail ${isLeft ? 'is-mirrored' : ''}`}
           style={{
-            left: `${(footPos.leftPct + (isLeft ? 20 : -20)).toFixed(2)}%`,
-            top: `${(footPos.topPct - 18).toFixed(2)}%`,
+            left: `${footPos.leftPct.toFixed(2)}%`,
+            top: `${footPos.topPct.toFixed(2)}%`,
           }}
           aria-hidden="true"
         >
@@ -605,8 +1048,10 @@ export const CinematicCharacterFocusFx = memo(function CinematicCharacterFocusFx
             durationMs={280}
             loop={true}
             paused={paused}
+            mode="trail"
             mirrorX={isLeft}
             intensity={flamePulse}
+            qualityTier={qualityTier}
             className="h-full w-full"
           />
         </div>
@@ -621,12 +1066,14 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
   frameIndex,
   progress,
   paused = false,
+  qualityTier,
 }: {
   kind: Exclude<SkillImpactVfxKind, 'none'>;
   facing?: 'left' | 'right';
   frameIndex?: number;
   progress?: number;
   paused?: boolean;
+  qualityTier?: AdaptiveVfxQualityTier;
 }) {
   const isLeft = facing === 'left';
   let anchorStyle: CSSProperties = isLeft ? { left: '12%' } : {};
@@ -658,6 +1105,7 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
           durationMs={240}
           loop={false}
           paused={paused}
+          qualityTier={qualityTier}
           className="h-full w-full"
         />
       </div>
@@ -665,9 +1113,14 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
   }
 
   if (kind === 'fiery_punch') {
+    // Smooth growth on strike & natural dissipation into embers at end of impact window
+    const p = progress !== undefined ? Math.max(0, Math.min(1, progress)) : 0.45;
+    const grow = p < 0.16 ? 0.55 + (p / 0.16) * 0.55 : 1.1;
+    const dissipate = p > 0.58 ? Math.max(0.18, 1 - (p - 0.58) / 0.42) : 1;
+    const flameIntensity = grow * dissipate;
     return (
       <div
-        className="vfx-impact-wrap is-fiery-punch"
+        className={`vfx-impact-wrap is-fiery-punch ${isLeft ? 'is-mirrored' : ''}`}
         style={anchorStyle}
         aria-hidden="true"
       >
@@ -678,7 +1131,8 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
           loop={false}
           paused={paused}
           mirrorX={isLeft}
-          intensity={1.15}
+          intensity={flameIntensity}
+          qualityTier={qualityTier}
           className="absolute inset-0 h-full w-full"
         />
         <PixelVfxCanvas
@@ -687,9 +1141,15 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
           durationMs={260}
           loop={false}
           paused={paused}
-          intensity={1.1}
+          intensity={Math.max(0.25, 1.05 * dissipate)}
           seed={303}
-          className="absolute inset-[8%] h-[84%] w-[84%]"
+          qualityTier={qualityTier}
+          className="absolute h-[82%] w-[62%]"
+          style={{
+            left: isLeft ? '32%' : '68%',
+            top: '50%',
+            transform: 'translate(-50%, -50%)',
+          }}
         />
       </div>
     );
@@ -708,6 +1168,7 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
         loop={false}
         paused={paused}
         intensity={1.08}
+        qualityTier={qualityTier}
         className="absolute inset-0 h-full w-full"
       />
       <PixelVfxCanvas
@@ -718,6 +1179,7 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
         paused={paused}
         intensity={1.25}
         seed={509}
+        qualityTier={qualityTier}
         className="absolute inset-[4%] h-[92%] w-[92%]"
       />
     </div>
@@ -759,6 +1221,10 @@ function CutsceneEnemyTarget({
   recoilFactor,
   recoilStrength,
   showBurn,
+  delayedExplosion = false,
+  delayedExplosionProgress = 0,
+  paused = false,
+  qualityTier,
 }: {
   accentColor: string;
   variant: 'front' | 'upper' | 'lower';
@@ -766,6 +1232,10 @@ function CutsceneEnemyTarget({
   recoilFactor: number;
   recoilStrength: 'none' | 'light' | 'medium' | 'heavy';
   showBurn: boolean;
+  delayedExplosion?: boolean;
+  delayedExplosionProgress?: number;
+  paused?: boolean;
+  qualityTier?: AdaptiveVfxQualityTier;
 }) {
   const hornHeight = variant === 'front' ? 15 : variant === 'upper' ? 11 : 9;
   const maxShift = recoilStrength === 'heavy' ? 24 : recoilStrength === 'medium' ? 16 : 9;
@@ -815,6 +1285,22 @@ function CutsceneEnemyTarget({
           </svg>
         </div>
       </div>
+      {/* Delayed cosmetic explosion anchored on target (~1.3–1.5x target sprite height, zero extra damage) */}
+      {delayedExplosion && (
+        <div className="vfx-delayed-explosion" data-vfx-role="delayed-explosion" aria-hidden="true">
+          <PixelVfxCanvas
+            kind="fire_explosion"
+            progress={delayedExplosionProgress}
+            durationMs={550}
+            loop={false}
+            paused={paused}
+            intensity={0.96}
+            seed={709}
+            qualityTier={qualityTier}
+            className="h-full w-full"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -843,19 +1329,121 @@ export interface SkillCutsceneStageProps {
   assetValidation?: SkillPreviewAssetValidation;
   /** Optional localized button/kicker labels (Thai & English). */
   labels?: SkillCutsceneLabels;
+  /** R8: Reduced-flash mode softens high-contrast impact frames (also honors prefers-reduced-motion). */
+  reducedFlash?: boolean;
   onReplay?: () => void;
   onTogglePause?: () => void;
   onToggleSpeed?: () => void;
+  onToggleMode?: () => void;
   onCancel?: () => void;
 }
 
+const CinematicKickSplashOverlay = memo(function CinematicKickSplashOverlay({
+  src,
+  progress,
+  facing = 'right',
+}: {
+  src: string;
+  progress: number;
+  facing?: 'left' | 'right';
+}) {
+  const p = Math.max(0, Math.min(1, progress));
+  // Smooth cinematic motion: crisp punch-in -> slow burning push -> fast dive exit
+  let scale = 1.04;
+  let tiltDeg = 0;
+  let txPct = 0;
+  let opacity = 1;
+  let flashOpacity = 0;
+  let glintP = 0;
+
+  if (p < 0.16) {
+    const e = applyEasing('easeOutExpo', p / 0.16);
+    scale = 1.18 - e * 0.15;
+    tiltDeg = (1 - e) * -2.6;
+    txPct = (1 - e) * -2.5;
+    opacity = Math.min(1, e * 1.4);
+    flashOpacity = (1 - p / 0.16) * 0.62;
+    glintP = 0;
+  } else if (p < 0.84) {
+    const midT = (p - 0.16) / 0.68;
+    const e = applyEasing('easeOutCubic', midT);
+    scale = 1.03 + e * 0.06;
+    tiltDeg = e * 0.8;
+    txPct = e * 1.2;
+    opacity = 1;
+    flashOpacity = 0;
+    glintP = Math.max(0, Math.min(1, (midT - 0.15) / 0.7));
+  } else {
+    const outT = (p - 0.84) / 0.16;
+    const e = applyEasing('easeInQuad', outT);
+    scale = 1.09 + e * 0.16;
+    tiltDeg = 0.8 + e * 2.0;
+    txPct = 1.2 + e * 5.0;
+    opacity = Math.max(0, 1 - e * 0.85);
+    flashOpacity = e * 0.78;
+    glintP = 1;
+  }
+
+  const mirror = facing === 'left' ? -1 : 1;
+
+  return (
+    <div
+      className="cinematic-kick-splash-overlay"
+      data-kick-splash="active"
+      style={{ opacity: Number(opacity.toFixed(3)) }}
+      aria-hidden="true"
+    >
+      <div
+        className="cinematic-kick-splash-frame"
+        style={{
+          transform: `scaleX(${mirror}) translate3d(${txPct.toFixed(2)}%, 0, 0) scale(${scale.toFixed(4)}) rotate(${tiltDeg.toFixed(2)}deg)`,
+        }}
+      >
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="cinematic-kick-splash-img"
+        />
+        {/* Subtle warm energy glow anchored right behind the burning kicking sole */}
+        <div
+          className="cinematic-kick-splash-boot-glow"
+          style={{ opacity: Number((0.45 + Math.sin(p * Math.PI) * 0.45).toFixed(3)) }}
+        />
+        {glintP > 0.05 && glintP < 0.98 && (
+          <div className="cinematic-kick-splash-boot-glint">
+            <PixelVfxCanvas
+              kind="signature_flash"
+              progress={glintP}
+              intensity={1.1}
+              seed={821}
+              className="h-full w-full"
+            />
+          </div>
+        )}
+      </div>
+      <div className="cinematic-kick-splash-vignette" />
+      <div className="cinematic-kick-splash-rail is-top" />
+      <div className="cinematic-kick-splash-rail is-bottom" />
+      {flashOpacity > 0.01 && (
+        <div
+          className="cinematic-kick-splash-flash"
+          style={{ opacity: Number(flashOpacity.toFixed(3)) }}
+        />
+      )}
+    </div>
+  );
+});
+
 /**
- * Shared Immersive Skill Cutscene Stage (Phase 04.9-P0.5).
+ * Shared Immersive Skill Cutscene Stage (R1).
  *
- * Used identically for authorized Battle Test cutscenes, Sprite Lab previews,
- * and Character Details full-screen Skill Previews. Zero debug overlays,
- * camera pan clamped safely against stage edges, crisp HD Pixel VFX Sprite Sheet
- * layers, isolated Ancient Warrior golden passive demo, and safe asset fallbacks.
+ * Used identically for Battle Test cutscenes, Sprite Lab previews, and Character
+ * Details full-screen Skill Previews. Driven by one timeline clock supporting
+ * Normal & Quick playback modes, ×1/×2 speed, mathematically edge-safe camera
+ * shots, procedural HD pixel VFX, and safe asset/lifecycle fallbacks.
  */
 export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   cutscene,
@@ -873,19 +1461,51 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   onReplay,
   onTogglePause,
   onToggleSpeed,
+  onToggleMode,
   onCancel,
 }: SkillCutsceneStageProps) {
-  const { sequence, elapsedMs, isPaused, isPlaying, speed } = cutscene;
+  const { sequence, elapsedMs, isPaused, isPlaying, speed, mode, actionId } = cutscene;
+  const stageRef = useRef<HTMLElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 960,
+    height: 540,
+  });
   const [bgFailed, setBgFailed] = useState(false);
 
   useEffect(() => {
     setBgFailed(false);
-  }, [backgroundAsset]);
+  }, [backgroundAsset, sequence.id, actionId]);
+
+  // Track actual stage bounds so camera shake bleed margin never exposes empty edges
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) > 2 || Math.abs(prev.height - rect.height) > 2
+            ? { width: Math.round(rect.width), height: Math.round(rect.height) }
+            : prev
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
 
   const paused = isPaused || externalPaused;
-  const isComplete = !isPlaying && elapsedMs >= sequence.previewDurationMs;
+  const totalPlaybackMs = getSequencePlaybackDurationMs(sequence, mode);
+  const isComplete = !isPlaying && elapsedMs >= totalPlaybackMs;
   const isFullscreen = forceFullscreen || sequence.cutsceneMode === 'fullscreen';
   const isPassive = Boolean(sequence.isPassivePreview);
+  const presentation = useMemo(() => resolveSkillPresentation(sequence), [sequence]);
   const dirSign = facing === 'left' ? -1 : 1;
 
   const canUseSkillSheet = assetValidation.hasSkillSheet;
@@ -898,45 +1518,67 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   const closeLabel = labels?.close ?? 'CLOSE';
   const skipLabel = labels?.skip ?? 'SKIP';
   const stackLabel = labels?.stackLabel ?? 'STACK';
+  const normalLabel = labels?.modeNormal ?? 'NORMAL';
+  const quickLabel = labels?.modeQuick ?? 'QUICK';
 
   const sampled = useMemo(
-    () => sampleSkillAnimation(sequence, elapsedMs),
-    [sequence, elapsedMs]
+    () => sampleSkillAnimationForMode(sequence, elapsedMs, mode),
+    [sequence, elapsedMs, mode]
+  );
+
+  const activeSheet = useMemo(
+    () => getRiderSkillAnimationConfig(sequence.riderId)?.sheet ?? KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+    [sequence.riderId]
   );
 
   const kuugaOverride = useMemo(
     () =>
       canUseSkillSheet
-        ? buildSpriteSheetFrameOverride(KUUGA_SKILL_ANIMATION_CONFIG.sheet, sampled.frameIndex)
+        ? buildSpriteSheetFrameOverride(activeSheet, sampled.frameIndex)
         : undefined,
-    [canUseSkillSheet, sampled.frameIndex]
+    [canUseSkillSheet, activeSheet, sampled.frameIndex]
   );
 
-  // Camera zoom + clamped pan so stage edges never clip or reveal blank gaps
-  const safeZoom = Math.max(1.02, sampled.camera.zoom);
-  const rawPanX = isPassive ? 0 : -sampled.camera.panXRatio * 0.42 * dirSign;
-  const rawPanY = sampled.camera.panYRatio * 0.36;
-  const clampedPan = clampCameraPanToBounds(safeZoom, rawPanX, rawPanY);
+  // Edge-safe shot-based camera transform (guaranteed zero blank edges under zoom + pan + shake)
+  const resolvedCamera = useMemo(
+    () =>
+      resolveCinematicCameraTransform(sampled, {
+        facing,
+        isPassive,
+        minZoom:
+          sequence.skillSlot === 'basicAttack' || sequence.skillSlot === 'ultimateSkill'
+            ? 1.0
+            : 1.03,
+        stageWidthPx: stageSize.width,
+        stageHeightPx: stageSize.height,
+      }),
+    [sampled, facing, isPassive, sequence.skillSlot, stageSize.width, stageSize.height]
+  );
+
+  // Adaptive VFX quality read synchronously from the shared rAF monitor (zero extra re-renders)
+  const vfxQuality = sharedAdaptiveVfxMonitor.getSnapshot();
 
   const kuugaTx = Math.round(sampled.dxRatio * canvasPx * dirSign);
   const kuugaTy = Math.round(sampled.dyRatio * canvasPx);
 
-  // Passive demo stack count escalates cleanly during absorption & awakening
+  // Passive demo stack count escalates cleanly during absorption & awakening (canonical time synced)
   const passiveMaxStacks = sequence.passiveMaxStacks ?? 5;
   const passiveDemoStacks = useMemo(() => {
     if (!isPassive) return 0;
-    if (elapsedMs < 450) return 0;
-    if (elapsedMs < 920) return 1;
-    if (elapsedMs < 1150) return 2;
-    if (elapsedMs < 1350) return 3;
+    const cMs = sampled.canonicalElapsedMs;
+    if (cMs < 450) return 0;
+    if (cMs < 920) return 1;
+    if (cMs < 1150) return 2;
+    if (cMs < 1350) return 3;
     return passiveMaxStacks;
-  }, [isPassive, elapsedMs, passiveMaxStacks]);
+  }, [isPassive, sampled.canonicalElapsedMs, passiveMaxStacks]);
 
-  // Smooth fade-out on final 140ms for seamless return to battle (disabled when holding final frame in Details Preview)
-  const remainingMs = Math.max(0, sequence.previewDurationMs - elapsedMs);
-  const exitOpacity = !holdFinalFrame && remainingMs < 140 ? remainingMs / 140 : 1;
+  // Smooth fade-out on final 140ms (disabled when holding final frame in Details Preview)
+  const remainingMs = Math.max(0, totalPlaybackMs - elapsedMs);
+  const exitWindowMs = mode === 'quick' ? 100 : 140;
+  const exitOpacity = !holdFinalFrame && remainingMs < exitWindowMs ? remainingMs / exitWindowMs : 1;
 
-  // Dynamic ground reflection glow during charge/impact (pure CSS radial lighting, zero geometric shapes)
+  // Dynamic ground reflection glow during charge/impact
   const hasWarmLighting =
     sampled.beltGlow ||
     sampled.fistFlame ||
@@ -949,28 +1591,33 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
       ? `skill-cutscene-overlay ${isFullscreen ? 'is-fullscreen' : 'is-mini'} ${isPassive ? 'is-passive-mode' : ''}`
       : `skill-cutscene-contained ${isPassive ? 'is-passive-mode' : ''}`;
 
+  const camTxPct = resolvedCamera.translateXPercent + (resolvedCamera.shakeX / Math.max(1, stageSize.width)) * 100;
+  const camTyPct = resolvedCamera.translateYPercent + (resolvedCamera.shakeY / Math.max(1, stageSize.height)) * 100;
+
   return (
     <section
+      ref={stageRef}
       className={`${wrapperClass} ${paused ? 'battle-anim-paused' : ''}`}
       data-cutscene-id={sequence.id}
       data-cutscene-mode={isFullscreen ? 'fullscreen' : sequence.cutsceneMode}
+      data-presentation-tier={presentation.tier}
+      data-playback-mode={mode}
+      data-camera-shot={resolvedCamera.shotType}
+      data-shot-id={sampled.shotId ?? undefined}
       data-speed={speed}
+      data-vfx-quality={vfxQuality.tier}
       data-asset-status={assetValidation.status}
       aria-label={`${sequence.skillName} preview`}
       style={{
         opacity: exitOpacity,
-        transform:
-          sampled.shakeOffsetX !== 0 || sampled.shakeOffsetY !== 0
-            ? `translate3d(${sampled.shakeOffsetX.toFixed(2)}px, ${sampled.shakeOffsetY.toFixed(2)}px, 0)`
-            : undefined,
       }}
     >
-      {/* Clamped camera-tracked stage backdrop + participating actors ONLY */}
+      {/* Clamped shot-driven camera wrapper (centered origin + translate3d → scale guarantees zero black edges) */}
       <div
         className="skill-cutscene-camera"
         style={{
-          transform: `scale(${safeZoom.toFixed(4)}) translate3d(${(clampedPan.x * 100).toFixed(2)}%, ${(clampedPan.y * 100).toFixed(2)}%, 0)`,
-          transformOrigin: isPassive ? '50% 62%' : '50% 58%',
+          transform: `translate3d(${camTxPct.toFixed(3)}%, ${camTyPct.toFixed(3)}%, 0) scale(${resolvedCamera.scale.toFixed(4)})`,
+          transformOrigin: '50% 50%',
         }}
       >
         {resolvedBg ? (
@@ -987,22 +1634,20 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
           <div className="skill-cutscene-bg-fallback" />
         )}
 
-        {/* Atmospheric lighting scrim (crimson-gold for attacks, warm golden temple for Ancient Warrior) */}
+        {/* Atmospheric lighting scrim (seamless crimson-gold transition out of R2 cut-in, restoring cleanly to 0 in SHOT 07) */}
         <div
           className={`skill-cutscene-dim ${isPassive ? 'is-passive' : isFullscreen ? 'is-crimson-gold' : ''}`}
           style={{
-            opacity: isFullscreen
-              ? Math.max(isPassive ? 0.26 : 0.3, sampled.camera.dimOpacity)
-              : sampled.camera.dimOpacity,
+            opacity: sampled.camera.dimOpacity,
           }}
           aria-hidden="true"
         />
 
-        {/* Dynamic ambient rim light reflection */}
-        {hasWarmLighting && (
+        {/* Dynamic ambient rim light reflection (simplified in reduced adaptive quality) */}
+        {hasWarmLighting && vfxQuality.secondaryGlow && (
           <div
             className={`skill-cutscene-lighting-bloom ${
-              sampled.impact === 'kick_explosion'
+              sampled.delayedExplosion || sampled.impact === 'kick_explosion'
                 ? 'is-explosion'
                 : isPassive
                   ? 'is-gold'
@@ -1043,8 +1688,31 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
               </div>
             )}
 
-            {/* Motion afterimages */}
+            {/* R8: Stationary world-anchored procedural footstep fire (stays planted as hero runs past) */}
             {!isPassive &&
+              sampled.activeFootstepFires.map((fire) => (
+                <div
+                  key={`footstep_${sequence.id}_${fire.id}`}
+                  className="vfx-footstep-fire"
+                  style={{
+                    transform: `translate3d(calc(-50% + ${Math.round(fire.dxRatio * canvasPx * dirSign)}px), 0, 0)`,
+                  }}
+                  aria-hidden="true"
+                >
+                  <PixelVfxCanvas
+                    kind="footstep_fire"
+                    progress={fire.progress}
+                    seed={fire.seed}
+                    mirrorX={facing === 'left'}
+                    qualityTier={vfxQuality.tier}
+                    className="h-full w-full"
+                  />
+                </div>
+              ))}
+
+            {/* Motion afterimages (suppressed under sustained load to protect FPS) */}
+            {!isPassive &&
+              vfxQuality.allowAfterimages &&
               sampled.afterimages.map((ghost, gi) => (
                 <div
                   key={`ghost_${sequence.id}_${gi}`}
@@ -1066,7 +1734,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                     spriteSheetOverride={
                       canUseSkillSheet
                         ? buildSpriteSheetFrameOverride(
-                            KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+                            activeSheet,
                             ghost.frameIndex
                           )
                         : undefined
@@ -1139,16 +1807,26 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                 spriteSheetOverride={kuugaOverride}
               />
 
-              {/* Belt spark, Fist flame, Diagonal Kick trail locked to measured pixels */}
-              {(sampled.beltGlow || sampled.fistFlame || sampled.kickLegTrail) && (
+              {/* Belt spark, Fist flame, Boot charge & Diagonal Kick trail locked to measured pixels */}
+              {(sampled.beltGlow ||
+                sampled.fistFlame ||
+                sampled.kickFootCharge ||
+                sampled.kickLegTrail) && (
                 <CinematicCharacterFocusFx
                   beltGlow={sampled.beltGlow}
                   fistFlame={sampled.fistFlame}
+                  fistFlameMode={sampled.fistChargeMode === 'gather' ? 'gather' : 'trail'}
+                  fistFlameIntensity={
+                    sampled.fistChargeIntensity > 0 ? sampled.fistChargeIntensity : 1
+                  }
+                  kickFootCharge={sampled.kickFootCharge}
+                  kickFootChargeIntensity={sampled.kickFootChargeIntensity}
                   kickLegTrail={sampled.kickLegTrail}
                   facing={facing}
                   frameIndex={sampled.frameIndex}
                   progress={sampled.vfxLoopProgress}
                   paused={paused}
+                  qualityTier={vfxQuality.tier}
                 />
               )}
 
@@ -1158,6 +1836,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                   intensity={sampled.embers}
                   progress={sampled.vfxLoopProgress}
                   paused={paused}
+                  qualityTier={vfxQuality.tier}
                 />
               )}
 
@@ -1178,6 +1857,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                   frameIndex={sampled.frameIndex}
                   progress={sampled.impactLocalProgress}
                   paused={paused}
+                  qualityTier={vfxQuality.tier}
                 />
               )}
 
@@ -1210,6 +1890,10 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
               recoilFactor={sampled.recoilFactor}
               recoilStrength={sampled.enemyRecoil}
               showBurn={showBurnApplied && sampled.impact === 'fiery_punch'}
+              delayedExplosion={sampled.delayedExplosion}
+              delayedExplosionProgress={sampled.delayedExplosionProgress}
+              paused={paused}
+              qualityTier={vfxQuality.tier}
             />
           )}
         </div>
@@ -1220,16 +1904,26 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
         <>
           <div className="skill-cutscene-letterbox is-top" aria-hidden="true" />
           <div className="skill-cutscene-letterbox is-bottom" aria-hidden="true" />
-          <div className="skill-cutscene-title-tag font-pixel" aria-hidden="true">
-            {isPassive && labels?.passiveKicker ? `${labels.passiveKicker} · ` : ''}
-            {sequence.skillName.toUpperCase()}
-          </div>
+          {presentation.tier === 'signature_cutin' && !sampled.cutInActive && !sampled.splashAsset && (
+            <div className="skill-cutscene-title-tag font-pixel" aria-hidden="true">
+              {sequence.skillName.toUpperCase()}
+            </div>
+          )}
           {assetValidation.status === 'degraded' && labels?.fallbackNotice && (
             <div className="skill-cutscene-fallback-tag font-pixel" aria-hidden="true">
               {labels.fallbackNotice}
             </div>
           )}
         </>
+      )}
+
+      {/* Pre-dive full-screen Kick Splash Cut (attached pixel art, zero impact frames) */}
+      {sampled.splashAsset && (
+        <CinematicKickSplashOverlay
+          src={sampled.splashAsset}
+          progress={sampled.splashProgress}
+          facing={facing}
+        />
       )}
 
       {/* Controlled impact flash driven directly from elapsedMs timeline */}
@@ -1241,8 +1935,18 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
         />
       )}
 
-      {/* Full Art Ultimate Cut-In (0.0–0.7s of Mighty Kick) */}
-      {sequence.cutIn && sampled.cutInActive && (
+      {/* Data-driven Skill Presentation Hierarchy Banner (Active compact title / Passive minimal notice / Basic none) */}
+      {!sampled.cutInActive && !sampled.splashAsset && (
+        <SkillPresentationBanner
+          presentation={presentation}
+          skillName={sequence.skillName}
+          kickerLabel={labels?.passiveKicker}
+          canonicalElapsedMs={sampled.canonicalElapsedMs}
+        />
+      )}
+
+      {/* Signature Full Art / Mid-Air Attack Cut-In (Ultimate only) */}
+      {presentation.tier === 'signature_cutin' && sequence.cutIn && sampled.cutInActive && (
         <UltimateCutIn
           riderId={sequence.riderId}
           skillName={sequence.cutIn.skillName}
@@ -1250,8 +1954,14 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
           kickerLabel={labels?.ultimateKicker}
           skipLabel={onReplay ? closeLabel : skipLabel}
           allowFullArt={canUseFullArt}
+          artAsset={sequence.cutIn.artAsset}
           accentColor={sequence.cutIn.accentColor}
           secondaryColor={sequence.cutIn.secondaryColor}
+          palette={sequence.cutIn.palette}
+          eyeFocus={sequence.cutIn.eyeFocus}
+          mode={mode}
+          phase={sampled.cutInPhase}
+          phaseProgress={sampled.cutInPhaseProgress}
           visible={true}
           progress={sampled.cutInProgress}
           isPaused={paused}
@@ -1260,8 +1970,8 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
         />
       )}
 
-      {/* Minimal non-debug playback controls (Replay / Pause / ×1-×2 / Close or Skip) */}
-      {showMinimalControls && !sampled.cutInActive && (
+      {/* Minimal non-debug playback controls (Replay / Normal-Quick / ×1-×2 / Pause / Close or Skip) */}
+      {showMinimalControls && !sampled.cutInActive && !sampled.splashAsset && (
         <div className="skill-cutscene-controls" aria-label="Cutscene controls">
           {onReplay && (
             <button
@@ -1271,6 +1981,17 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
               aria-label={replayLabel}
             >
               ↻ {replayLabel}
+            </button>
+          )}
+          {onToggleMode && (
+            <button
+              type="button"
+              onClick={onToggleMode}
+              className={`skill-cutscene-ctrl-btn ${mode === 'quick' ? 'is-mode-quick' : ''}`}
+              aria-label={`Mode ${mode === 'quick' ? quickLabel : normalLabel}`}
+              aria-pressed={mode === 'quick'}
+            >
+              {mode === 'quick' ? quickLabel : normalLabel}
             </button>
           )}
           {onToggleSpeed && (

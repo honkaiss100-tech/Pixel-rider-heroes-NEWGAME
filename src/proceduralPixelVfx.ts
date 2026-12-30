@@ -31,7 +31,9 @@ export type ProceduralPixelVfxKind =
   | 'ground_charge'
   | 'golden_aura'
   | 'ancient_absorption'
-  | 'ember_burst';
+  | 'ember_burst'
+  | 'signature_flash'
+  | 'footstep_fire';
 
 export interface ProceduralVfxGridSpec {
   readonly width: number;
@@ -54,22 +56,158 @@ export const PROCEDURAL_VFX_SPECS: Readonly<Record<ProceduralPixelVfxKind, Proce
   golden_aura: { width: 96, height: 112, maxParticles: 44 },
   ancient_absorption: { width: 112, height: 112, maxParticles: 48 },
   ember_burst: { width: 108, height: 108, maxParticles: 32 },
+  signature_flash: { width: 160, height: 64, maxParticles: 36 },
+  footstep_fire: { width: 48, height: 36, maxParticles: 24 },
 };
 
 /** Hard global particle budget across the entire engine (per single effect call). */
 export const PROCEDURAL_VFX_MAX_PARTICLES_PER_EFFECT = 88;
+
+export type AdaptiveVfxQualityTier = 'full' | 'reduced';
+
+export interface AdaptiveVfxQualitySnapshot {
+  readonly tier: AdaptiveVfxQualityTier;
+  /** Decorative ember/spark density scalar (1.0 in full, 0.6 in reduced). */
+  readonly emberScale: number;
+  /** Enable secondary ambient lighting bloom behind character/impact. */
+  readonly secondaryGlow: boolean;
+  /** Enable nonessential motion ghost afterimages behind fast dashes. */
+  readonly allowAfterimages: boolean;
+  /** Rolling average frame interval (ms) across the circular buffer. */
+  readonly avgFrameMs: number;
+  /** Effective FPS estimate derived from avgFrameMs. */
+  readonly fps: number;
+}
+
+/**
+ * Hysteresis-stabilized adaptive VFX quality monitor backed by a fixed
+ * Float64Array circular buffer (zero per-frame heap allocations, zero extra rAF loops).
+ * Degrades to 'reduced' only after sustained slow frames (>21.5ms avg) and
+ * recovers to 'full' only after sustained fast frames (<15.8ms avg) to prevent
+ * rapid quality switching.
+ */
+export class AdaptiveVfxQualityMonitor {
+  private readonly buffer = new Float64Array(24);
+  private index = 0;
+  private count = 0;
+  private sum = 0;
+  private tier: AdaptiveVfxQualityTier = 'full';
+  private lastSwitchMs = -Infinity;
+  private cachedSnapshot: AdaptiveVfxQualitySnapshot = {
+    tier: 'full',
+    emberScale: 1,
+    secondaryGlow: true,
+    allowAfterimages: true,
+    avgFrameMs: 16.67,
+    fps: 60,
+  };
+
+  /** Records a raw frame delta (ms) and timestamp (ms) from the shared rAF clock. */
+  recordFrame(deltaMs: number, nowMs: number): AdaptiveVfxQualitySnapshot {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0 || deltaMs > 250) {
+      return this.cachedSnapshot;
+    }
+
+    if (this.count === this.buffer.length) {
+      this.sum -= this.buffer[this.index];
+    } else {
+      this.count += 1;
+    }
+    this.buffer[this.index] = deltaMs;
+    this.sum += deltaMs;
+    this.index = (this.index + 1) % this.buffer.length;
+
+    const avg = this.sum / this.count;
+    const fps = avg > 0 ? Math.min(240, 1000 / avg) : 60;
+    const elapsedSinceSwitch = nowMs - this.lastSwitchMs;
+
+    let nextTier: AdaptiveVfxQualityTier = this.tier;
+    if (this.tier === 'full' && this.count >= 12 && avg > 21.5 && elapsedSinceSwitch >= 900) {
+      nextTier = 'reduced';
+      this.lastSwitchMs = nowMs;
+    } else if (this.tier === 'reduced' && this.count >= 24 && avg < 15.8 && elapsedSinceSwitch >= 1800) {
+      nextTier = 'full';
+      this.lastSwitchMs = nowMs;
+    }
+
+    if (
+      nextTier !== this.tier ||
+      Math.abs(avg - this.cachedSnapshot.avgFrameMs) >= 0.4
+    ) {
+      this.tier = nextTier;
+      this.cachedSnapshot =
+        nextTier === 'reduced'
+          ? {
+              tier: 'reduced',
+              emberScale: 0.6,
+              secondaryGlow: false,
+              allowAfterimages: false,
+              avgFrameMs: avg,
+              fps,
+            }
+          : {
+              tier: 'full',
+              emberScale: 1,
+              secondaryGlow: true,
+              allowAfterimages: true,
+              avgFrameMs: avg,
+              fps,
+            };
+    }
+
+    return this.cachedSnapshot;
+  }
+
+  /** Returns the current immutable quality snapshot (zero allocation). */
+  getSnapshot(): AdaptiveVfxQualitySnapshot {
+    return this.cachedSnapshot;
+  }
+
+  /** Clears timing history on pause/tab-hide/replay without jarring tier reset. */
+  resetClock(): void {
+    this.buffer.fill(0);
+    this.index = 0;
+    this.count = 0;
+    this.sum = 0;
+  }
+
+  /** Full deterministic reset (used by automated tests and cleanup). */
+  reset(): void {
+    this.resetClock();
+    this.tier = 'full';
+    this.lastSwitchMs = -Infinity;
+    this.cachedSnapshot = {
+      tier: 'full',
+      emberScale: 1,
+      secondaryGlow: true,
+      allowAfterimages: true,
+      avgFrameMs: 16.67,
+      fps: 60,
+    };
+  }
+}
+
+/** Shared singleton monitor driven exclusively by the existing cutscene rAF loop. */
+export const sharedAdaptiveVfxMonitor = new AdaptiveVfxQualityMonitor();
+
+/** Reused scratch buffer to avoid allocating a 5-element alpha tuple per flame draw. */
+const BAND_ALPHA_SCRATCH = new Float32Array(5);
 
 export interface ProceduralVfxDrawOptions {
   /** Normalized timeline progress in [0..1]. */
   readonly progress: number;
   /** Optional tone override for aura/charge ('gold' | 'crimson'). */
   readonly tone?: 'gold' | 'crimson';
+  /** Optional effect sub-mode ('gather' pulls inward embers during charge; 'trail' drives movement flames; 'impact' emphasizes burst). */
+  readonly mode?: 'gather' | 'trail' | 'impact';
   /** Optional intensity scalar [0.1..1.5] (e.g. fading embers vs full surge). */
   readonly intensity?: number;
   /** Deterministic seed so multiple instances don't look identical. */
   readonly seed?: number;
   /** Mirror horizontally for left-facing characters. */
   readonly mirrorX?: boolean;
+  /** Adaptive quality tier reducing decorative ember density to ~60% under sustained load. */
+  readonly qualityTier?: AdaptiveVfxQualityTier;
 }
 
 /**
@@ -112,6 +250,31 @@ function noise1D(x: number, seed = 911): number {
   return hash01(i, seed) * (1 - u) + hash01(i + 1, seed) * u;
 }
 
+/** Smooth 2D value noise [0..1) for temporally coherent organic pixel flame contours. */
+function noise2D(x: number, y: number, seed = 911): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const h00 = hash01((Math.imul(xi, 374761) + Math.imul(yi, 668265)) | 0, seed);
+  const h10 = hash01((Math.imul(xi + 1, 374761) + Math.imul(yi, 668265)) | 0, seed);
+  const h01 = hash01((Math.imul(xi, 374761) + Math.imul(yi + 1, 668265)) | 0, seed);
+  const h11 = hash01((Math.imul(xi + 1, 374761) + Math.imul(yi + 1, 668265)) | 0, seed);
+  const nx0 = h00 + (h10 - h00) * u;
+  const nx1 = h01 + (h11 - h01) * u;
+  return nx0 + (nx1 - nx0) * v;
+}
+
+/** 2-octave FBM noise returning [0..1) with crisp organic variation & zero flicker. */
+function fbm2D(x: number, y: number, seed = 911): number {
+  return (
+    noise2D(x, y, seed) * 0.66 +
+    noise2D(x * 2.08 + 11.7, y * 2.08 + 5.3, seed + 19) * 0.34
+  );
+}
+
 function easeOutCubic(t: number): number {
   const inv = 1 - clamp01(t);
   return 1 - inv * inv * inv;
@@ -122,7 +285,23 @@ function easeInOutQuad(t: number): number {
   return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 }
 
+/** Shared R5 Golden Fire Palette modeled on Ancient Warrior's approved energy look. */
+export const R5_GOLDEN_FIRE_PALETTE = {
+  hotCore: '#FFF4CE',
+  brightEnergy: '#FFD66B',
+  goldenFlame: '#EBA039',
+  outerFlame: '#D95B20',
+  darkEdge: '#8C271B',
+} as const;
+
 const PALETTE_GOLD = ['#ffffff', '#fff6cc', '#ffd166', '#f59e0b', '#b45309', '#78350f'] as const;
+const PALETTE_GOLDEN_FIRE = [
+  R5_GOLDEN_FIRE_PALETTE.hotCore,
+  R5_GOLDEN_FIRE_PALETTE.brightEnergy,
+  R5_GOLDEN_FIRE_PALETTE.goldenFlame,
+  R5_GOLDEN_FIRE_PALETTE.outerFlame,
+  R5_GOLDEN_FIRE_PALETTE.darkEdge,
+] as const;
 const PALETTE_CRIMSON_FIRE = [
   '#ffffff',
   '#fff3b0',
@@ -135,6 +314,14 @@ const PALETTE_CRIMSON_FIRE = [
 const PALETTE_SMOKE = ['#4a2d28', '#3a2b29', '#2b2424', '#1d191a'] as const;
 const PALETTE_DUST = ['#e9d3a8', '#c8b08a', '#9c8364', '#6d5843'] as const;
 const PALETTE_ROCK = ['#59493f', '#3c302b', '#261e1b'] as const;
+const PALETTE_SIGNATURE = {
+  ivory: '#faf5e8',
+  antiqueGold: '#d4b477',
+  brightGold: '#f3d58d',
+  crimson: '#b91c1c',
+  deepCrimson: '#6b1419',
+  charcoal: '#14171f',
+} as const;
 
 /** Crisp integer pixel plot helper (zero subpixel blur). */
 function px(
@@ -216,6 +403,40 @@ function pxStreak(
   }
 }
 
+/**
+ * Fast run-length row emitter for scalar-field organic pixel fire.
+ * Groups consecutive integer pixels sharing the same color band into one crisp
+ * `fillRect` call — zero checkerboard gaps, zero blurred edges, minimal draw calls.
+ */
+function emitFlameBandRow(
+  ctx: PixelCanvasContextLike,
+  y: number,
+  xStart: number,
+  xEnd: number,
+  sampleBand: (x: number, y: number) => number,
+  bandAlphas: Float32Array | readonly number[]
+): void {
+  let runStart = xStart;
+  let runBand = -1;
+  let lastBand = -1;
+  for (let x = xStart; x <= xEnd; x++) {
+    const band = x < xEnd ? sampleBand(x, y) : -1;
+    if (band !== runBand) {
+      if (runBand >= 0 && bandAlphas[runBand] > 0.02) {
+        if (runBand !== lastBand) {
+          ctx.fillStyle = PALETTE_GOLDEN_FIRE[runBand];
+          const a = bandAlphas[runBand];
+          ctx.globalAlpha = a > 1 ? 1 : a;
+          lastBand = runBand;
+        }
+        ctx.fillRect(runStart, y, x - runStart, 1);
+      }
+      runStart = x;
+      runBand = band;
+    }
+  }
+}
+
 // =============================================================================
 // INDIVIDUAL PROCEDURAL HD PIXEL EFFECTS
 // =============================================================================
@@ -231,64 +452,77 @@ function drawImpactSparks(
   h: number,
   t: number,
   seed: number,
-  intensity: number
+  intensity: number,
+  emberScale = 1
 ): number {
   const cx = w * 0.5;
   const cy = h * 0.5;
   let emitted = 0;
 
-  // Brief crystalline hot core (0.0 → 0.32)
-  if (t < 0.38) {
-    const coreP = t / 0.38;
-    const r = (1 - coreP) * 9 * intensity + 2;
-    pxDisc(ctx, cx, cy, r * 1.25, PALETTE_GOLD[2], (1 - coreP) * 0.78);
-    pxDisc(ctx, cx, cy, r * 0.75, PALETTE_GOLD[1], (1 - coreP) * 0.95);
-    pxDisc(ctx, cx, cy, Math.max(1.5, r * 0.38), PALETTE_GOLD[0], 1 - coreP * 0.7);
-    // Asymmetric stepped cross flare ticks (kinetic impact pop)
-    const flare = Math.round((1 - coreP * 0.55) * 18 * intensity);
-    pxRect(ctx, cx - flare, cy - 1, flare * 2, 2, PALETTE_GOLD[0], (1 - coreP) * 0.9);
-    pxRect(ctx, cx - 1, cy - flare * 0.78, 2, flare * 1.56, PALETTE_GOLD[1], (1 - coreP) * 0.85);
+  // Brief golden-white contact flash core (0.0 → 0.34, low controlled bloom)
+  if (t < 0.34) {
+    const coreP = t / 0.34;
+    const r = (1 - coreP) * 7.5 * intensity + 1.8;
+    pxDisc(ctx, cx, cy, r * 1.18, PALETTE_GOLDEN_FIRE[2], (1 - coreP) * 0.72);
+    pxDisc(ctx, cx, cy, r * 0.76, PALETTE_GOLDEN_FIRE[1], (1 - coreP) * 0.92);
+    pxDisc(ctx, cx, cy, Math.max(1.2, r * 0.38), PALETTE_GOLDEN_FIRE[0], 1 - coreP * 0.65);
+    const flare = Math.round((1 - coreP * 0.52) * 16 * intensity);
+    pxRect(ctx, cx - flare, cy - 1, flare * 2, 2, PALETTE_GOLDEN_FIRE[0], (1 - coreP) * 0.9);
+    pxRect(ctx, cx - 1, cy - flare * 0.72, 2, flare * 1.44, PALETTE_GOLDEN_FIRE[1], (1 - coreP) * 0.82);
   }
 
-  // Stepped expanding shock ring (pixel dashed perimeter, never smooth circle)
-  if (t > 0.04 && t < 0.68) {
-    const rp = (t - 0.04) / 0.64;
-    const ringR = 5 + easeOutCubic(rp) * 29 * intensity;
-    const ringAlpha = (1 - rp) * 0.72;
-    const dots = 20;
+  // Compact broken kinetic shock ring (clean golden pixel ticks)
+  if (t > 0.04 && t < 0.6) {
+    const rp = (t - 0.04) / 0.56;
+    const ringR = 4 + easeOutCubic(rp) * 22 * intensity;
+    const ringAlpha = (1 - rp) * 0.68;
+    const dots = 16;
     for (let i = 0; i < dots; i++) {
-      if (i % 3 === 1 && rp > 0.35) continue; // crisp broken kinetic arc
-      const a = (i / dots) * Math.PI * 2 + hash01(i, seed) * 0.16;
-      const sx = cx + Math.cos(a) * ringR;
-      const sy = cy + Math.sin(a) * ringR;
-      px(ctx, sx, sy, rp < 0.4 ? 2 : 1, rp < 0.35 ? PALETTE_GOLD[1] : PALETTE_GOLD[3], ringAlpha);
+      if (i % 3 === 1 && rp > 0.34) continue;
+      const a = (i / dots) * Math.PI * 2 + hash01(i, seed) * 0.14;
+      px(
+        ctx,
+        cx + Math.cos(a) * ringR,
+        cy + Math.sin(a) * ringR,
+        rp < 0.35 ? 2 : 1,
+        rp < 0.3 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[2],
+        ringAlpha
+      );
     }
   }
 
-  // 24 directional pixel sparks with streak tails + gravity drop
-  const count = 24;
-  const maxLife = 0.95;
+  // Varied compact directional pixel embers with short streak tails & gravity drop
+  // (scales to ~60% in reduced adaptive quality while preserving core flash & ring)
+  const count = emberScale < 1 ? Math.max(12, Math.round(24 * emberScale)) : 24;
+  const maxLife = 0.9;
   for (let i = 0; i < count; i++) {
     emitted++;
-    const delay = hash01(i, seed + 11) * 0.12;
+    const delay = hash01(i, seed + 11) * 0.1;
     const localT = (t - delay) / (maxLife - delay);
     if (localT <= 0 || localT >= 1) continue;
 
-    const baseAngle = (i / count) * Math.PI * 2 + (hash01(i, seed + 3) - 0.5) * 0.42;
-    const speed = (18 + hash01(i, seed + 7) * 24) * intensity;
+    const baseAngle = (i / count) * Math.PI * 2 + (hash01(i, seed + 3) - 0.5) * 0.38;
+    const speed = (13 + hash01(i, seed + 7) * 21) * intensity;
     const drag = easeOutCubic(localT);
-    const grav = localT * localT * 11;
+    const grav = localT * localT * 9.5;
     const x = cx + Math.cos(baseAngle) * speed * drag;
     const y = cy + Math.sin(baseAngle) * speed * drag + grav;
-    const tailLen = (1 - localT) * (5 + hash01(i, seed + 19) * 7);
+    const tailLen = (1 - localT) * (3.5 + hash01(i, seed + 19) * 5.2);
     const dx = Math.cos(baseAngle) * tailLen;
     const dy = Math.sin(baseAngle) * tailLen;
-    const headColor =
-      localT < 0.25 ? PALETTE_GOLD[0] : localT < 0.55 ? PALETTE_GOLD[2] : PALETTE_CRIMSON_FIRE[3];
-    const tailColor = localT < 0.5 ? PALETTE_GOLD[3] : PALETTE_CRIMSON_FIRE[4];
-    const alpha = (1 - localT * localT) * 0.95;
+    const headCol =
+      localT < 0.25
+        ? PALETTE_GOLDEN_FIRE[0]
+        : localT < 0.52
+          ? PALETTE_GOLDEN_FIRE[1]
+          : localT < 0.78
+            ? PALETTE_GOLDEN_FIRE[2]
+            : PALETTE_GOLDEN_FIRE[3];
+    const tailCol = localT < 0.5 ? PALETTE_GOLDEN_FIRE[2] : PALETTE_GOLDEN_FIRE[4];
+    const headSz = i % 3 === 0 && localT < 0.38 ? 2 : 1;
+    const alpha = (1 - localT * localT) * 0.92;
 
-    pxStreak(ctx, x, y, dx, dy, localT < 0.4 ? 4 : 3, localT < 0.3 ? 2 : 1, headColor, tailColor, alpha);
+    pxStreak(ctx, x, y, dx, dy, localT < 0.38 ? 4 : 3, headSz, headCol, tailCol, alpha);
   }
 
   return emitted;
@@ -337,9 +571,10 @@ function drawBeltCharge(
 }
 
 /**
- * 3. Mighty Assault Organic Fist Flame
- * Attached tightly at the fist (front center-right), billowing backward with
- * layered turbulence, bright core, jagged pixel tongues & shed embers.
+ * 3. Mighty Assault Connected Organic Golden Fist Flame (R5)
+ * Uses a fast run-length scalar-field FBM contour quantized into the exact 5-stop
+ * Ancient Warrior golden fire ramp. Seamless periodic phase guarantees zero flicker.
+ * Anchor locked strictly at knuckle core (w * 0.68, h * 0.50).
  */
 function drawFlamePunch(
   ctx: PixelCanvasContextLike,
@@ -347,60 +582,124 @@ function drawFlamePunch(
   h: number,
   t: number,
   seed: number,
-  intensity: number
+  intensity: number,
+  mode: 'gather' | 'trail' | 'impact' = 'trail',
+  emberScale = 1
 ): number {
-  const noseX = w * 0.62;
+  const noseX = w * 0.68;
   const noseY = h * 0.5;
-  const flick = 0.88 + noise1D(t * 6.5, seed) * 0.24;
-  let emitted = 0;
+  const scale = Math.max(0.18, intensity);
+  const phase = t * Math.PI * 2;
+  const pCos = Math.cos(phase);
+  const pSin = Math.sin(phase);
+  const reachX = (mode === 'gather' ? 22 : 44) * scale;
+  const halfH = (mode === 'gather' ? 14 : 18) * scale;
 
-  // Compact incandescent core hugging the knuckles
-  pxDisc(ctx, noseX, noseY, 10 * intensity * flick, PALETTE_CRIMSON_FIRE[4], 0.65);
-  pxDisc(ctx, noseX + 1, noseY, 6.5 * intensity * flick, PALETTE_CRIMSON_FIRE[2], 0.85);
-  pxDisc(ctx, noseX + 2, noseY, 3.8 * intensity, PALETTE_CRIMSON_FIRE[0], 0.95);
+  const x0 = Math.max(0, Math.floor(noseX - reachX - 6));
+  const x1 = Math.min(w, Math.ceil(noseX + 10 * scale));
+  const y0 = Math.max(0, Math.floor(noseY - halfH - 6));
+  const y1 = Math.min(h, Math.ceil(noseY + halfH + 3));
 
-  // 26 organic turbulent flame packets streaming backward from fist
-  for (let i = 0; i < 26; i++) {
-    emitted++;
-    const u = (t * 1.4 + hash01(i, seed + 17)) % 1; // 0 = fist nose, 1 = tail dissipation
-    const lane = (hash01(i, seed + 29) - 0.5) * 2;
-    const spread = 5 + u * 16;
-    const turb = (noise1D(u * 5 + t * 4 + i, seed + 41) - 0.5) * 9 * u;
-    const x = noseX - u * 46 * intensity + (hash01(i, seed) - 0.5) * 4;
-    const y = noseY + lane * spread * (1 - u * 0.35) + turb - u * 4;
-    const radius = Math.max(1, (1 - u * 0.72) * (5 + hash01(i, seed + 7) * 4) * intensity);
+  const alphaMul = Math.min(1, 0.92 * Math.min(1.1, scale + 0.15));
+  BAND_ALPHA_SCRATCH[0] = alphaMul;
+  BAND_ALPHA_SCRATCH[1] = alphaMul * 0.96;
+  BAND_ALPHA_SCRATCH[2] = alphaMul * 0.92;
+  BAND_ALPHA_SCRATCH[3] = alphaMul * 0.86;
+  BAND_ALPHA_SCRATCH[4] = alphaMul * 0.72;
 
-    const col =
-      u < 0.2
-        ? PALETTE_CRIMSON_FIRE[1]
-        : u < 0.44
-          ? PALETTE_CRIMSON_FIRE[2]
-          : u < 0.68
-            ? PALETTE_CRIMSON_FIRE[3]
-            : u < 0.86
-              ? PALETTE_CRIMSON_FIRE[4]
-              : PALETTE_CRIMSON_FIRE[5];
+  // Connected organic teardrop flame silhouette with seamless periodic FBM flicker
+  const sampleBand = (x: number, y: number): number => {
+    const dx = noseX + 1.5 - x; // 0 at knuckles, grows rearward
+    if (dx < -7.5 * scale || dx > reachX) return -1;
+    const u = Math.max(0, dx / reachX); // 0 = fist nose, 1 = tail tip
+    // Slight upward curl + smooth teardrop taper
+    const curlY = -u * u * 5.2 * scale;
+    const dy = (y - (noseY + curlY));
+    const width =
+      dx < 0
+        ? 8.5 * scale * Math.sqrt(Math.max(0, 1 - (dx / (7.5 * scale)) ** 2))
+        : (10.5 * (1 - u * 0.82) + Math.sin(u * Math.PI) * 3.2) * scale;
+    if (width <= 0.4) return -1;
 
-    pxDisc(ctx, x, y, radius, col, (1 - u * 0.82) * 0.92, 0.84);
+    const baseEnv = 1 - Math.abs(dy) / width;
+    if (baseEnv <= -0.35) return -1;
+
+    const n = fbm2D(x * 0.11 + pCos * 0.85, y * 0.13 + pSin * 0.85, seed + 17);
+    const tailFade = dx < 0 ? 1 - Math.abs(dx) / (8.5 * scale) : 1 - u * 0.82;
+    const field = baseEnv * 0.85 + (n - 0.36) * (0.5 + u * 0.65) + tailFade * 0.36 - 0.18;
+
+    if (field >= 0.92 && u < 0.28) return 0; // #FFF4CE hot core
+    if (field >= 0.68 && u < 0.56) return 1; // #FFD66B bright energy
+    if (field >= 0.46) return 2;             // #EBA039 golden flame
+    if (field >= 0.27) return 3;             // #D95B20 outer flame
+    if (field >= 0.16) return 4;             // #8C271B dark edge
+    return -1;
+  };
+
+  for (let y = y0; y < y1; y++) {
+    emitFlameBandRow(ctx, y, x0, x1, sampleBand, BAND_ALPHA_SCRATCH);
   }
 
-  // 14 crisp trailing hot pixel embers detaching from outer edge
-  for (let i = 0; i < 14; i++) {
+  let emitted = 16; // connected flame contour budget credit
+
+  if (mode === 'gather') {
+    // Inward-moving golden energy embers converging onto the attacking fist during charge
+    const gatherCount = emberScale < 1 ? Math.max(9, Math.round(18 * emberScale)) : 18;
+    for (let i = 0; i < gatherCount; i++) {
+      emitted++;
+      const u = (t * 1.45 + hash01(i, seed + 41)) % 1;
+      const inv = 1 - easeInOutQuad(u);
+      const ang = (i / gatherCount) * Math.PI * 2 + hash01(i, seed + 47) * 0.4;
+      const startR = (15 + hash01(i, seed + 53) * 18) * Math.max(0.75, scale);
+      const r = inv * startR;
+      const swirl = ang + u * (i % 2 === 0 ? 0.9 : -0.9);
+      const ex = noseX + Math.cos(swirl) * r;
+      const ey = noseY + Math.sin(swirl) * r * 0.82;
+      const pdx = Math.cos(swirl) * 3.5;
+      const pdy = Math.sin(swirl) * 2.9;
+      const col = u > 0.62 ? PALETTE_GOLDEN_FIRE[0] : u > 0.32 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[2];
+      pxStreak(ctx, ex, ey, pdx, pdy, 2, u > 0.55 ? 2 : 1, col, PALETTE_GOLDEN_FIRE[3], Math.sin(u * Math.PI) * 0.92);
+    }
+    return emitted;
+  }
+
+  // Varied dynamic directional trailing embers shedding cleanly off the moving fist
+  const trailCount = emberScale < 1 ? Math.max(9, Math.round(18 * emberScale)) : 18;
+  for (let i = 0; i < trailCount; i++) {
     emitted++;
-    const u = (t * 1.8 + hash01(i, seed + 53)) % 1;
-    const x = noseX + 6 - u * 58 * intensity;
-    const y = noseY + (hash01(i, seed + 61) - 0.5) * 28 - u * 9 + Math.sin(u * 9 + i) * 3;
-    const col = u < 0.35 ? PALETTE_GOLD[1] : u < 0.7 ? PALETTE_CRIMSON_FIRE[3] : PALETTE_CRIMSON_FIRE[4];
-    px(ctx, x, y, u < 0.45 ? 2 : 1, col, (1 - u) * 0.9);
+    const speedVar = 1.2 + hash01(i, seed + 59) * 0.85;
+    const u = (t * speedVar + hash01(i, seed + 61)) % 1;
+    const spreadY = (hash01(i, seed + 67) - 0.5) * 22 * scale;
+    const ex = noseX + 2 - easeOutCubic(u) * (36 + hash01(i, seed + 71) * 18) * scale;
+    const ey = noseY + spreadY - u * 8.5 * scale + Math.sin(u * 7 + i) * 2.2;
+    const sz = i % 3 === 0 && u < 0.5 ? 2 : 1;
+    const col =
+      u < 0.24
+        ? PALETTE_GOLDEN_FIRE[0]
+        : u < 0.48
+          ? PALETTE_GOLDEN_FIRE[1]
+          : u < 0.72
+            ? PALETTE_GOLDEN_FIRE[2]
+            : u < 0.88
+              ? PALETTE_GOLDEN_FIRE[3]
+              : PALETTE_GOLDEN_FIRE[4];
+    const alpha = Math.sin(u * Math.PI) * 0.94 * Math.min(1, scale + 0.15);
+    if (i % 2 === 0 && u < 0.65) {
+      pxStreak(ctx, ex, ey, -3.5 * (1 - u * 0.5), -0.6, 2, sz, col, PALETTE_GOLDEN_FIRE[3], alpha);
+    } else {
+      px(ctx, ex, ey, sz, col, alpha);
+    }
   }
 
   return emitted;
 }
 
 /**
- * 4. Mighty Kick Diagonal Airborne Flame Trail
- * Strictly linear diagonal spear aligned to the diving trajectory — zero
- * crescent arcs! Anchored so the tip locks straight onto Kuuga's kicking sole.
+ * 4. Mighty Kick Connected Organic Golden Boot Flame & Gather Effect (R5)
+ * Uses a fast run-length scalar-field FBM contour oriented strictly along the
+ * kicking trajectory. Sole hot-core locked strictly at (w * 0.84, h * 0.76).
+ *   mode='gather': inward-moving golden embers converging into the boot + gradual flame buildup.
+ *   mode='trail' : dense golden dive flame + short directional spark streaks + shedding embers.
  */
 function drawFlameTrail(
   ctx: PixelCanvasContextLike,
@@ -408,82 +707,149 @@ function drawFlameTrail(
   h: number,
   t: number,
   seed: number,
-  intensity: number
+  intensity: number,
+  mode: 'gather' | 'trail' | 'impact' = 'trail',
+  emberScale = 1
 ): number {
-  // Tip (kicking foot) at lower-right (84%, 76%), trail streams up-left to (14%, 14%)
-  const tipX = w * 0.84;
-  const tipY = h * 0.76;
-  const tailX = w * 0.14;
-  const tailY = h * 0.14;
+  // Exact ~28° boot-aligned vector matching Kuuga's measured extended leg (F13: 30.8°, F14: 24.9°)
+  const tipX = w * 0.82;
+  const tipY = h * 0.74;
+  const tailX = w * 0.24;
+  const tailY = h * 0.43;
   const dx = tailX - tipX;
   const dy = tailY - tipY;
   const len = Math.hypot(dx, dy);
-  const nx = -dy / len; // perpendicular normal
-  const ny = dx / len;
-  let emitted = 0;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const scale = Math.max(0.24, intensity);
+  const phase = t * Math.PI * 2;
+  const pCos = Math.cos(phase);
+  const pSin = Math.sin(phase);
+  const maxSpan = len * (mode === 'gather' ? 0.56 : 0.96) * Math.min(1.06, scale);
 
-  // Concentrated white-gold spear core right behind the kicking sole
-  pxDisc(ctx, tipX, tipY, 7 * intensity, PALETTE_CRIMSON_FIRE[3], 0.72);
-  pxDisc(ctx, tipX, tipY, 4.5 * intensity, PALETTE_GOLD[2], 0.92);
-  pxDisc(ctx, tipX, tipY, 2.5 * intensity, PALETTE_GOLD[0], 1);
+  const alphaMul = Math.min(1, 0.95 * Math.min(1.06, scale + 0.16));
+  BAND_ALPHA_SCRATCH[0] = alphaMul;
+  BAND_ALPHA_SCRATCH[1] = alphaMul * 0.96;
+  BAND_ALPHA_SCRATCH[2] = alphaMul * 0.9;
+  BAND_ALPHA_SCRATCH[3] = alphaMul * 0.82;
+  BAND_ALPHA_SCRATCH[4] = alphaMul * 0.68;
 
-  // Layered diagonal flame ribbon cells
-  for (let i = 0; i < 32; i++) {
-    emitted++;
-    const baseU = i / 32;
-    const u = (baseU + t * 0.85) % 1;
-    const sway = (noise1D(u * 6 + t * 5 + i * 0.7, seed + 13) - 0.5) * 11 * u;
-    const lateral = (hash01(i, seed + 37) - 0.5) * (4 + u * 16);
-    const x = tipX + dx * u + nx * (lateral + sway);
-    const y = tipY + dy * u + ny * (lateral + sway);
-    const r = Math.max(1, (1 - u * 0.68) * (4.2 + hash01(i, seed + 5) * 2.5) * intensity);
+  const pad = Math.ceil(16 * scale + 6);
+  const x0 = Math.max(0, Math.floor(Math.min(tipX, tipX + ux * maxSpan) - pad));
+  const x1 = Math.min(w, Math.ceil(Math.max(tipX, tipX + ux * maxSpan) + pad));
+  const y0 = Math.max(0, Math.floor(Math.min(tipY, tipY + uy * maxSpan) - pad));
+  const y1 = Math.min(h, Math.ceil(Math.max(tipY, tipY + uy * maxSpan) + pad));
 
-    const col =
-      u < 0.16
-        ? PALETTE_GOLD[0]
-        : u < 0.34
-          ? PALETTE_GOLD[2]
-          : u < 0.56
-            ? PALETTE_CRIMSON_FIRE[3]
-            : u < 0.8
-              ? PALETTE_CRIMSON_FIRE[4]
-              : PALETTE_CRIMSON_FIRE[5];
+  const sampleBand = (x: number, y: number): number => {
+    const rx = x - tipX;
+    const ry = y - tipY;
+    const along = rx * ux + ry * uy; // 0 at kicking sole, + toward lower shin/tail
+    if (along < -11 * scale || along > maxSpan) return -1;
+    const perp = rx * nx + ry * ny;
+    const u = Math.max(0, along / Math.max(1, maxSpan));
+    // Rounded fiery boot-sole wrap tapering organically into flickering leg-hugging tongues
+    const halfW =
+      along < 0
+        ? 11.5 * scale * Math.sqrt(Math.max(0, 1 - (along / (11.5 * scale)) ** 2))
+        : (12.8 * (1 - u * 0.64) + Math.sin(u * Math.PI * 1.4) * 3.4) * scale;
+    if (halfW <= 0.4) return -1;
 
-    pxDisc(ctx, x, y, r, col, (1 - u * 0.8) * 0.94);
+    // Slight upward curl only at the very tail tip for natural flame lick
+    const lickOffset = u > 0.35 ? -Math.pow(u - 0.35, 1.6) * 6.5 * scale : 0;
+    const baseEnv = 1 - Math.abs(perp - lickOffset) / halfW;
+    if (baseEnv <= -0.35) return -1;
+
+    const n = fbm2D(x * 0.11 + pCos * 0.92, y * 0.11 + pSin * 0.92, seed + 29);
+    const lickNoise = fbm2D(x * 0.08 - pSin * 0.75, y * 0.14 + pCos * 0.8, seed + 53);
+    const tailFade = along < 0 ? 1 - Math.abs(along) / (11.5 * scale) : 1 - u * 0.82;
+    const field =
+      baseEnv * 0.86 +
+      (n - 0.36) * (0.46 + u * 0.64) +
+      (lickNoise - 0.45) * u * 0.36 +
+      tailFade * 0.4 -
+      0.16;
+
+    if (field >= 0.88 && u < 0.28) return 0; // #FFF4CE hot sole core
+    if (field >= 0.66 && u < 0.56) return 1; // #FFD66B bright energy
+    if (field >= 0.45) return 2;             // #EBA039 golden flame
+    if (field >= 0.26) return 3;             // #D95B20 outer flame
+    if (field >= 0.16) return 4;             // #8C271B dark edge
+    return -1;
+  };
+
+  for (let y = y0; y < y1; y++) {
+    emitFlameBandRow(ctx, y, x0, x1, sampleBand, BAND_ALPHA_SCRATCH);
   }
 
-  // 16 sharp diagonal hot spark streaks ripping past the diving foot
-  for (let i = 0; i < 16; i++) {
+  let emitted = 16;
+
+  if (mode === 'gather') {
+    // Inward-moving golden embers gathering straight into Kuuga's kicking foot (SHOT 02)
+    const gatherCount = emberScale < 1 ? Math.max(10, Math.round(20 * emberScale)) : 20;
+    for (let i = 0; i < gatherCount; i++) {
+      emitted++;
+      const u = (t * 1.35 + hash01(i, seed + 83)) % 1;
+      const inv = 1 - easeInOutQuad(u);
+      const startAng = (i / gatherCount) * Math.PI * 2 + hash01(i, seed + 89) * 0.45;
+      const swirl = startAng + u * (i % 2 === 0 ? 1.15 : -1.15);
+      const r = inv * (16 + hash01(i, seed + 97) * 20) * Math.max(0.75, scale);
+      const ex = tipX + Math.cos(swirl) * r;
+      const ey = tipY + Math.sin(swirl) * r * 0.86;
+      const col = u > 0.62 ? PALETTE_GOLDEN_FIRE[0] : u > 0.3 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[2];
+      pxStreak(ctx, ex, ey, Math.cos(swirl) * 3.8, Math.sin(swirl) * 3.2, 2, u > 0.55 ? 2 : 1, col, PALETTE_GOLDEN_FIRE[3], Math.sin(u * Math.PI) * 0.94);
+    }
+    return emitted;
+  }
+
+  // Short directional golden spark streaks & varied buoyant embers peeling off the diving boot
+  const streakCount = emberScale < 1 ? Math.max(8, Math.round(16 * emberScale)) : 16;
+  for (let i = 0; i < streakCount; i++) {
     emitted++;
-    const u = (t * 1.9 + hash01(i, seed + 71)) % 1;
-    const side = (hash01(i, seed + 79) - 0.5) * 26;
-    const sx = tipX + dx * u + nx * side;
-    const sy = tipY + dy * u + ny * side;
-    const col = u < 0.4 ? PALETTE_GOLD[1] : PALETTE_CRIMSON_FIRE[3];
+    const speedVar = 1.4 + hash01(i, seed + 71) * 0.7;
+    const u = (t * speedVar + hash01(i, seed + 73)) % 1;
+    const side = (hash01(i, seed + 79) - 0.5) * 20 * scale;
+    const sx = tipX + ux * (u * maxSpan) + nx * side;
+    const sy = tipY + uy * (u * maxSpan) + ny * side;
+    const col = u < 0.28 ? PALETTE_GOLDEN_FIRE[0] : u < 0.58 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[2];
     pxStreak(
       ctx,
       sx,
       sy,
-      (dx / len) * (4 + (1 - u) * 5),
-      (dy / len) * (4 + (1 - u) * 5),
+      ux * (4.2 + (1 - u) * 5) * scale,
+      uy * (4.2 + (1 - u) * 5) * scale,
       3,
-      u < 0.4 ? 2 : 1,
+      u < 0.36 ? 2 : 1,
       col,
-      PALETTE_CRIMSON_FIRE[4],
-      (1 - u) * 0.9
+      PALETTE_GOLDEN_FIRE[3],
+      Math.sin(u * Math.PI) * 0.92 * Math.min(1, scale + 0.1)
     );
+  }
+
+  const emberCount = emberScale < 1 ? Math.max(6, Math.round(12 * emberScale)) : 12;
+  for (let i = 0; i < emberCount; i++) {
+    emitted++;
+    const u = (t * 1.55 + hash01(i, seed + 101)) % 1;
+    const side = (hash01(i, seed + 103) - 0.5) * 26 * scale;
+    const ex = tipX + ux * (u * maxSpan * 0.78) + nx * side;
+    const ey = tipY + uy * (u * maxSpan * 0.78) + ny * side - u * 7 * scale;
+    const col = u < 0.3 ? PALETTE_GOLDEN_FIRE[1] : u < 0.65 ? PALETTE_GOLDEN_FIRE[2] : PALETTE_GOLDEN_FIRE[4];
+    px(ctx, ex, ey, u < 0.4 && i % 2 === 0 ? 2 : 1, col, Math.sin(u * Math.PI) * 0.9);
   }
 
   return emitted;
 }
 
 /**
- * 5. Mighty Kick Layered Pixel Fire Explosion
- * 4 physical phases across progress [0..1]:
- *   0.00–0.18: Blinding white-gold detonation core + kinetic flare
- *   0.12–0.58: Billowing asymmetric crimson-orange plasma lobes + shrapnel sparks
- *   0.40–0.85: Rising dark-rimmed smoke-crowned fire plumes
- *   0.68–1.00: Natural dissipation into dark soot wisps & cooling embers
+ * 5. Mighty Kick Natural Delayed Pixel Fire Explosion (R5)
+ * Connected multi-lobe FBM scalar-field burst — NO circles, NO rectangular pillars,
+ * NO checkerboard grids, NO long spikes, NO excessive screen coverage.
+ *   0.00–0.20: Brief golden-white ignition flash
+ *   0.06–0.70: Expanding asymmetric connected golden-orange fire clusters
+ *   0.26–0.90: Subtle organic pixel smoke crown dissolving upward
+ *   0.05–0.92: Dynamic outward-moving varied-size embers
+ *   0.95–1.00: Strictly empty (zero lingering pixels)
  */
 function drawFireExplosion(
   ctx: PixelCanvasContextLike,
@@ -491,119 +857,182 @@ function drawFireExplosion(
   h: number,
   t: number,
   seed: number,
-  intensity: number
+  intensity: number,
+  emberScale = 1
 ): number {
   const cx = w * 0.5;
-  const cy = h * 0.52;
+  const baseY = h * 0.69;
+  const scale = Math.max(0.2, intensity);
   let emitted = 0;
 
-  // Phase 1 & 2: Outer soot smoke lobes emerging as fireball expands
-  if (t > 0.22) {
-    const sp = (t - 0.22) / 0.78;
-    const smokeFade = sp < 0.55 ? 0.65 + sp * 0.25 : Math.max(0, 1 - (sp - 0.55) / 0.45) * 0.85;
-    for (let i = 0; i < 18; i++) {
-      emitted++;
-      const a = (i / 18) * Math.PI * 2 + hash01(i, seed + 19) * 0.4;
-      const dist = (10 + easeOutCubic(sp) * 34) * (0.75 + hash01(i, seed + 23) * 0.45) * intensity;
-      const sx = cx + Math.cos(a) * dist;
-      const sy = cy + Math.sin(a) * dist * 0.84 - sp * 16;
-      const sr = (7 + hash01(i, seed + 29) * 7) * (0.7 + sp * 0.45) * (1 - sp * 0.35);
-      const col = sp < 0.38 ? PALETTE_SMOKE[0] : sp < 0.68 ? PALETTE_SMOKE[1] : PALETTE_SMOKE[2];
-      pxDisc(ctx, sx, sy, sr, col, smokeFade * 0.88);
+  // Phase 1: Subtle organic smoke wisps rising softly behind the cooling flame rim
+  if (t > 0.28 && t < 0.94) {
+    const sp = (t - 0.28) / 0.66;
+    const smokeFade = sp < 0.38 ? (sp / 0.38) * 0.54 : Math.max(0, 1 - (sp - 0.38) / 0.62) * 0.54;
+    if (smokeFade > 0.03) {
+      const sx0 = Math.max(8, Math.floor(cx - 50 * scale));
+      const sx1 = Math.min(w - 8, Math.ceil(cx + 50 * scale));
+      const sy0 = Math.max(10, Math.floor(baseY - 78 * scale));
+      const sy1 = Math.min(h - 6, Math.ceil(baseY - 6 * scale));
+      const rise = easeOutCubic(sp) * 28 * scale;
+      for (let y = sy0; y < sy1; y++) {
+        let runStart = sx0;
+        let inSmoke = false;
+        for (let x = sx0; x <= sx1; x++) {
+          let hit = false;
+          if (x < sx1) {
+            const dxL = (x - (cx - 18 * scale)) / (24 * (0.65 + sp * 0.45) * scale);
+            const dyL = (y - (baseY - 26 * scale - rise)) / (18 * (0.65 + sp * 0.35) * scale);
+            const dxR = (x - (cx + 15 * scale)) / (22 * (0.65 + sp * 0.48) * scale);
+            const dyR = (y - (baseY - 30 * scale - rise * 1.1)) / (19 * (0.65 + sp * 0.38) * scale);
+            const dxC = (x - (cx - 2 * scale)) / (20 * (0.7 + sp * 0.42) * scale);
+            const dyC = (y - (baseY - 40 * scale - rise * 1.18)) / (18 * (0.7 + sp * 0.32) * scale);
+            const lobe = Math.max(1 - (dxL * dxL + dyL * dyL), 1 - (dxR * dxR + dyR * dyR), 1 - (dxC * dxC + dyC * dyC));
+            if (lobe > -0.22) {
+              const n = fbm2D(x * 0.085, y * 0.095 + sp * 1.6, seed + 131);
+              hit = lobe + (n - 0.46) * 0.72 > 0.28 + sp * 0.28;
+            }
+          }
+          if (hit !== inSmoke) {
+            if (inSmoke) {
+              ctx.fillStyle = sp < 0.42 ? PALETTE_SMOKE[0] : sp < 0.74 ? PALETTE_SMOKE[1] : PALETTE_SMOKE[2];
+              ctx.globalAlpha = smokeFade;
+              ctx.fillRect(runStart, y, x - runStart, 1);
+            }
+            runStart = x;
+            inSmoke = hit;
+          }
+        }
+      }
+      emitted += 12;
     }
   }
 
-  // Phase 2: Main billowing crimson → orange → yellow → white plasma lobes
-  if (t < 0.84) {
-    const fp = t / 0.84;
-    const fireScale = fp < 0.22 ? 0.35 + easeOutCubic(fp / 0.22) * 0.85 : 1.2 - (fp - 0.22) * 0.48;
-    for (let i = 0; i < 24; i++) {
-      emitted++;
-      const a = (i / 24) * Math.PI * 2 + hash01(i, seed + 3) * 0.38;
-      const tier = i % 3; // 0 = outer crimson, 1 = mid orange, 2 = inner gold
-      const spread = (tier === 0 ? 22 : tier === 1 ? 14 : 7) * fireScale * (0.7 + hash01(i, seed + 7) * 0.55);
-      const lx = cx + Math.cos(a) * spread * intensity;
-      const ly = cy + Math.sin(a) * spread * 0.86 * intensity - fp * (tier === 0 ? 10 : 6);
-      const lr = Math.max(1.2, (tier === 0 ? 13 : tier === 1 ? 10 : 7.5) * fireScale * (1 - fp * 0.42));
-      const col =
-        tier === 0
-          ? fp < 0.45
-            ? PALETTE_CRIMSON_FIRE[4]
-            : PALETTE_CRIMSON_FIRE[5]
-          : tier === 1
-            ? fp < 0.38
-              ? PALETTE_CRIMSON_FIRE[3]
-              : PALETTE_CRIMSON_FIRE[4]
-            : fp < 0.28
-              ? PALETTE_CRIMSON_FIRE[0]
-              : PALETTE_CRIMSON_FIRE[2];
-      const alpha = (1 - fp * fp) * (tier === 0 ? 0.9 : 0.96);
-      pxDisc(ctx, lx, ly, lr, col, alpha);
+  // Phase 2: Asymmetric connected organic golden-orange fire clusters (max ~74px tall inside 136px grid)
+  if (t < 0.86) {
+    const fp = t / 0.86;
+    const expand = fp < 0.22 ? 0.34 + easeOutCubic(fp / 0.22) * 0.72 : 1.06 + (fp - 0.22) * 0.1;
+    const decay = fp < 0.48 ? 0 : (fp - 0.48) / 0.52;
+    const fireAlpha = fp < 0.52 ? 1 : Math.max(0, 1 - decay * decay);
+
+    if (fireAlpha > 0.03) {
+      BAND_ALPHA_SCRATCH[0] = fireAlpha;
+      BAND_ALPHA_SCRATCH[1] = fireAlpha * 0.96;
+      BAND_ALPHA_SCRATCH[2] = fireAlpha * 0.94;
+      BAND_ALPHA_SCRATCH[3] = fireAlpha * 0.88;
+      BAND_ALPHA_SCRATCH[4] = fireAlpha * 0.76;
+      const fx0 = Math.max(6, Math.floor(cx - 56 * scale));
+      const fx1 = Math.min(w - 6, Math.ceil(cx + 56 * scale));
+      const fy0 = Math.max(12, Math.floor(baseY - 78 * scale));
+      const fy1 = Math.min(h - 6, Math.ceil(baseY + 14 * scale));
+
+      // 3 asymmetric overlapping organic flame lobes (wide base + off-center crest — never a pillar or circle)
+      const c1x = cx - 18 * expand * scale;
+      const c1y = baseY - (14 + fp * 16) * scale;
+      const c2x = cx + 17 * expand * scale;
+      const c2y = baseY - (17 + fp * 18) * scale;
+      const c3x = cx + 2 * expand * scale;
+      const c3y = baseY - (25 + fp * 22) * scale;
+
+      const sampleBand = (x: number, y: number): number => {
+        const d1 = 1 - (((x - c1x) / (25 * expand * scale)) ** 2 + ((y - c1y) / (20 * expand * scale)) ** 2);
+        const d2 = 1 - (((x - c2x) / (23 * expand * scale)) ** 2 + ((y - c2y) / (22 * expand * scale)) ** 2);
+        const d3 = 1 - (((x - c3x) / (24 * expand * scale)) ** 2 + ((y - c3y) / (28 * expand * scale)) ** 2);
+        const env = Math.max(d1, d2, d3);
+        if (env <= -0.3) return -1;
+
+        const n = fbm2D(x * 0.095 + fp * 0.5, y * 0.1 - fp * 2.1, seed + 23);
+        const field = env * 0.92 + (n - 0.38) * 0.72 - decay * 0.78;
+        if (field >= 0.84 && fp < 0.42) return 0; // #FFF4CE hot core
+        if (field >= 0.64 && fp < 0.64) return 1; // #FFD66B bright energy
+        if (field >= 0.43) return 2;              // #EBA039 golden flame
+        if (field >= 0.25) return 3;              // #D95B20 outer flame
+        if (field >= 0.14) return 4;              // #8C271B dark edge
+        return -1;
+      };
+
+      for (let y = fy0; y < fy1; y++) {
+        emitFlameBandRow(ctx, y, fx0, fx1, sampleBand, BAND_ALPHA_SCRATCH);
+      }
+      emitted += 24;
     }
   }
 
-  // Phase 1: Blinding detonation flash core
-  if (t < 0.32) {
-    const cp = t / 0.32;
-    const coreR = (1 - cp * 0.55) * 18 * intensity;
-    pxDisc(ctx, cx, cy, coreR, PALETTE_GOLD[1], (1 - cp) * 0.95);
-    pxDisc(ctx, cx, cy, coreR * 0.58, PALETTE_GOLD[0], 1 - cp * 0.65);
-    const arm = Math.round((1 - cp * 0.4) * 34 * intensity);
-    pxRect(ctx, cx - arm, cy - 1, arm * 2, 2, PALETTE_GOLD[0], (1 - cp) * 0.88);
-    pxRect(ctx, cx - 1, cy - arm * 0.85, 2, arm * 1.7, PALETTE_GOLD[1], (1 - cp) * 0.82);
+  // Phase 1: Brief crisp golden-white ignition cross (controlled bloom)
+  if (t < 0.22) {
+    const cp = t / 0.22;
+    const arm = Math.round((1 - cp * 0.35) * 26 * scale);
+    const core = Math.max(2, Math.round((1 - cp * 0.5) * 8 * scale));
+    pxRect(ctx, cx - core, baseY - 18 * scale - core * 0.8, core * 2, core * 1.6, PALETTE_GOLDEN_FIRE[0], 1 - cp * 0.6);
+    pxRect(ctx, cx - arm, baseY - 18 * scale - 1, arm * 2, 2, PALETTE_GOLDEN_FIRE[1], (1 - cp) * 0.82);
+    pxRect(ctx, cx - 1, baseY - 18 * scale - arm * 0.6, 2, arm * 1.2, PALETTE_GOLDEN_FIRE[0], (1 - cp) * 0.74);
   }
 
-  // Crisp expanding blast ring (broken dashed pixel arc)
-  if (t > 0.04 && t < 0.72) {
-    const rp = (t - 0.04) / 0.68;
-    const ringR = 10 + easeOutCubic(rp) * 52 * intensity;
-    const dots = 28;
+  // Ground-hugging amber blast lip (subtle perspective rim)
+  if (t > 0.04 && t < 0.68) {
+    const rp = (t - 0.04) / 0.64;
+    const rx = (12 + easeOutCubic(rp) * 42) * scale;
+    const ry = rx * 0.2;
+    const dots = 20;
     for (let i = 0; i < dots; i++) {
       if (i % 4 === 2 && rp > 0.4) continue;
       const a = (i / dots) * Math.PI * 2;
       px(
         ctx,
-        cx + Math.cos(a) * ringR,
-        cy + Math.sin(a) * ringR * 0.86,
-        rp < 0.35 ? 3 : 2,
-        rp < 0.3 ? PALETTE_GOLD[1] : PALETTE_CRIMSON_FIRE[3],
-        (1 - rp) * 0.85
+        cx + Math.cos(a) * rx,
+        baseY + 7 + Math.sin(a) * ry,
+        rp < 0.35 ? 2 : 1,
+        rp < 0.3 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[3],
+        (1 - rp) * 0.76
       );
     }
   }
 
-  // 26 radial hot pixel sparks & 20 rising embers
-  for (let i = 0; i < 26; i++) {
-    emitted++;
-    const a = (i / 26) * Math.PI * 2 + (hash01(i, seed + 41) - 0.5) * 0.35;
-    const spd = (24 + hash01(i, seed + 43) * 38) * intensity;
-    const p = easeOutCubic(t);
-    const x = cx + Math.cos(a) * spd * p;
-    const y = cy + Math.sin(a) * spd * 0.86 * p + t * t * 14;
-    const col = t < 0.35 ? PALETTE_GOLD[0] : t < 0.65 ? PALETTE_GOLD[2] : PALETTE_CRIMSON_FIRE[3];
-    pxStreak(
-      ctx,
-      x,
-      y,
-      Math.cos(a) * (1 - t) * 9,
-      Math.sin(a) * (1 - t) * 8,
-      3,
-      t < 0.4 ? 2 : 1,
-      col,
-      PALETTE_CRIMSON_FIRE[4],
-      (1 - t * 0.92) * 0.95
-    );
+  // Dynamic outward-moving sparks & rising embers (all cleanly extinguish before t=0.95;
+  // decorative ember count scales to ~60% under reduced adaptive quality while fire lobes stay intact)
+  if (t < 0.92) {
+    const sparkFade = 1 - t / 0.92;
+    const sparkCount = emberScale < 1 ? Math.max(11, Math.round(22 * emberScale)) : 22;
+    for (let i = 0; i < sparkCount; i++) {
+      emitted++;
+      const a = -Math.PI * 0.08 + (i / Math.max(1, sparkCount - 1)) * (-Math.PI * 0.84) + (hash01(i, seed + 41) - 0.5) * 0.28;
+      const spd = (20 + hash01(i, seed + 43) * 32) * scale;
+      const p = easeOutCubic(t);
+      const x = cx + Math.cos(a) * spd * p;
+      const y = baseY - 10 + Math.sin(a) * spd * 0.72 * p + t * t * 14;
+      const col = t < 0.3 ? PALETTE_GOLDEN_FIRE[0] : t < 0.58 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[3];
+      pxStreak(
+        ctx,
+        x,
+        y,
+        Math.cos(a) * (1 - t) * 6.5,
+        Math.sin(a) * (1 - t) * 5.5,
+        3,
+        t < 0.36 && i % 2 === 0 ? 2 : 1,
+        col,
+        PALETTE_GOLDEN_FIRE[4],
+        sparkFade * 0.92
+      );
+    }
   }
 
-  for (let i = 0; i < 20; i++) {
+  const risingCount = emberScale < 1 ? Math.max(10, Math.round(20 * emberScale)) : 20;
+  for (let i = 0; i < risingCount; i++) {
     emitted++;
-    const delay = hash01(i, seed + 59) * 0.25;
-    const u = (t - delay) / (1 - delay);
+    const delay = hash01(i, seed + 59) * 0.2;
+    const u = (t - delay) / (0.94 - delay);
     if (u <= 0 || u >= 1) continue;
-    const ex = cx + (hash01(i, seed + 61) - 0.5) * 68 * intensity + Math.sin(u * 7 + i) * 4;
-    const ey = cy + 12 - u * 54 * intensity;
-    const col = u < 0.4 ? PALETTE_GOLD[2] : u < 0.75 ? PALETTE_CRIMSON_FIRE[3] : PALETTE_CRIMSON_FIRE[5];
-    px(ctx, ex, ey, u < 0.45 ? 2 : 1, col, (1 - u) * 0.88);
+    const ex = cx + (hash01(i, seed + 61) - 0.5) * 62 * scale + Math.sin(u * 6 + i) * 3.5;
+    const ey = baseY + 2 - easeOutCubic(u) * 52 * scale;
+    const col =
+      u < 0.26
+        ? PALETTE_GOLDEN_FIRE[0]
+        : u < 0.5
+          ? PALETTE_GOLDEN_FIRE[1]
+          : u < 0.76
+            ? PALETTE_GOLDEN_FIRE[2]
+            : PALETTE_GOLDEN_FIRE[4];
+    px(ctx, ex, ey, u < 0.4 && i % 3 === 0 ? 2 : 1, col, (1 - u) * 0.9);
   }
 
   return emitted;
@@ -872,28 +1301,199 @@ function drawEmberBurst(
   h: number,
   t: number,
   seed: number,
-  intensity: number
+  intensity: number,
+  emberScale = 1
 ): number {
   const cx = w * 0.5;
   const baseY = h * 0.84;
   let emitted = 0;
+  const count = emberScale < 1 ? Math.max(14, Math.round(28 * emberScale)) : 28;
 
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < count; i++) {
     emitted++;
-    const u = (t * 1.15 + hash01(i, seed + 29)) % 1;
+    const speedVar = 0.88 + hash01(i, seed + 17) * 0.52;
+    const u = (t * speedVar + hash01(i, seed + 29)) % 1;
     const spreadX = (hash01(i, seed + 31) - 0.5) * w * 0.78;
-    const x = cx + spreadX + Math.sin(u * 6 + i * 1.7) * 5;
-    const y = baseY - easeOutCubic(u) * h * 0.74;
+    const drift = Math.sin(u * 6 + i * 1.7) * (3 + hash01(i, seed + 37) * 4);
+    const x = cx + spreadX + drift;
+    const y = baseY - easeOutCubic(u) * h * (0.56 + hash01(i, seed + 41) * 0.24);
     const alpha = Math.sin(u * Math.PI) * 0.9 * intensity;
     const col =
-      u < 0.25
-        ? PALETTE_GOLD[0]
-        : u < 0.55
-          ? PALETTE_GOLD[2]
-          : u < 0.8
-            ? PALETTE_CRIMSON_FIRE[3]
-            : PALETTE_CRIMSON_FIRE[5];
-    px(ctx, x, y, i % 4 === 0 && u < 0.5 ? 2 : 1, col, alpha);
+      u < 0.22
+        ? PALETTE_GOLDEN_FIRE[0]
+        : u < 0.46
+          ? PALETTE_GOLDEN_FIRE[1]
+          : u < 0.7
+            ? PALETTE_GOLDEN_FIRE[2]
+            : u < 0.86
+              ? PALETTE_GOLDEN_FIRE[3]
+              : PALETTE_GOLDEN_FIRE[4];
+    const sz = i % 4 === 0 && u < 0.5 ? 2 : 1;
+    if (i % 5 === 0 && u < 0.65) {
+      pxRect(ctx, Math.round(x), Math.round(y), sz, sz + 1, col, alpha);
+    } else {
+      px(ctx, x, y, sz, col, alpha);
+    }
+  }
+  return emitted;
+}
+
+/**
+ * 11. Signature Cut-in Glint & Crest Flash (R1)
+ * Crisp ivory/antique-gold/crimson horizontal sweep, stepped diamond crest ticks,
+ * and halftone pixel motes for the cut-in title lock and eye-focus beat.
+ */
+function drawSignatureFlash(
+  ctx: PixelCanvasContextLike,
+  w: number,
+  h: number,
+  t: number,
+  seed: number,
+  intensity: number
+): number {
+  const cy = h * 0.5;
+  const sweepX = -16 + easeOutCubic(t) * (w + 32);
+  const pulse = Math.sin(t * Math.PI);
+  let emitted = 0;
+
+  // Razor horizontal ivory-gold visor glint band
+  const bandAlpha = Math.min(1, pulse * 0.95 * intensity);
+  if (bandAlpha > 0.04) {
+    const beamLen = Math.round((34 + (1 - Math.abs(t - 0.5) * 1.4) * 76) * intensity);
+    pxRect(ctx, sweepX - beamLen * 0.65, cy - 2, beamLen * 1.3, 4, PALETTE_SIGNATURE.crimson, bandAlpha * 0.45);
+    pxRect(ctx, sweepX - beamLen * 0.5, cy - 1, beamLen, 2, PALETTE_SIGNATURE.antiqueGold, bandAlpha * 0.85);
+    pxRect(ctx, sweepX - beamLen * 0.34, cy - 1, beamLen * 0.68, 1, PALETTE_SIGNATURE.ivory, bandAlpha);
+  }
+
+  // Stepped diamond glint core traveling along sweep line
+  const coreX = Math.max(8, Math.min(w - 8, sweepX));
+  const coreR = (3 + pulse * 4) * intensity;
+  if (pulse > 0.12) {
+    pxDisc(ctx, coreX, cy, coreR * 1.35, PALETTE_SIGNATURE.antiqueGold, pulse * 0.45);
+    pxDisc(ctx, coreX, cy, coreR * 0.72, PALETTE_SIGNATURE.ivory, pulse * 0.95);
+    // Crisp stepped cross flare
+    const armX = Math.round((10 + pulse * 18) * intensity);
+    const armY = Math.round((5 + pulse * 10) * intensity);
+    pxRect(ctx, coreX - armX, cy - 1, armX * 2, 2, PALETTE_SIGNATURE.ivory, pulse * 0.92);
+    pxRect(ctx, coreX - 1, cy - armY, 2, armY * 2, PALETTE_SIGNATURE.brightGold, pulse * 0.88);
+  }
+
+  // 20 crisp directional antique-gold & crimson pixel sparks
+  for (let i = 0; i < 20; i++) {
+    emitted++;
+    const spawnT = hash01(i, seed + 17) * 0.65;
+    const u = (t - spawnT) / Math.max(0.18, 1 - spawnT);
+    if (u <= 0 || u >= 1) continue;
+    const dir = i % 2 === 0 ? 1 : -1;
+    const baseX = (0.12 + hash01(i, seed + 3) * 0.76) * w;
+    const baseY = cy + (hash01(i, seed + 9) - 0.5) * h * 0.56;
+    const x = baseX + dir * easeOutCubic(u) * (10 + hash01(i, seed + 23) * 20);
+    const y = baseY - easeOutCubic(u) * (hash01(i, seed + 29) - 0.5) * 14;
+    const col =
+      i % 4 === 0
+        ? PALETTE_SIGNATURE.ivory
+        : i % 3 === 0
+          ? PALETTE_SIGNATURE.crimson
+          : PALETTE_SIGNATURE.antiqueGold;
+    pxStreak(
+      ctx,
+      x,
+      y,
+      dir * (1 - u) * 7,
+      0,
+      2,
+      u < 0.35 ? 2 : 1,
+      col,
+      PALETTE_SIGNATURE.deepCrimson,
+      Math.sin(u * Math.PI) * 0.9 * intensity
+    );
+  }
+
+  // 16 subtle stepped halftone square diamonds at upper & lower panel edges
+  for (let i = 0; i < 16; i++) {
+    emitted++;
+    const laneX = (i + 0.5) * (w / 16);
+    const isTop = i % 2 === 0;
+    const laneY = isTop ? 5 + (i % 3) * 3 : h - 7 - (i % 3) * 3;
+    const dist = Math.abs(laneX - sweepX) / (w * 0.38);
+    if (dist >= 1) continue;
+    const a = (1 - dist) * pulse * 0.72 * intensity;
+    const sz = dist < 0.45 ? 3 : 2;
+    const col = i % 3 === 0 ? PALETTE_SIGNATURE.ivory : i % 2 === 0 ? PALETTE_SIGNATURE.antiqueGold : PALETTE_SIGNATURE.crimson;
+    px(ctx, laneX, laneY, sz, col, a);
+  }
+
+  return emitted;
+}
+
+/**
+ * 12. Procedural Grounded Footstep Fire (R8)
+ * Compact, irregular golden pixel flame cluster anchored at stationary battlefield
+ * foot-contact coordinates. Natural growth (0..0.22), flicker (0.22..0.55), and
+ * fade (0.55..0.94); strictly empty at t >= 0.95. No ground rings or body trails.
+ */
+function drawFootstepFire(
+  ctx: PixelCanvasContextLike,
+  w: number,
+  h: number,
+  t: number,
+  seed: number,
+  intensity: number,
+  emberScale = 1
+): number {
+  if (t >= 0.95) return 0;
+  const cx = w * 0.5;
+  const baseY = h * 0.8;
+  const grow = t < 0.22 ? 0.35 + easeOutCubic(t / 0.22) * 0.65 : 1;
+  const fade = t < 0.52 ? 1 : Math.max(0, 1 - ((t - 0.52) / 0.42) ** 1.4);
+  const scale = Math.max(0.2, intensity) * grow;
+  if (fade <= 0.03) return 0;
+
+  BAND_ALPHA_SCRATCH[0] = fade;
+  BAND_ALPHA_SCRATCH[1] = fade * 0.95;
+  BAND_ALPHA_SCRATCH[2] = fade * 0.9;
+  BAND_ALPHA_SCRATCH[3] = fade * 0.84;
+  BAND_ALPHA_SCRATCH[4] = fade * 0.72;
+
+  const fx0 = Math.max(4, Math.floor(cx - 16 * scale));
+  const fx1 = Math.min(w - 4, Math.ceil(cx + 16 * scale));
+  const fy0 = Math.max(3, Math.floor(baseY - 22 * scale));
+  const fy1 = Math.min(h - 2, Math.ceil(baseY + 4));
+
+  const sampleBand = (x: number, y: number): number => {
+    const ry = baseY - y; // + upward from stone contact
+    if (ry < -3 || ry > 21 * scale) return -1;
+    const u = Math.max(0, ry / Math.max(1, 21 * scale));
+    const sway = Math.sin(u * 4 + t * 9 + seed) * 2.2 * u;
+    const halfW = (10.5 * (1 - u * 0.78) + Math.sin(u * Math.PI) * 2.2) * scale;
+    if (halfW <= 0.3) return -1;
+    const env = 1 - Math.abs(x - (cx + sway)) / halfW;
+    if (env <= -0.3) return -1;
+    const n = fbm2D(x * 0.2 + seed * 0.13, y * 0.2 - t * 3.8, seed + 61);
+    const field = env * 0.92 + (n - 0.38) * (0.52 + u * 0.45) - u * 0.34;
+    if (field >= 0.82 && u < 0.32 && t < 0.58) return 0; // #FFF4CE
+    if (field >= 0.62 && u < 0.56) return 1;             // #FFD66B
+    if (field >= 0.42) return 2;                         // #EBA039
+    if (field >= 0.26) return 3;                         // #D95B20
+    if (field >= 0.16) return 4;                         // #8C271B
+    return -1;
+  };
+
+  for (let y = fy0; y < fy1; y++) {
+    emitFlameBandRow(ctx, y, fx0, fx1, sampleBand, BAND_ALPHA_SCRATCH);
+  }
+
+  let emitted = 10;
+  const emberCount = emberScale < 1 ? 4 : 6;
+  for (let i = 0; i < emberCount; i++) {
+    emitted++;
+    const delay = hash01(i, seed + 13) * 0.22;
+    const u = (t - delay) / (0.94 - delay);
+    if (u <= 0 || u >= 1) continue;
+    const ex = cx + (hash01(i, seed + 17) - 0.5) * 18 * scale + Math.sin(u * 5 + i) * 2;
+    const ey = baseY - 2 - easeOutCubic(u) * (12 + hash01(i, seed + 23) * 12) * scale;
+    const col = u < 0.3 ? PALETTE_GOLDEN_FIRE[0] : u < 0.65 ? PALETTE_GOLDEN_FIRE[1] : PALETTE_GOLDEN_FIRE[3];
+    px(ctx, ex, ey, i % 3 === 0 && u < 0.4 ? 2 : 1, col, (1 - u) * fade * 0.9);
   }
   return emitted;
 }
@@ -934,21 +1534,23 @@ export function renderProceduralPixelVfx(
   }
 
   let emitted = 0;
+  const mode = options.mode ?? 'trail';
+  const emberScale = options.qualityTier === 'reduced' ? 0.6 : 1;
   switch (kind) {
     case 'impact_sparks':
-      emitted = drawImpactSparks(ctx, w, h, t, seed, intensity);
+      emitted = drawImpactSparks(ctx, w, h, t, seed, intensity, emberScale);
       break;
     case 'belt_charge':
       emitted = drawBeltCharge(ctx, w, h, t, seed, intensity);
       break;
     case 'flame_punch':
-      emitted = drawFlamePunch(ctx, w, h, t, seed, intensity);
+      emitted = drawFlamePunch(ctx, w, h, t, seed, intensity, mode, emberScale);
       break;
     case 'flame_trail':
-      emitted = drawFlameTrail(ctx, w, h, t, seed, intensity);
+      emitted = drawFlameTrail(ctx, w, h, t, seed, intensity, mode, emberScale);
       break;
     case 'fire_explosion':
-      emitted = drawFireExplosion(ctx, w, h, t, seed, intensity);
+      emitted = drawFireExplosion(ctx, w, h, t, seed, intensity, emberScale);
       break;
     case 'ground_shockwave':
       emitted = drawGroundShockwave(ctx, w, h, t, seed, intensity);
@@ -963,7 +1565,13 @@ export function renderProceduralPixelVfx(
       emitted = drawAncientAbsorption(ctx, w, h, t, seed, intensity);
       break;
     case 'ember_burst':
-      emitted = drawEmberBurst(ctx, w, h, t, seed, intensity);
+      emitted = drawEmberBurst(ctx, w, h, t, seed, intensity, emberScale);
+      break;
+    case 'signature_flash':
+      emitted = drawSignatureFlash(ctx, w, h, t, seed, intensity);
+      break;
+    case 'footstep_fire':
+      emitted = drawFootstepFire(ctx, w, h, t, seed, intensity, emberScale);
       break;
   }
 

@@ -1065,6 +1065,9 @@ export default function BattleScreen({
           showMinimalControls={true}
           layout="overlay"
           onTogglePause={() => cutsceneCtrl.togglePause()}
+          onToggleMode={() =>
+            cutsceneCtrl.setMode(cutsceneCtrl.active?.mode === 'quick' ? 'normal' : 'quick')
+          }
           onToggleSpeed={handleToggleSpeed}
           onCancel={() => cutsceneCtrl.cancel()}
         />
