@@ -610,6 +610,28 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                       ))}
                     </ul>
                   )}
+                  {(driver?.getAiDecisionTrace().length ?? 0) > 0 && (
+                    <div className="mt-2 border-t border-white/10 pt-1.5">
+                      <div className="combat-inspector-section-title">
+                        AI TRACE ({driver!.getAiDecisionTrace().length} / 40 MAX)
+                      </div>
+                      <ul className="space-y-0.5 text-[8px] text-[#9299A6]">
+                        {driver!
+                          .getAiDecisionTrace()
+                          .slice(-6)
+                          .reverse()
+                          .map((t) => (
+                            <li key={t.traceId} className="truncate font-mono">
+                              <span className="text-[#D4B477]">{t.enemyDisplayName}</span>{' '}
+                              [{t.personality}] → {t.selectedSkillSlot ?? 'none'}
+                              {t.selectedTargetId ? `(${t.selectedTargetId.slice(-2)})` : ''}{' '}
+                              {t.selectedScore !== null ? `s=${t.selectedScore}` : ''}
+                              {t.fallbackReason ? ` · ${t.fallbackReason}` : ''}
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 

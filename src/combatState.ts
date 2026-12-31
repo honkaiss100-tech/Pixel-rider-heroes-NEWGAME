@@ -49,11 +49,17 @@ import type {
   RiderFormDefinition,
   RiderStats,
 } from './riderDatabase';
-import { getSkillById } from './skillDatabase';
+import {
+  DEFAULT_MAX_SKILL_RESERVATIONS,
+  getSkillById,
+  validateSkillReservations,
+} from './skillDatabase';
 import type {
   SkillDefinition,
+  SkillReservationEntry,
   SkillSlotKey,
   StatusId,
+  TeamFormationSlot,
 } from './skillDatabase';
 import {
   MAX_TEAM_SIZE,
@@ -562,6 +568,14 @@ export interface CombatUnit {
   readonly skills: CombatSkillReferences;
   readonly statusEffects: readonly CombatStatusEffect[];
   readonly assets: CombatAssetReferences;
+  /** Optional Phase 04.6 AI personality profile override (defaults to BALANCED). */
+  readonly aiPersonality?:
+    | 'BALANCED'
+    | 'AGGRESSIVE'
+    | 'DEFENSIVE'
+    | 'SUPPORT'
+    | 'CONTROLLER'
+    | 'BOSS';
   /** True only for temporary development encounter / test fixtures. */
   readonly isTemporaryFixture?: boolean;
 }
@@ -816,6 +830,27 @@ export interface PendingCounterattackEntry {
   readonly createdAtMs: number;
 }
 
+// =============================================================================
+// PHASE 04.5-A: AUTHORITATIVE BATTLE-LOCAL SKILL COOLDOWN TYPES
+// =============================================================================
+
+export interface SkillCooldownEntry {
+  readonly battleUnitId: string;
+  readonly skillId: string;
+  readonly skillSlot: SkillSlotKey;
+  /** Authoritative simulation timestamp (ms) when the skill becomes ready again. */
+  readonly readyAtSimulationMs: number;
+  /** Total duration (ms) of the active/initial cooldown cycle for progress calculation. */
+  readonly totalDurationMs: number;
+  /** Authoritative simulation timestamp (ms) when this cooldown cycle began. */
+  readonly startedAtSimulationMs: number;
+}
+
+/** Nested immutable map keyed strictly by battleUnitId -> skillId. */
+export type SkillCooldownStateMap = Readonly<
+  Record<string, Readonly<Record<string, SkillCooldownEntry>>>
+>;
+
 export interface CombatEventRecord {
   readonly eventId: string;
   readonly sessionId?: string;
@@ -920,6 +955,12 @@ export interface CombatSession {
       }
     >
   >;
+  /** Phase 04.5-A authoritative battle-local skill cooldown state keyed by battleUnitId -> skillId. */
+  readonly skillCooldowns?: SkillCooldownStateMap;
+  /** Phase 04.5-B authoritative battle-local FIFO skill reservation queue (max 3). */
+  readonly skillReservations?: readonly SkillReservationEntry[];
+  /** Authoritative max reservation capacity for this battle session (default: 3). */
+  readonly maxSkillReservations?: number;
   readonly playerUnits: readonly CombatUnit[];
   readonly enemyUnits: readonly CombatUnit[];
   readonly events: readonly CombatEventRecord[];
@@ -973,6 +1014,14 @@ export interface EnemyEncounterDefinition {
   readonly portraitAsset: string | null;
   readonly silhouetteVariant: 'front' | 'upper' | 'lower';
   readonly accentColor: string;
+  /** Optional Phase 04.6 AI personality profile override (defaults to BALANCED). */
+  readonly aiPersonality?:
+    | 'BALANCED'
+    | 'AGGRESSIVE'
+    | 'DEFENSIVE'
+    | 'SUPPORT'
+    | 'CONTROLLER'
+    | 'BOSS';
   readonly isTemporaryFixture: true;
 }
 
@@ -1714,11 +1763,137 @@ export function abortCombatSession(session: CombatSession): CombatSession {
     phase: 'disposed',
     isPaused: true,
     activeAction: null,
+    skillCooldowns: {},
+    skillReservations: [],
     actionController: {
       currentAction: null,
       isActionLocked: false,
     },
   };
+}
+
+/**
+ * Pure helper converting authored cooldown seconds into exact integer simulation ms.
+ * Returns 0 when null, undefined, non-finite, or <= 0.
+ */
+export function normalizeCooldownSecondsToMs(
+  seconds: number | null | undefined
+): number {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    return 0;
+  }
+  return Math.round(seconds * 1000);
+}
+
+/**
+ * Initializes authoritative battle-local skill cooldown state for a fresh CombatSession.
+ * Strictly reads existing `initialCooldownSeconds` without mutating skill definitions
+ * or save data. Passive internal cooldowns remain owned by `passiveStates`.
+ */
+export function initializeSessionSkillCooldowns(
+  playerUnits: readonly CombatUnit[],
+  enemyUnits: readonly CombatUnit[],
+  simulationTimeMs = 0
+): SkillCooldownStateMap {
+  const baseMs = Number.isFinite(simulationTimeMs) && simulationTimeMs >= 0 ? simulationTimeMs : 0;
+  const result: Record<string, Record<string, SkillCooldownEntry>> = {};
+
+  for (const unit of [...playerUnits, ...enemyUnits]) {
+    for (const slot of ['activeSkill', 'ultimateSkill'] as const) {
+      const slotRef = unit.skills[slot];
+      if (!slotRef?.available || !slotRef.skillId) continue;
+      const skillDef =
+        unit.resolvedSkillData?.[slot]?.originalSkill ?? slotRef.definition ?? null;
+      if (!skillDef || skillDef.skillType === 'PASSIVE_SKILL' || skillDef.skillType === 'BASIC_ATTACK') {
+        continue;
+      }
+      const initMs = normalizeCooldownSecondsToMs(skillDef.initialCooldownSeconds);
+      if (initMs <= 0) continue;
+      if (!result[unit.battleUnitId]) {
+        result[unit.battleUnitId] = {};
+      }
+      result[unit.battleUnitId][slotRef.skillId] = {
+        battleUnitId: unit.battleUnitId,
+        skillId: slotRef.skillId,
+        skillSlot: slot,
+        readyAtSimulationMs: baseMs + initMs,
+        totalDurationMs: initMs,
+        startedAtSimulationMs: baseMs,
+      };
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Pure helper validating reservation entries against a CombatSession's deployed
+ * player units, form/resolved skill IDs, ownership, Active/Ultimate-only rule,
+ * duplicate prevention, and max reservation capacity.
+ * Strictly reuses `validateSkillReservations` from `skillDatabase.ts`.
+ */
+export function buildReservationValidationContext(
+  playerUnits: readonly CombatUnit[]
+): {
+  readonly teamSlots: TeamFormationSlot[];
+  readonly allowedSkillIdsBySlot: Record<string, ReadonlySet<string>>;
+  readonly skillsById: Record<string, SkillDefinition>;
+} {
+  const teamSlots: TeamFormationSlot[] = [];
+  const allowedSkillIdsBySlot: Record<string, ReadonlySet<string>> = {};
+  const skillsById: Record<string, SkillDefinition> = {};
+
+  for (const unit of playerUnits) {
+    teamSlots.push({
+      teamSlotId: unit.slotId,
+      riderId: unit.riderId,
+      formId: unit.formId ?? null,
+    });
+    const allowed = new Set<string>();
+    for (const slot of ['basicAttack', 'activeSkill', 'ultimateSkill', 'passiveSkill'] as const) {
+      const slotRef = unit.skills[slot];
+      const def = unit.resolvedSkillData?.[slot]?.originalSkill ?? slotRef?.definition ?? null;
+      const skillId = slotRef?.skillId ?? def?.skillId ?? null;
+      if (slotRef?.available && skillId && def) {
+        allowed.add(skillId);
+        skillsById[skillId] = def;
+      }
+    }
+    allowedSkillIdsBySlot[unit.slotId] = allowed;
+  }
+
+  return { teamSlots, allowedSkillIdsBySlot, skillsById };
+}
+
+export function validateReservationsForUnits(
+  playerUnits: readonly CombatUnit[],
+  entries: readonly SkillReservationEntry[],
+  maxReservations: number = DEFAULT_MAX_SKILL_RESERVATIONS
+): {
+  readonly valid: boolean;
+  readonly sanitized: SkillReservationEntry[];
+  readonly errors: string[];
+} {
+  const safeMax =
+    typeof maxReservations === 'number' && Number.isFinite(maxReservations) && maxReservations >= 0
+      ? Math.floor(maxReservations)
+      : DEFAULT_MAX_SKILL_RESERVATIONS;
+  const ctx = buildReservationValidationContext(playerUnits);
+  // Also preserve lookup of known global skills in case an invalid entry references a Basic/Passive
+  const mergedSkillsById: Record<string, SkillDefinition> = { ...ctx.skillsById };
+  for (const entry of entries) {
+    if (entry?.skillId && !mergedSkillsById[entry.skillId]) {
+      const globalDef = getSkillById(entry.skillId);
+      if (globalDef) mergedSkillsById[entry.skillId] = globalDef;
+    }
+  }
+  return validateSkillReservations(
+    entries,
+    ctx.teamSlots,
+    safeMax,
+    mergedSkillsById,
+    ctx.allowedSkillIdsBySlot
+  );
 }
 
 // =============================================================================
@@ -1813,6 +1988,10 @@ export interface InitializeCombatSessionOptions {
   targetingSeed?: number;
   /** Optional inventory snapshot for resolving standard Equipment stats & sets when snapshot omits resolvedStats. */
   inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
+  /** Phase 04.5-B optional pre-battle reservation entries imported & validated at battle entry. */
+  initialReservations?: readonly SkillReservationEntry[];
+  /** Phase 04.5-B optional max reservation capacity override (defaults to DEFAULT_MAX_SKILL_RESERVATIONS = 3). */
+  maxSkillReservations?: number;
 }
 
 const VALID_PLAYER_SLOTS = new Set<string>(TEAM_POSITIONS);
@@ -2423,6 +2602,7 @@ export function initializeCombatSessionFromSnapshot(
           silhouetteVariant: enemy.silhouetteVariant,
           accentColor: enemy.accentColor,
         },
+        aiPersonality: enemy.aiPersonality,
         isTemporaryFixture: enemy.isTemporaryFixture,
       });
     });
@@ -2442,6 +2622,21 @@ export function initializeCombatSessionFromSnapshot(
     options?.targetingSeed !== undefined
       ? normalizeSeed(options.targetingSeed)
       : deriveSessionTargetingSeed(sessionId);
+
+  const maxSkillReservations =
+    typeof options?.maxSkillReservations === 'number' &&
+    Number.isFinite(options.maxSkillReservations) &&
+    options.maxSkillReservations >= 0
+      ? Math.floor(options.maxSkillReservations)
+      : DEFAULT_MAX_SKILL_RESERVATIONS;
+  const initialReservations =
+    options?.initialReservations && options.initialReservations.length > 0
+      ? validateReservationsForUnits(
+          playerUnits,
+          options.initialReservations,
+          maxSkillReservations
+        ).sanitized
+      : [];
 
   return {
     sessionId,
@@ -2485,6 +2680,9 @@ export function initializeCombatSessionFromSnapshot(
     passiveChainMaxDepth: 8,
     passiveChainMaxEvents: 32,
     equipmentLifestealAccumulators: {},
+    skillCooldowns: initializeSessionSkillCooldowns(playerUnits, enemyUnits, 0),
+    skillReservations: initialReservations,
+    maxSkillReservations,
     playerUnits,
     enemyUnits,
     events: [],

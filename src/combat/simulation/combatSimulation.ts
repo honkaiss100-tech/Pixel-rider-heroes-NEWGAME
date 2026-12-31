@@ -96,8 +96,10 @@ import {
 } from '../skills/passiveEngine';
 import {
   applyResolvedParametersToSkill,
+  cleanupInvalidSkillReservations,
   clearEquipmentLifestealAccumulators,
   combineEquipmentDefensePenetration,
+  evaluateAndExecuteNextReservedSkill,
   recordEligibleLifestealDamage,
   resolveNextScheduledSkillHit,
   resolvePostActionEquipmentLifesteal,
@@ -728,6 +730,8 @@ export function disposeCombatSession(session: CombatSession): CombatSession {
     status: cleaned.battleOutcome ? cleaned.status : 'ABORTED',
     isPaused: true,
     activeAction: null,
+    skillCooldowns: {},
+    skillReservations: [],
     actionController: {
       currentAction: null,
       isActionLocked: false,
@@ -1978,14 +1982,39 @@ export function stepCombatSimulation(
       }
     }
 
-    // 4. If global Action Lock is free, schedule next READY unit immediately
+    // 3b. Remove permanently invalid reservations immediately (e.g. defeated casters)
+    // so they are never restored on revival, even if an active action or counterattack exists.
+    if ((next.skillReservations?.length ?? 0) > 0) {
+      const cleanupRes = cleanupInvalidSkillReservations(next, options);
+      if (cleanupRes.removed.length > 0 || cleanupRes.session !== next) {
+        next = cleanupRes.session;
+        if (cleanupRes.removed.length > 0) {
+          progressed = true;
+        }
+      }
+    }
+
+    // 4. If global Action Lock is free, schedule next action strictly in order:
+    //    (a) Mandatory pending counterattacks (handled in tryScheduleNextAction)
+    //    (b) First valid reserved skill (strict FIFO — never skips ahead)
+    //    (c) Optional driver hook (Auto Battle / Enemy AI)
+    //    (d) Normal SPD-based basic attack fallback
     if (
       next.phase === 'running' &&
       next.battleOutcome === null &&
       !next.actionController.isActionLocked &&
       !next.activeAction
     ) {
+      if ((next.pendingCounterattacks?.length ?? 0) === 0) {
+        const resEval = evaluateAndExecuteNextReservedSkill(next, emitted, options);
+        next = resEval.session;
+        if (resEval.executed || resEval.removedInvalid.length > 0) {
+          progressed = true;
+        }
+      }
       if (
+        !next.actionController.isActionLocked &&
+        !next.activeAction &&
         (next.pendingCounterattacks?.length ?? 0) === 0 &&
         options?.beforeScheduleNextAction
       ) {
@@ -2016,6 +2045,7 @@ export function stepCombatSimulation(
     next.battleOutcome !== session.battleOutcome ||
     next.activeAction?.phase !== session.activeAction?.phase ||
     next.activeAction?.actionId !== session.activeAction?.actionId ||
+    (next.skillReservations?.length ?? 0) !== (session.skillReservations?.length ?? 0) ||
     emitted.some(
       (e) =>
         e.type === 'DAMAGE_APPLIED' ||

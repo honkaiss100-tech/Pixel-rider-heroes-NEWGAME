@@ -4,8 +4,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toggleSkillReservation } from './skillDatabase';
-import type { SkillDefinition, SkillReservationEntry } from './skillDatabase';
+import type { SkillDefinition } from './skillDatabase';
+import { selectBattleHudSnapshot, selectSkillReservations } from './combat/skills';
+import type { BattleHudSnapshot } from './combat/skills';
 import {
   BURNING_CHURCH_STAGE,
   BATTLE_CHARACTER_SCALE_POLICY,
@@ -156,7 +157,6 @@ export default function BattleScreen({
 
   const [viewport, setViewport] = useState<ViewportSize>(readViewportSize);
   const [autoBattle, setAutoBattle] = useState(false);
-  const [reservations, setReservations] = useState<SkillReservationEntry[]>([]);
   const [selectedSkillKey, setSelectedSkillKey] = useState<string | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<SkillDefinition | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -168,7 +168,10 @@ export default function BattleScreen({
     return params.get('debug') === '1';
   });
   const [kuugaProtoEnabled, setKuugaProtoEnabled] = useState<boolean>(true);
-  const [skillCooldowns, setSkillCooldowns] = useState<Record<string, number>>({});
+  const [battleHud, setBattleHud] = useState<BattleHudSnapshot>(() =>
+    selectBattleHudSnapshot(initialBundle.session)
+  );
+  const hudSignatureRef = useRef<string>(battleHud.hudSignature);
   const [stageResultNotice, setStageResultNotice] = useState<string | null>(null);
   const [unitPassiveAuras, setUnitPassiveAuras] = useState<
     Record<string, { key: string; label: string; stacks: number; maxStacks: number }>
@@ -190,14 +193,28 @@ export default function BattleScreen({
   const finishCleanupTimerRef = useRef<number | null>(null);
   const passiveAuraTimersRef = useRef<Map<string, number>>(new Map());
 
+  const cutsceneHoldOwnerRef = useRef<string | null>(null);
+
+  const releaseCutsceneHold = useCallback((token?: string) => {
+    const activeToken = token ?? cutsceneHoldOwnerRef.current ?? undefined;
+    if (!token || cutsceneHoldOwnerRef.current === token) {
+      cutsceneHoldOwnerRef.current = null;
+    }
+    driverRef.current?.setPresentationHold(false, activeToken);
+  }, []);
+
   const cutsceneCtrl = useSkillCutsceneController({
     externalPaused: combatSession.isPaused,
     externalSpeed: combatSession.battleSpeed,
-    onCutsceneComplete: () => {
-      driverRef.current?.setPresentationHold(false);
+    onCutsceneComplete: (state) => {
+      const driver = driverRef.current;
+      const token = driver ? `${driver.getSessionId()}:${state.actionId}` : undefined;
+      releaseCutsceneHold(token);
     },
-    onCutsceneCancel: () => {
-      driverRef.current?.setPresentationHold(false);
+    onCutsceneCancel: (state) => {
+      const driver = driverRef.current;
+      const token = state && driver ? `${driver.getSessionId()}:${state.actionId}` : undefined;
+      releaseCutsceneHold(token);
     },
   });
   const cutsceneCtrlRef = useRef(cutsceneCtrl);
@@ -207,13 +224,14 @@ export default function BattleScreen({
   useEffect(() => {
     const freshSession = initialBundle.session;
     setCombatSession(freshSession);
-    setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
     setNotice(null);
     setFloatingTexts([]);
     setUnitPassiveAuras({});
-    setSkillCooldowns({});
+    const initialHud = selectBattleHudSnapshot(freshSession);
+    hudSignatureRef.current = initialHud.hudSignature;
+    setBattleHud(initialHud);
     setStageResultNotice(null);
     cutsceneCtrlRef.current.clear();
     seenDamageEventIdsRef.current = new Set();
@@ -233,60 +251,30 @@ export default function BattleScreen({
     }
 
     const driver = new CombatSimulationDriver(freshSession);
-    driver.setSkillReservations([]);
     driver.setAutoBattle(autoBattleRef.current);
-    driver.setSkillCallbacks({
-      onReservationConsumed: (entry) => {
-        setReservations((prev) => {
-          const filtered = prev.filter(
-            (item) =>
-              !(
-                item.teamSlotId === entry.teamSlotId &&
-                item.skillId === entry.skillId &&
-                item.reservationOrder === entry.reservationOrder
-              )
-          );
-          if (filtered.length === prev.length) return prev;
-          return filtered.map((item, idx) => ({ ...item, reservationOrder: idx + 1 }));
-        });
-      },
-      onSkillNotice: (message) => {
-        setNotice(message);
-      },
-    });
+    cutsceneHoldOwnerRef.current = null;
     driverRef.current = driver;
     setActiveDriver(driver);
 
-    const syncCooldownsIfChanged = () => {
-      const next = driver.getAllSkillCooldowns();
-      setSkillCooldowns((prev) => {
-        const nextKeys = Object.keys(next);
-        const prevKeys = Object.keys(prev);
-        if (nextKeys.length === 0 && prevKeys.length === 0) return prev;
-        let changed = nextKeys.length !== prevKeys.length;
-        if (!changed) {
-          for (const key of nextKeys) {
-            if (Math.ceil(prev[key] ?? 0) !== Math.ceil(next[key] ?? 0)) {
-              changed = true;
-              break;
-            }
-          }
-        }
-        return changed ? { ...next } : prev;
-      });
+    const syncHudIfChanged = (candidateSession: CombatSession) => {
+      const nextHud = selectBattleHudSnapshot(candidateSession);
+      if (nextHud.hudSignature !== hudSignatureRef.current) {
+        hudSignatureRef.current = nextHud.hudSignature;
+        setBattleHud(nextHud);
+      }
     };
 
     // Subscribe ONLY to meaningful combat events/lifecycle/controls for Battlefield rerenders.
-    // Tick notifications are used solely to prune expired floating combat text and update
-    // rounded cooldown displays without rerendering unless values actually change.
+    // Tick notifications only update the HUD snapshot when visible ceiling seconds, progress
+    // buckets, or state actually change — zero per-frame React churn and zero parallel timers.
     const unsubscribe = driver.subscribe((nextSession, reason) => {
       if (driverRef.current !== driver) return;
 
       if (reason === 'meaningful' || reason === 'lifecycle' || reason === 'control') {
         setCombatSession(nextSession);
-        syncCooldownsIfChanged();
+        syncHudIfChanged(nextSession);
       } else if (reason === 'tick') {
-        syncCooldownsIfChanged();
+        syncHudIfChanged(nextSession);
       }
 
       if (
@@ -310,7 +298,8 @@ export default function BattleScreen({
         reason === 'meaningful' &&
         nextSession.phase === 'running' &&
         nextSession.activeAction &&
-        nextSession.activeAction.phase === 'windup'
+        (nextSession.activeAction.phase === 'windup' ||
+          nextSession.activeAction.phase === 'hit')
       ) {
         const act = nextSession.activeAction;
         if (!seenCutsceneActionIdsRef.current.has(act.actionId)) {
@@ -327,17 +316,25 @@ export default function BattleScreen({
               const enemyMeta = target
                 ? PROTOTYPE_ENEMY_PLACEHOLDERS.find((e) => e.slotId === target.slotId)
                 : undefined;
-              driver.setPresentationHold(true);
-              cutsceneCtrlRef.current.start({
-                sequence: seq,
-                actionId: act.actionId,
-                targetLabel: target?.displayName ?? enemyMeta?.displayLabel ?? 'Enemy',
-                targetAccentColor:
-                  target?.assets.accentColor ?? enemyMeta?.accentColor ?? '#D74444',
-                targetVariant:
-                  target?.assets.silhouetteVariant ?? enemyMeta?.silhouetteVariant ?? 'front',
-                initialSpeed: nextSession.battleSpeed,
-              });
+              const holdToken = `${driver.getSessionId()}:${act.actionId}`;
+              cutsceneHoldOwnerRef.current = holdToken;
+              driver.setPresentationHold(true, holdToken);
+              try {
+                cutsceneCtrlRef.current.start({
+                  sequence: seq,
+                  actionId: act.actionId,
+                  targetLabel: target?.displayName ?? enemyMeta?.displayLabel ?? 'Enemy',
+                  targetAccentColor:
+                    target?.assets.accentColor ?? enemyMeta?.accentColor ?? '#D74444',
+                  targetVariant:
+                    target?.assets.silhouetteVariant ?? enemyMeta?.silhouetteVariant ?? 'front',
+                  initialSpeed: nextSession.battleSpeed,
+                  onComplete: () => releaseCutsceneHold(holdToken),
+                  onCancel: () => releaseCutsceneHold(holdToken),
+                });
+              } catch {
+                releaseCutsceneHold(holdToken);
+              }
             }
           }
         }
@@ -636,6 +633,7 @@ export default function BattleScreen({
                 );
                 const timerId = window.setTimeout(() => {
                   passiveAuraTimersRef.current.delete(targetId);
+                  if (driverRef.current !== driver) return;
                   setUnitPassiveAuras((prev) => {
                     if (prev[targetId]?.key !== evt.eventId) return prev;
                     const copy = { ...prev };
@@ -787,33 +785,20 @@ export default function BattleScreen({
       passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       passiveAuraTimersRef.current.clear();
       cutsceneCtrlRef.current.clear();
+      cutsceneHoldOwnerRef.current = null;
       driver.setPresentationHold(false);
       if (driverRef.current === driver) {
         driverRef.current = null;
       }
       driver.dispose();
     };
-  }, [initialBundle]);
+  }, [initialBundle, releaseCutsceneHold]);
 
-  // Clear pending reservations when a player unit becomes defeated
-  useEffect(() => {
-    const defeatedSlotIds = new Set<string>(
-      combatSession.playerUnits
-        .filter((u) => !isUnitEligibleForAction(u))
-        .map((u) => u.slotId)
-    );
-    if (defeatedSlotIds.size === 0) return;
-
-    setReservations((prev) => {
-      const filtered = prev.filter((entry) => !defeatedSlotIds.has(entry.teamSlotId));
-      if (filtered.length === prev.length) return prev;
-      return filtered.map((entry, idx) => ({ ...entry, reservationOrder: idx + 1 }));
-    });
-  }, [combatSession.playerUnits]);
-
-  useEffect(() => {
-    driverRef.current?.setSkillReservations(reservations);
-  }, [reservations]);
+  // Authoritative read-only reservation queue derived directly from CombatSession
+  const reservations = useMemo(
+    () => selectSkillReservations(combatSession),
+    [combatSession]
+  );
 
   useEffect(() => {
     driverRef.current?.setAutoBattle(autoBattle);
@@ -866,9 +851,33 @@ export default function BattleScreen({
   );
 
   const handleToggleReserve = useCallback(
-    (teamSlotId: string, riderId: string, skill: SkillDefinition) => {
-      const unit = combatSession.playerUnits.find((u) => u.slotId === teamSlotId);
-      if (unit && !isUnitEligibleForAction(unit)) {
+    (teamSlotId: string, battleUnitId: string, riderId: string, skill: SkillDefinition) => {
+      const driver = driverRef.current;
+      if (!driver) return;
+
+      const currentSession = driver.getSession();
+      if (
+        currentSession.phase !== 'running' ||
+        currentSession.battleOutcome !== null ||
+        currentSession.status === 'ERROR' ||
+        currentSession.status === 'ABORTED'
+      ) {
+        return;
+      }
+
+      const unit = currentSession.playerUnits.find(
+        (u) => u.battleUnitId === battleUnitId && u.slotId === teamSlotId
+      );
+      if (!unit || !isUnitEligibleForAction(unit)) {
+        return;
+      }
+
+      // Never allow cancelling or toggling an actively executing skill through pending controls.
+      if (
+        currentSession.activeAction &&
+        currentSession.activeAction.actorBattleUnitId === unit.battleUnitId &&
+        currentSession.activeAction.skillId === skill.skillId
+      ) {
         return;
       }
 
@@ -876,31 +885,52 @@ export default function BattleScreen({
       setSelectedSkillKey(key);
       setNotice(null);
 
-      const result = toggleSkillReservation(
-        reservations,
-        { teamSlotId, riderId, skillId: skill.skillId },
-        deployedTeamSlots,
-        BURNING_CHURCH_STAGE.maxReservations
-      );
+      const result = driver.toggleReservation({
+        teamSlotId,
+        riderId,
+        skillId: skill.skillId,
+      });
 
-      if (result.status === 'ADDED' || result.status === 'REMOVED') {
-        setReservations(result.next);
-        if (result.status === 'REMOVED') {
-          setSelectedSkillKey(null);
-        }
-      } else if (result.reason) {
+      if (result.status === 'REMOVED') {
+        setSelectedSkillKey(null);
+      } else if (!result.ok && result.reason) {
+        const maxRes =
+          currentSession.maxSkillReservations ?? BURNING_CHURCH_STAGE.maxReservations;
         setNotice(
           result.status === 'LIMIT_REACHED'
-            ? `MAX ${BURNING_CHURCH_STAGE.maxReservations}`
+            ? `MAX ${maxRes}`
             : result.reason
         );
       }
     },
-    [combatSession.playerUnits, deployedTeamSlots, reservations]
+    []
+  );
+
+  const handleCancelReservation = useCallback(
+    (teamSlotId: string, skillId: string, reservationOrder: number) => {
+      const driver = driverRef.current;
+      if (!driver) return;
+      const currentSession = driver.getSession();
+      if (currentSession.phase !== 'running' || currentSession.battleOutcome !== null) {
+        return;
+      }
+      setNotice(null);
+      const res = driver.cancelReservation({ teamSlotId, skillId, reservationOrder });
+      if (res.status === 'REMOVED') {
+        setSelectedSkillKey((prev) => (prev === `${teamSlotId}:${skillId}` ? null : prev));
+      }
+    },
+    []
   );
 
   const handleResetReservations = useCallback(() => {
-    setReservations([]);
+    const driver = driverRef.current;
+    if (!driver) return;
+    const currentSession = driver.getSession();
+    if (currentSession.phase !== 'running' || currentSession.battleOutcome !== null) {
+      return;
+    }
+    driver.resetReservations();
     setSelectedSkillKey(null);
     setNotice(null);
   }, []);
@@ -931,15 +961,33 @@ export default function BattleScreen({
 
   const handlePreviewKuugaCutIn = useCallback(() => {
     if (!import.meta.env.DEV) return;
-    driverRef.current?.setPresentationHold(true);
-    cutsceneCtrlRef.current.start({
-      sequence: KUUGA_SKILL_ANIMATION_CONFIG.sequences.ultimateSkill,
-      targetLabel: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy',
-      targetAccentColor: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.accentColor ?? '#D74444',
-      targetVariant: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.silhouetteVariant ?? 'front',
-      initialSpeed: combatSession.battleSpeed,
-    });
-  }, [combatSession.battleSpeed]);
+    if (cutsceneCtrlRef.current.active) return;
+    const driver = driverRef.current;
+    const previewSpeed = driver?.getSession().battleSpeed ?? combatSession.battleSpeed;
+    const canHold =
+      Boolean(driver) &&
+      driver!.getSession().phase === 'running' &&
+      driver!.getSession().battleOutcome === null;
+    const holdToken = canHold ? `${driver!.getSessionId()}:dev_preview` : undefined;
+    if (holdToken && driver) {
+      cutsceneHoldOwnerRef.current = holdToken;
+      driver.setPresentationHold(true, holdToken);
+    }
+    try {
+      cutsceneCtrlRef.current.start({
+        sequence: KUUGA_SKILL_ANIMATION_CONFIG.sequences.ultimateSkill,
+        actionId: 'dev_preview',
+        targetLabel: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy',
+        targetAccentColor: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.accentColor ?? '#D74444',
+        targetVariant: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.silhouetteVariant ?? 'front',
+        initialSpeed: previewSpeed,
+        onComplete: holdToken ? () => releaseCutsceneHold(holdToken) : undefined,
+        onCancel: holdToken ? () => releaseCutsceneHold(holdToken) : undefined,
+      });
+    } catch {
+      if (holdToken) releaseCutsceneHold(holdToken);
+    }
+  }, [combatSession.battleSpeed, releaseCutsceneHold]);
 
   const handleExitBattle = useCallback(() => {
     if (finishCleanupTimerRef.current !== null) {
@@ -949,6 +997,7 @@ export default function BattleScreen({
     passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
     passiveAuraTimersRef.current.clear();
     cutsceneCtrlRef.current.clear();
+    cutsceneHoldOwnerRef.current = null;
     const driver = driverRef.current;
     if (driver) {
       driver.setPresentationHold(false);
@@ -959,7 +1008,6 @@ export default function BattleScreen({
     setUnitPassiveAuras({});
     seenDamageEventIdsRef.current.clear();
     seenCutsceneActionIdsRef.current.clear();
-    setReservations([]);
     setSelectedSkillKey(null);
     setInspectedSkill(null);
     setNotice(null);
@@ -1095,6 +1143,18 @@ export default function BattleScreen({
           stageName={combatSession.stageName}
           waveCurrent={combatSession.waveCurrent}
           waveTotal={combatSession.waveTotal}
+          battleStateLabel={battleHud.battleStateLabel}
+          activeActionLabel={
+            battleHud.activeCasterName && battleHud.activeSkillName
+              ? `${battleHud.activeCasterName.replace(/^Kamen Rider\s+/i, '')} · ${battleHud.activeSkillName}`
+              : null
+          }
+          livingCounts={{
+            alliesAlive: battleHud.livingAlliesCount,
+            alliesTotal: battleHud.totalAlliesCount,
+            enemiesAlive: battleHud.livingEnemiesCount,
+            enemiesTotal: battleHud.totalEnemiesCount,
+          }}
           onPause={() => handleSetPaused(true)}
         />
       )}
@@ -1122,18 +1182,19 @@ export default function BattleScreen({
         </div>
       )}
 
-      {/* Bottom-Right Approved Compact 7K Battle Control (hidden during cinematics) */}
+      {/* Bottom-Right Authoritative 7K Battle Control & Live 3-Slot FIFO Action Queue */}
       {!hideHudForCutscene && (
         <BattleControl
           teamSlots={deployedTeamSlots}
           playerUnits={combatSession.playerUnits}
+          battleHud={battleHud}
           reservations={reservations}
-          maxReservations={BURNING_CHURCH_STAGE.maxReservations}
+          maxReservations={combatSession.maxSkillReservations ?? BURNING_CHURCH_STAGE.maxReservations}
           selectedSkillKey={selectedSkillKey}
           notice={notice}
           isBattleFinished={combatSession.phase === 'finished'}
-          skillCooldownsByUnitSlot={skillCooldowns}
           onToggleReserve={handleToggleReserve}
+          onCancelReservation={handleCancelReservation}
           onResetReservations={handleResetReservations}
           onInspectSkill={handleInspectSkill}
         />

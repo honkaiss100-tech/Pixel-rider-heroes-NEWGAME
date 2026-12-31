@@ -31,12 +31,15 @@ export type BattleFormationRole = 'FRONT' | 'REAR_UPPER' | 'REAR_LOWER';
 export type BattleSpeedMode = 1 | 2;
 
 export type BattleSkillVisualState =
-  | 'available'
-  | 'selected'
-  | 'reserved'
+  | 'ready'
   | 'cooldown'
+  | 'reserved'
+  | 'waiting'
+  | 'executing'
   | 'disabled'
-  | 'unavailable';
+  | 'unavailable'
+  | 'available'
+  | 'selected';
 
 /**
  * Rendered background image rect in viewport pixels so every floor anchor

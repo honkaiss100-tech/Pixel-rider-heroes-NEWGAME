@@ -34,6 +34,8 @@ import {
   getUnitShieldInstances,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
+  normalizeCooldownSecondsToMs,
+  validateReservationsForUnits,
 } from '../../combatState';
 import type {
   ActiveCombatAction,
@@ -42,10 +44,18 @@ import type {
   CombatEventType,
   CombatSession,
   CombatUnit,
+  SkillCooldownEntry,
+  SkillCooldownStateMap,
   SkillDamagePattern,
   SkillExecutionState,
   SkillStepTargetMode,
 } from '../../combatState';
+import {
+  DEFAULT_MAX_SKILL_RESERVATIONS,
+  isSkillReservableType,
+  normalizeReservationOrders,
+} from '../../skillDatabase';
+import type { SkillReservationEntry } from '../../skillDatabase';
 import { resolveSkill } from '../../progression/skillResolver';
 import type { ResolvedSkillData } from '../../progression/skillResolver';
 import type {
@@ -121,6 +131,7 @@ export type SkillExecutionRejectionCode =
   | 'INVALID_SKILL_SLOT'
   | 'PASSIVE_DEFERRED'
   | 'SKILL_NOT_OWNED_OR_MISSING'
+  | 'ON_COOLDOWN'
   | 'UNSUPPORTED_EFFECTS'
   | 'INVALID_TARGET'
   | 'TARGET_INELIGIBLE'
@@ -166,12 +177,51 @@ export interface SkillExecutionEligibilityReport {
   readonly skillType: ResolvedSkillData['skillType'] | null;
   readonly damagePattern: SkillDamagePattern | null;
   readonly cooldownSecondsMetadata: number | null;
+  /** Phase 04.5-A remaining cooldown (ms) derived strictly from CombatSession clock. */
+  readonly remainingCooldownMs?: number;
+  /** Phase 04.5-A simulation timestamp (ms) when this skill becomes ready again. */
+  readonly readyAtSimulationMs?: number | null;
   readonly requiredCategories: readonly SkillEffectCategory[];
   readonly unsupportedCategories: readonly SkillEffectCategory[];
   readonly rejectionCode: SkillExecutionRejectionCode | null;
   readonly rejectionReasons: readonly string[];
   readonly resolvedSkill: ResolvedSkillData | null;
   readonly classification: SkillEffectClassification | null;
+}
+
+// =============================================================================
+// PHASE 04.5-A: READ-ONLY COOLDOWN SNAPSHOT & SELECTOR TYPES
+// =============================================================================
+
+export interface SkillCooldownSnapshot {
+  readonly battleUnitId: string;
+  readonly skillId: string | null;
+  readonly skillSlot: SkillSlotKey;
+  readonly baseCooldownMs: number;
+  readonly initialCooldownMs: number;
+  readonly readyAtSimulationMs: number | null;
+  readonly startedAtSimulationMs: number | null;
+  readonly totalDurationMs: number;
+  readonly remainingCooldownMs: number;
+  readonly displayCooldownSeconds: number;
+  /** Normalized progress from 0 (just entered cooldown) to 1 (fully ready). */
+  readonly cooldownProgress: number;
+  /** Remaining ratio from 1 (just entered cooldown) to 0 (fully ready). */
+  readonly cooldownRemainingRatio: number;
+  readonly isOnCooldown: boolean;
+  readonly isCooldownReady: boolean;
+  /** Full readiness check combining cooldown state with caster/session eligibility. */
+  readonly isReady: boolean;
+  readonly rejectionCode: SkillExecutionRejectionCode | null;
+  readonly rejectionReason: string | null;
+}
+
+export interface PassiveInternalCooldownSnapshot {
+  readonly battleUnitId: string;
+  readonly skillId: string;
+  readonly cooldownUntilMs: number | null;
+  readonly remainingCooldownMs: number;
+  readonly isReady: boolean;
 }
 
 export interface SkillExecutionRequestResult {
@@ -384,6 +434,1639 @@ export function resolveUnitSkillForExecution(
 }
 
 // =============================================================================
+// PHASE 04.5-A: AUTHORITATIVE COOLDOWN HELPERS & READ-ONLY SELECTORS
+// =============================================================================
+
+/**
+ * Pure read-only lookup for a unit's authoritative cooldown entry keyed by
+ * `battleUnitId` and `skillId`. Never mutates session state.
+ */
+export function selectSkillCooldownEntry(
+  session: CombatSession,
+  battleUnitId: string,
+  skillId: string
+): SkillCooldownEntry | null {
+  if (!session?.skillCooldowns || !battleUnitId || !skillId) {
+    return null;
+  }
+  return session.skillCooldowns[battleUnitId]?.[skillId] ?? null;
+}
+
+/**
+ * Pure remaining cooldown calculation strictly driven by the authoritative
+ * simulation clock:
+ *   remainingCooldownMs = max(0, readyAtSimulationMs - simulationTimeMs)
+ */
+export function selectRemainingCooldownMs(
+  session: CombatSession,
+  battleUnitId: string,
+  skillId: string,
+  atSimulationTimeMs?: number
+): number {
+  const entry = selectSkillCooldownEntry(session, battleUnitId, skillId);
+  if (!entry) return 0;
+  const nowSimMs =
+    typeof atSimulationTimeMs === 'number' && Number.isFinite(atSimulationTimeMs)
+      ? atSimulationTimeMs
+      : session.simulationTimeMs;
+  return Math.max(0, entry.readyAtSimulationMs - nowSimMs);
+}
+
+/**
+ * Display cooldown in whole seconds (ceiling so 1ms remaining still shows 1s,
+ * and 0ms shows 0s).
+ */
+export function selectDisplayCooldownSeconds(
+  session: CombatSession,
+  battleUnitId: string,
+  skillId: string,
+  atSimulationTimeMs?: number
+): number {
+  const remainingMs = selectRemainingCooldownMs(
+    session,
+    battleUnitId,
+    skillId,
+    atSimulationTimeMs
+  );
+  return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+}
+
+/**
+ * Normalized cooldown progress in [0, 1], where 0 = just activated and 1 = ready.
+ */
+export function selectCooldownProgress(
+  session: CombatSession,
+  battleUnitId: string,
+  skillId: string,
+  atSimulationTimeMs?: number
+): number {
+  const entry = selectSkillCooldownEntry(session, battleUnitId, skillId);
+  if (!entry || entry.totalDurationMs <= 0) return 1;
+  const remainingMs = selectRemainingCooldownMs(
+    session,
+    battleUnitId,
+    skillId,
+    atSimulationTimeMs
+  );
+  if (remainingMs <= 0) return 1;
+  const elapsedRatio = 1 - remainingMs / entry.totalDurationMs;
+  return Math.min(1, Math.max(0, elapsedRatio));
+}
+
+function getEffectiveSkillDefForCooldown(
+  unit: CombatUnit,
+  skillSlot: SkillSlotKey,
+  override?: ResolvedSkillData
+): { skillId: string | null; skillDef: SkillDefinition | null } {
+  if (override) {
+    return {
+      skillId: override.skillId,
+      skillDef: override.originalSkill,
+    };
+  }
+  const slotRef = unit.skills[skillSlot];
+  const resolved = resolveUnitSkillForExecution(unit, skillSlot);
+  const skillDef =
+    resolved?.originalSkill ??
+    unit.resolvedSkillData?.[skillSlot]?.originalSkill ??
+    slotRef?.definition ??
+    null;
+  const skillId = resolved?.skillId ?? slotRef?.skillId ?? skillDef?.skillId ?? null;
+  return { skillId, skillDef };
+}
+
+/**
+ * Returns a complete read-only cooldown & readiness snapshot for a unit skill slot.
+ * Designed for reuse by Phase 04.5-C battle controls without UI coupling.
+ */
+export function selectSkillCooldownSnapshot(
+  session: CombatSession,
+  battleUnitId: string,
+  skillSlot: SkillSlotKey,
+  options?: Pick<SkillExecutionOptions, 'resolvedSkillOverride'> & {
+    readonly atSimulationTimeMs?: number;
+  }
+): SkillCooldownSnapshot {
+  const unit = session ? getCombatUnitById(session, battleUnitId) : null;
+  if (!unit) {
+    return {
+      battleUnitId,
+      skillId: null,
+      skillSlot,
+      baseCooldownMs: 0,
+      initialCooldownMs: 0,
+      readyAtSimulationMs: null,
+      startedAtSimulationMs: null,
+      totalDurationMs: 0,
+      remainingCooldownMs: 0,
+      displayCooldownSeconds: 0,
+      cooldownProgress: 1,
+      cooldownRemainingRatio: 0,
+      isOnCooldown: false,
+      isCooldownReady: true,
+      isReady: false,
+      rejectionCode: 'INVALID_CASTER',
+      rejectionReason: `Unit "${battleUnitId}" does not exist in session.`,
+    };
+  }
+
+  const { skillId, skillDef } = getEffectiveSkillDefForCooldown(
+    unit,
+    skillSlot,
+    options?.resolvedSkillOverride
+  );
+  const baseCooldownMs =
+    skillDef && skillDef.skillType !== 'PASSIVE_SKILL' && skillDef.skillType !== 'BASIC_ATTACK'
+      ? normalizeCooldownSecondsToMs(skillDef.cooldownSeconds)
+      : 0;
+  const initialCooldownMs =
+    skillDef && skillDef.skillType !== 'PASSIVE_SKILL' && skillDef.skillType !== 'BASIC_ATTACK'
+      ? normalizeCooldownSecondsToMs(skillDef.initialCooldownSeconds)
+      : 0;
+
+  const entry = skillId ? selectSkillCooldownEntry(session, battleUnitId, skillId) : null;
+  const nowSimMs =
+    typeof options?.atSimulationTimeMs === 'number' && Number.isFinite(options.atSimulationTimeMs)
+      ? options.atSimulationTimeMs
+      : session.simulationTimeMs;
+  const remainingCooldownMs = entry
+    ? Math.max(0, entry.readyAtSimulationMs - nowSimMs)
+    : 0;
+  const totalDurationMs = entry?.totalDurationMs ?? baseCooldownMs;
+  const displayCooldownSeconds =
+    remainingCooldownMs > 0 ? Math.ceil(remainingCooldownMs / 1000) : 0;
+  const isOnCooldown = remainingCooldownMs > 0;
+  const isCooldownReady = !isOnCooldown;
+  const cooldownProgress =
+    isCooldownReady || totalDurationMs <= 0
+      ? 1
+      : Math.min(1, Math.max(0, 1 - remainingCooldownMs / totalDurationMs));
+  const cooldownRemainingRatio =
+    isCooldownReady || totalDurationMs <= 0
+      ? 0
+      : Math.min(1, Math.max(0, remainingCooldownMs / totalDurationMs));
+
+  let rejectionCode: SkillExecutionRejectionCode | null = null;
+  let rejectionReason: string | null = null;
+
+  if (session.phase === 'disposed' || session.status === 'ERROR' || session.status === 'ABORTED') {
+    rejectionCode = 'INVALID_SESSION';
+    rejectionReason = 'Combat session is not active.';
+  } else if (session.battleOutcome !== null || session.phase === 'finished') {
+    rejectionCode = 'BATTLE_ENDED';
+    rejectionReason = `Battle has already ended (${session.battleOutcome ?? 'finished'}).`;
+  } else if (session.phase !== 'running') {
+    rejectionCode = 'INVALID_SESSION';
+    rejectionReason = `Combat session is in phase "${session.phase}".`;
+  } else if (session.isPaused) {
+    rejectionCode = 'BATTLE_PAUSED';
+    rejectionReason = 'Battle is paused.';
+  } else if (skillSlot === 'passiveSkill' && !options?.resolvedSkillOverride) {
+    rejectionCode = 'PASSIVE_DEFERRED';
+    rejectionReason = 'Passive skills trigger automatically and cannot be cast manually.';
+  } else if (!skillId || !skillDef) {
+    rejectionCode = 'SKILL_NOT_OWNED_OR_MISSING';
+    rejectionReason = `${unit.displayName} does not have a valid skill in slot "${skillSlot}".`;
+  } else if (!isUnitEligibleForAction(unit)) {
+    rejectionCode = 'CASTER_INELIGIBLE';
+    rejectionReason = `${unit.displayName} is defeated or ineligible to act.`;
+  } else if (isUnitIncapacitatedByCC(unit)) {
+    const ccName = getIncapacitatingCCName(unit) ?? 'CROWD_CONTROL';
+    rejectionCode = 'CASTER_RESTRICTED';
+    rejectionReason = `${unit.displayName} is incapacitated by ${ccName}.`;
+  } else if (
+    (skillSlot === 'activeSkill' || skillSlot === 'ultimateSkill') &&
+    isUnitSilenced(unit)
+  ) {
+    rejectionCode = 'CASTER_SILENCED';
+    rejectionReason = `${unit.displayName} is Silenced.`;
+  } else if (isOnCooldown) {
+    rejectionCode = 'ON_COOLDOWN';
+    rejectionReason = `${skillDef.skillName} is on cooldown (${displayCooldownSeconds}s remaining).`;
+  } else if (session.actionController.isActionLocked || session.activeAction !== null) {
+    rejectionCode = 'ACTION_LOCK_BUSY';
+    rejectionReason = 'Another action is currently executing.';
+  }
+
+  return {
+    battleUnitId,
+    skillId,
+    skillSlot,
+    baseCooldownMs,
+    initialCooldownMs,
+    readyAtSimulationMs: entry?.readyAtSimulationMs ?? null,
+    startedAtSimulationMs: entry?.startedAtSimulationMs ?? null,
+    totalDurationMs,
+    remainingCooldownMs,
+    displayCooldownSeconds,
+    cooldownProgress,
+    cooldownRemainingRatio,
+    isOnCooldown,
+    isCooldownReady,
+    isReady: rejectionCode === null,
+    rejectionCode,
+    rejectionReason,
+  };
+}
+
+/**
+ * Convenience read-only selector returning whether a skill is currently ready to cast.
+ */
+export function selectIsSkillReady(
+  session: CombatSession,
+  battleUnitId: string,
+  skillSlot: SkillSlotKey,
+  options?: Pick<SkillExecutionOptions, 'resolvedSkillOverride'> & {
+    readonly atSimulationTimeMs?: number;
+  }
+): boolean {
+  return selectSkillCooldownSnapshot(session, battleUnitId, skillSlot, options).isReady;
+}
+
+/**
+ * Convenience read-only selector returning the cooldown rejection reason when a skill
+ * is on cooldown (or null when cooldown is ready).
+ */
+export function selectCooldownRejectionReason(
+  session: CombatSession,
+  battleUnitId: string,
+  skillSlot: SkillSlotKey,
+  options?: Pick<SkillExecutionOptions, 'resolvedSkillOverride'> & {
+    readonly atSimulationTimeMs?: number;
+  }
+): string | null {
+  const snap = selectSkillCooldownSnapshot(session, battleUnitId, skillSlot, options);
+  return snap.isOnCooldown ? snap.rejectionReason : null;
+}
+
+/**
+ * Returns read-only cooldown snapshots for all skill slots belonging to a unit.
+ */
+export function selectUnitSkillCooldowns(
+  session: CombatSession,
+  battleUnitId: string,
+  atSimulationTimeMs?: number
+): Readonly<Record<SkillSlotKey, SkillCooldownSnapshot>> {
+  const opts =
+    typeof atSimulationTimeMs === 'number' ? { atSimulationTimeMs } : undefined;
+  return {
+    basicAttack: selectSkillCooldownSnapshot(session, battleUnitId, 'basicAttack', opts),
+    activeSkill: selectSkillCooldownSnapshot(session, battleUnitId, 'activeSkill', opts),
+    ultimateSkill: selectSkillCooldownSnapshot(session, battleUnitId, 'ultimateSkill', opts),
+    passiveSkill: selectSkillCooldownSnapshot(session, battleUnitId, 'passiveSkill', opts),
+  };
+}
+
+/**
+ * Returns all authoritative active cooldown entries currently stored on the session.
+ */
+export function selectAllActiveSkillCooldowns(
+  session: CombatSession,
+  atSimulationTimeMs?: number
+): readonly SkillCooldownEntry[] {
+  const map = session?.skillCooldowns;
+  if (!map) return [];
+  const nowSimMs =
+    typeof atSimulationTimeMs === 'number' && Number.isFinite(atSimulationTimeMs)
+      ? atSimulationTimeMs
+      : session.simulationTimeMs;
+  const entries: SkillCooldownEntry[] = [];
+  for (const unitEntries of Object.values(map)) {
+    for (const entry of Object.values(unitEntries)) {
+      if (entry.readyAtSimulationMs > nowSimMs) {
+        entries.push(entry);
+      }
+    }
+  }
+  return entries;
+}
+
+/**
+ * Returns fractional remaining cooldown seconds keyed by `${battleUnitId}:${skillSlot}`
+ * strictly derived from `session.skillCooldowns` (0-duration/expired entries omitted).
+ */
+export function selectAllSkillCooldownDisplaySeconds(
+  session: CombatSession,
+  atSimulationTimeMs?: number
+): Readonly<Record<string, number>> {
+  const result: Record<string, number> = {};
+  const map = session?.skillCooldowns;
+  if (!map) return result;
+  const nowSimMs =
+    typeof atSimulationTimeMs === 'number' && Number.isFinite(atSimulationTimeMs)
+      ? atSimulationTimeMs
+      : session.simulationTimeMs;
+  for (const unitEntries of Object.values(map)) {
+    for (const entry of Object.values(unitEntries)) {
+      const remMs = entry.readyAtSimulationMs - nowSimMs;
+      if (remMs > 0) {
+        result[`${entry.battleUnitId}:${entry.skillSlot}`] = remMs / 1000;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Read-only view over existing passive `internalCooldownSeconds` state stored in
+ * `session.passiveStates`. Never merges passive internal cooldowns with active skill cooldowns.
+ */
+export function selectPassiveInternalCooldownSnapshot(
+  session: CombatSession,
+  battleUnitId: string,
+  skillId: string,
+  atSimulationTimeMs?: number
+): PassiveInternalCooldownSnapshot {
+  const sub = (session.passiveSubscriptions ?? []).find(
+    (s) => s.ownerBattleUnitId === battleUnitId && s.skillId === skillId
+  );
+  const cooldownUntilMs = sub
+    ? session.passiveStates?.[sub.subscriptionId]?.cooldownUntilMs ?? null
+    : null;
+  const nowSimMs =
+    typeof atSimulationTimeMs === 'number' && Number.isFinite(atSimulationTimeMs)
+      ? atSimulationTimeMs
+      : session.simulationTimeMs;
+  const remainingCooldownMs =
+    cooldownUntilMs !== null ? Math.max(0, cooldownUntilMs - nowSimMs) : 0;
+  return {
+    battleUnitId,
+    skillId,
+    cooldownUntilMs,
+    remainingCooldownMs,
+    isReady: remainingCooldownMs === 0,
+  };
+}
+
+/**
+ * Pure helper returning a new SkillCooldownStateMap with a single cooldown entry written.
+ */
+function commitSkillCooldownEntry(
+  currentMap: SkillCooldownStateMap | undefined,
+  entry: SkillCooldownEntry
+): SkillCooldownStateMap {
+  const prevUnitMap = currentMap?.[entry.battleUnitId] ?? {};
+  return {
+    ...(currentMap ?? {}),
+    [entry.battleUnitId]: {
+      ...prevUnitMap,
+      [entry.skillId]: entry,
+    },
+  };
+}
+
+// =============================================================================
+// PHASE 04.5-B: AUTHORITATIVE SKILL RESERVATION & STRICT FIFO ACTION QUEUE
+// =============================================================================
+
+export type ReservationCommandStatus =
+  | 'ADDED'
+  | 'REMOVED'
+  | 'DUPLICATE'
+  | 'LIMIT_REACHED'
+  | 'NOT_FOUND'
+  | 'INVALID';
+
+export type ReservationExecutionStatus = 'READY' | 'WAITING' | 'INVALID';
+
+export type ReservationWaitingReason =
+  | 'WAITING_FOR_FIFO_ORDER'
+  | 'WAITING_FOR_ACTION_LOCK'
+  | 'WAITING_FOR_COUNTERATTACK'
+  | 'WAITING_FOR_TURN'
+  | 'ON_COOLDOWN'
+  | 'CASTER_RESTRICTED'
+  | 'CASTER_SILENCED'
+  | 'BATTLE_PAUSED'
+  | 'NO_VALID_TARGET'
+  | null;
+
+export interface SkillReservationCandidate {
+  readonly teamSlotId: string;
+  readonly riderId: string;
+  readonly skillId: string;
+}
+
+export interface ReservationCommandResult {
+  readonly ok: boolean;
+  readonly status: ReservationCommandStatus;
+  readonly session: CombatSession;
+  readonly entry?: SkillReservationEntry;
+  readonly removed?: SkillReservationEntry;
+  readonly reason?: string;
+}
+
+export interface ImportPreBattleReservationsResult {
+  readonly session: CombatSession;
+  readonly sanitized: readonly SkillReservationEntry[];
+  readonly rejectedReasons: readonly string[];
+}
+
+export interface RemovedReservationRecord {
+  readonly entry: SkillReservationEntry;
+  readonly reason: string;
+}
+
+export interface ReservationCleanupResult {
+  readonly session: CombatSession;
+  readonly removed: readonly RemovedReservationRecord[];
+}
+
+export interface SkillReservationStatusSnapshot {
+  readonly entry: SkillReservationEntry;
+  readonly reservationOrder: number;
+  readonly battleUnitId: string | null;
+  readonly skillSlot: SkillSlotKey | null;
+  readonly skillName: string | null;
+  readonly isFirstInQueue: boolean;
+  readonly isReady: boolean;
+  readonly executionStatus: ReservationExecutionStatus;
+  readonly waitingReason: ReservationWaitingReason;
+  readonly waitingMessage: string | null;
+  readonly remainingCooldownMs: number;
+  readonly displayCooldownSeconds: number;
+}
+
+export interface SkillReservationQueueSnapshot {
+  readonly reservations: readonly SkillReservationEntry[];
+  readonly items: readonly SkillReservationStatusSnapshot[];
+  readonly maxReservations: number;
+  readonly usedCapacity: number;
+  readonly remainingCapacity: number;
+  readonly isFull: boolean;
+  readonly nextPending: SkillReservationStatusSnapshot | null;
+}
+
+export interface EvaluateReservedSkillResult {
+  readonly session: CombatSession;
+  readonly executed: boolean;
+  readonly consumedEntry: SkillReservationEntry | null;
+  readonly removedInvalid: readonly RemovedReservationRecord[];
+  readonly emittedEvents: readonly CombatEventRecord[];
+  readonly waitingReason: ReservationWaitingReason;
+  readonly rejectionCode: SkillExecutionRejectionCode | null;
+}
+
+const PERMANENT_RESERVATION_REJECTION_CODES = new Set<SkillExecutionRejectionCode>([
+  'INVALID_CASTER',
+  'CASTER_INELIGIBLE',
+  'INVALID_SKILL_SLOT',
+  'PASSIVE_DEFERRED',
+  'SKILL_NOT_OWNED_OR_MISSING',
+  'UNSUPPORTED_EFFECTS',
+]);
+
+function getMaxReservationsForSession(session: CombatSession): number {
+  const raw = session?.maxSkillReservations;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.floor(raw);
+  }
+  return DEFAULT_MAX_SKILL_RESERVATIONS;
+}
+
+function resolveActiveOrUltSlotBySkillId(
+  unit: CombatUnit,
+  skillId: string
+): 'activeSkill' | 'ultimateSkill' | null {
+  for (const slot of ['ultimateSkill', 'activeSkill'] as const) {
+    const ref = unit.skills[slot];
+    const resolvedId =
+      ref?.skillId ??
+      unit.resolvedSkillData?.[slot]?.skillId ??
+      ref?.definition?.skillId ??
+      null;
+    if (ref?.available && resolvedId === skillId) {
+      return slot;
+    }
+  }
+  return null;
+}
+
+function isSessionMutableForReservationCommands(session: CombatSession): boolean {
+  return Boolean(
+    session &&
+      session.status !== 'ERROR' &&
+      session.status !== 'ABORTED' &&
+      session.phase !== 'finished' &&
+      session.phase !== 'disposed' &&
+      session.battleOutcome === null
+  );
+}
+
+/**
+ * Pure read-only selector returning the authoritative pending reservation queue.
+ */
+export function selectSkillReservations(
+  session: CombatSession
+): readonly SkillReservationEntry[] {
+  return session?.skillReservations ?? [];
+}
+
+/**
+ * Pure read-only selector returning remaining reservation capacity (0..max).
+ */
+export function selectRemainingReservationCapacity(
+  session: CombatSession
+): number {
+  const max = getMaxReservationsForSession(session);
+  const used = selectSkillReservations(session).length;
+  return Math.max(0, max - used);
+}
+
+/**
+ * Imports and validates pre-battle reservation entries into battle-local session state.
+ * Never mutates permanent player configs or save data.
+ */
+export function importPreBattleReservations(
+  session: CombatSession,
+  entries: readonly SkillReservationEntry[],
+  maxReservations?: number
+): ImportPreBattleReservationsResult {
+  if (!isSessionMutableForReservationCommands(session)) {
+    return {
+      session,
+      sanitized: selectSkillReservations(session),
+      rejectedReasons: ['Combat session is not active for reservation import.'],
+    };
+  }
+  const safeMax =
+    typeof maxReservations === 'number' && Number.isFinite(maxReservations) && maxReservations >= 0
+      ? Math.floor(maxReservations)
+      : getMaxReservationsForSession(session);
+  const validation = validateReservationsForUnits(session.playerUnits, entries, safeMax);
+  // Also strip defeated casters immediately at import time
+  const livingOnly: SkillReservationEntry[] = [];
+  const rejectedReasons = [...validation.errors];
+  for (const entry of validation.sanitized) {
+    const unit = session.playerUnits.find((u) => u.slotId === entry.teamSlotId);
+    if (!unit || !isUnitEligibleForAction(unit)) {
+      rejectedReasons.push(`Unit in slot "${entry.teamSlotId}" is defeated or ineligible.`);
+      continue;
+    }
+    livingOnly.push(entry);
+  }
+  const normalized = normalizeReservationOrders(livingOnly);
+  return {
+    session: {
+      ...session,
+      skillReservations: normalized,
+      maxSkillReservations: safeMax,
+    },
+    sanitized: normalized,
+    rejectedReasons,
+  };
+}
+
+/**
+ * Authoritative command adding a single Active/Ultimate skill reservation to the
+ * end of the battle-local FIFO queue. Enforces capacity, duplicate prevention,
+ * Rider/Form/skill ownership, and living eligible caster checks.
+ */
+export function addSkillReservation(
+  session: CombatSession,
+  candidate: SkillReservationCandidate
+): ReservationCommandResult {
+  if (!isSessionMutableForReservationCommands(session)) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: 'Cannot modify reservations after battle has ended or been disposed.',
+    };
+  }
+
+  const current = selectSkillReservations(session);
+  const max = getMaxReservationsForSession(session);
+
+  if (
+    current.some(
+      (entry) =>
+        entry.skillId === candidate.skillId ||
+        (entry.teamSlotId === candidate.teamSlotId && entry.skillId === candidate.skillId)
+    )
+  ) {
+    return {
+      ok: false,
+      status: 'DUPLICATE',
+      session,
+      reason: 'This skill is already reserved.',
+    };
+  }
+
+  if (current.length >= max) {
+    return {
+      ok: false,
+      status: 'LIMIT_REACHED',
+      session,
+      reason: `Maximum ${max} skills can be reserved.`,
+    };
+  }
+
+  const unit = session.playerUnits.find((u) => u.slotId === candidate.teamSlotId);
+  if (!unit) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: `No deployed Rider in slot "${candidate.teamSlotId}".`,
+    };
+  }
+  if (unit.riderId !== candidate.riderId) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: `Rider "${candidate.riderId}" does not match slot "${candidate.teamSlotId}".`,
+    };
+  }
+  if (!isUnitEligibleForAction(unit)) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: `${unit.displayName} is defeated and cannot reserve skills.`,
+    };
+  }
+
+  const slot = resolveActiveOrUltSlotBySkillId(unit, candidate.skillId);
+  if (!slot) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: 'Only owned Active and Ultimate skills can be reserved.',
+    };
+  }
+  const skillDef = unit.resolvedSkillData?.[slot]?.originalSkill ?? unit.skills[slot].definition;
+  if (!skillDef || !isSkillReservableType(skillDef.skillType)) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: 'Only Active and Ultimate skills can be reserved.',
+    };
+  }
+
+  const validation = validateReservationsForUnits(
+    session.playerUnits,
+    [
+      ...current,
+      {
+        teamSlotId: candidate.teamSlotId,
+        riderId: candidate.riderId,
+        skillId: candidate.skillId,
+        reservationOrder: current.length + 1,
+      },
+    ],
+    max
+  );
+  if (!validation.valid) {
+    return {
+      ok: false,
+      status: 'INVALID',
+      session,
+      reason: validation.errors[0] ?? 'Invalid reservation.',
+    };
+  }
+
+  const addedEntry = validation.sanitized[validation.sanitized.length - 1];
+  return {
+    ok: true,
+    status: 'ADDED',
+    session: {
+      ...session,
+      skillReservations: validation.sanitized,
+    },
+    entry: addedEntry,
+  };
+}
+
+/**
+ * Authoritative command cancelling a pending reservation.
+ * Never consumes cooldown or interrupts an active execution.
+ */
+export function cancelSkillReservation(
+  session: CombatSession,
+  candidate: {
+    readonly teamSlotId: string;
+    readonly skillId: string;
+    readonly reservationOrder?: number;
+  }
+): ReservationCommandResult {
+  const current = selectSkillReservations(session);
+  const idx = current.findIndex(
+    (entry) =>
+      entry.teamSlotId === candidate.teamSlotId &&
+      entry.skillId === candidate.skillId &&
+      (candidate.reservationOrder === undefined ||
+        entry.reservationOrder === candidate.reservationOrder)
+  );
+  if (idx < 0) {
+    return {
+      ok: false,
+      status: 'NOT_FOUND',
+      session,
+      reason: 'Pending reservation not found.',
+    };
+  }
+  const removed = current[idx];
+  const nextQueue = normalizeReservationOrders(current.filter((_, i) => i !== idx));
+  return {
+    ok: true,
+    status: 'REMOVED',
+    session: {
+      ...session,
+      skillReservations: nextQueue,
+    },
+    removed,
+  };
+}
+
+/**
+ * Selecting an already reserved skill cancels its pending reservation;
+ * otherwise adds it to the back of the FIFO queue.
+ */
+export function toggleSessionSkillReservation(
+  session: CombatSession,
+  candidate: SkillReservationCandidate
+): ReservationCommandResult {
+  const current = selectSkillReservations(session);
+  const exists = current.some(
+    (entry) =>
+      entry.teamSlotId === candidate.teamSlotId && entry.skillId === candidate.skillId
+  );
+  if (exists) {
+    return cancelSkillReservation(session, candidate);
+  }
+  return addSkillReservation(session, candidate);
+}
+
+/**
+ * Authoritative command clearing all pending reservations without touching
+ * cooldowns, active execution, or permanent player data.
+ */
+export function resetSkillReservations(session: CombatSession): CombatSession {
+  const current = selectSkillReservations(session);
+  if (current.length === 0) return session;
+  return {
+    ...session,
+    skillReservations: [],
+  };
+}
+
+/**
+ * Removes permanently invalid reservations (defeated/missing caster, Rider mismatch,
+ * non-owned or unsupported skills, duplicates) and normalizes remaining FIFO order.
+ * Preserves temporarily unavailable reservations (cooldown, CC, Silence, waiting turn).
+ */
+export function cleanupInvalidSkillReservations(
+  session: CombatSession,
+  options?: Pick<SkillExecutionOptions, 'resolvedSkillOverride'>
+): ReservationCleanupResult {
+  const current = selectSkillReservations(session);
+  if (current.length === 0) {
+    return { session, removed: [] };
+  }
+
+  const max = getMaxReservationsForSession(session);
+  const kept: SkillReservationEntry[] = [];
+  const removed: RemovedReservationRecord[] = [];
+  const seenSkillIds = new Set<string>();
+
+  for (const entry of [...current].sort((a, b) => a.reservationOrder - b.reservationOrder)) {
+    if (!entry || typeof entry.teamSlotId !== 'string' || typeof entry.skillId !== 'string') {
+      removed.push({ entry, reason: 'Malformed reservation entry.' });
+      continue;
+    }
+    if (seenSkillIds.has(entry.skillId)) {
+      removed.push({ entry, reason: `Duplicate reservation for "${entry.skillId}".` });
+      continue;
+    }
+    if (kept.length >= max) {
+      removed.push({ entry, reason: `Exceeded max reservation capacity (${max}).` });
+      continue;
+    }
+    const unit = session.playerUnits.find((u) => u.slotId === entry.teamSlotId);
+    if (!unit) {
+      removed.push({ entry, reason: `Slot "${entry.teamSlotId}" has no deployed unit.` });
+      continue;
+    }
+    if (unit.riderId !== entry.riderId) {
+      removed.push({ entry, reason: `Rider mismatch for slot "${entry.teamSlotId}".` });
+      continue;
+    }
+    if (!isUnitEligibleForAction(unit)) {
+      removed.push({ entry, reason: `${unit.displayName} is defeated.` });
+      continue;
+    }
+    const slot = resolveActiveOrUltSlotBySkillId(unit, entry.skillId);
+    if (!slot) {
+      removed.push({ entry, reason: `Skill "${entry.skillId}" is not an owned Active/Ultimate skill.` });
+      continue;
+    }
+    const skillDef = unit.resolvedSkillData?.[slot]?.originalSkill ?? unit.skills[slot].definition;
+    if (!skillDef || !isSkillReservableType(skillDef.skillType)) {
+      removed.push({ entry, reason: `Skill "${entry.skillId}" is not reservable.` });
+      continue;
+    }
+    const override =
+      options?.resolvedSkillOverride?.skillId === entry.skillId
+        ? options.resolvedSkillOverride
+        : undefined;
+    const eligibility = evaluateSkillExecutionEligibility(
+      session,
+      unit.battleUnitId,
+      slot,
+      override ? { resolvedSkillOverride: override } : undefined
+    );
+    if (
+      !eligibility.eligible &&
+      eligibility.rejectionCode &&
+      PERMANENT_RESERVATION_REJECTION_CODES.has(eligibility.rejectionCode)
+    ) {
+      removed.push({
+        entry,
+        reason: eligibility.rejectionReasons[0] ?? eligibility.rejectionCode,
+      });
+      continue;
+    }
+    seenSkillIds.add(entry.skillId);
+    kept.push(entry);
+  }
+
+  if (removed.length === 0) {
+    // Ensure ordering is strictly 1..N even if unchanged
+    const needsRenumber = current.some((e, i) => e.reservationOrder !== i + 1);
+    if (!needsRenumber) {
+      return { session, removed: [] };
+    }
+    return {
+      session: {
+        ...session,
+        skillReservations: normalizeReservationOrders(kept),
+      },
+      removed: [],
+    };
+  }
+
+  return {
+    session: {
+      ...session,
+      skillReservations: normalizeReservationOrders(kept),
+    },
+    removed,
+  };
+}
+
+function hasAnyLivingTargetForReservedSkill(
+  session: CombatSession,
+  unit: CombatUnit,
+  slot: 'activeSkill' | 'ultimateSkill'
+): boolean {
+  const skillDef = unit.resolvedSkillData?.[slot]?.originalSkill ?? unit.skills[slot].definition;
+  if (!skillDef) return false;
+  const targetType = skillDef.targetType;
+  if (
+    targetType === 'SELF' ||
+    targetType === 'SINGLE_ALLY' ||
+    targetType === 'ALL_ALLIES' ||
+    targetType === 'LOWEST_HP_ALLY' ||
+    targetType === 'HIGHEST_ATK_ALLY'
+  ) {
+    return session.playerUnits.some((u) => isUnitEligibleForNormalTarget(u));
+  }
+  return session.enemyUnits.some((u) => isUnitEligibleForNormalTarget(u));
+}
+
+/**
+ * Pure read-only selector exposing reservation order, waiting reason, readiness,
+ * execution status, and remaining capacity for UI/control consumption.
+ */
+export function selectSkillReservationQueueSnapshot(
+  session: CombatSession,
+  options?: Pick<SkillExecutionOptions, 'resolvedSkillOverride'>
+): SkillReservationQueueSnapshot {
+  const maxReservations = getMaxReservationsForSession(session);
+  const reservations = [...selectSkillReservations(session)].sort(
+    (a, b) => a.reservationOrder - b.reservationOrder
+  );
+
+  const items: SkillReservationStatusSnapshot[] = reservations.map((entry, idx) => {
+    const isFirstInQueue = idx === 0;
+    const unit = session.playerUnits.find((u) => u.slotId === entry.teamSlotId) ?? null;
+
+    if (!unit || unit.riderId !== entry.riderId || !isUnitEligibleForAction(unit)) {
+      return {
+        entry,
+        reservationOrder: idx + 1,
+        battleUnitId: unit?.battleUnitId ?? null,
+        skillSlot: null,
+        skillName: null,
+        isFirstInQueue,
+        isReady: false,
+        executionStatus: 'INVALID',
+        waitingReason: null,
+        waitingMessage: !unit
+          ? 'Unit unavailable.'
+          : unit.riderId !== entry.riderId
+            ? 'Rider mismatch.'
+            : `${unit.displayName} is defeated.`,
+        remainingCooldownMs: 0,
+        displayCooldownSeconds: 0,
+      };
+    }
+
+    const slot = resolveActiveOrUltSlotBySkillId(unit, entry.skillId);
+    const skillDef = slot
+      ? unit.resolvedSkillData?.[slot]?.originalSkill ?? unit.skills[slot].definition ?? null
+      : null;
+
+    if (!slot || !skillDef || !isSkillReservableType(skillDef.skillType)) {
+      return {
+        entry,
+        reservationOrder: idx + 1,
+        battleUnitId: unit.battleUnitId,
+        skillSlot: slot,
+        skillName: skillDef?.skillName ?? null,
+        isFirstInQueue,
+        isReady: false,
+        executionStatus: 'INVALID',
+        waitingReason: null,
+        waitingMessage: 'Skill is not an owned Active or Ultimate skill.',
+        remainingCooldownMs: 0,
+        displayCooldownSeconds: 0,
+      };
+    }
+
+    const override =
+      options?.resolvedSkillOverride?.skillId === entry.skillId
+        ? options.resolvedSkillOverride
+        : undefined;
+    const eligibility = evaluateSkillExecutionEligibility(
+      session,
+      unit.battleUnitId,
+      slot,
+      override ? { resolvedSkillOverride: override } : undefined
+    );
+    const remainingCooldownMs = selectRemainingCooldownMs(session, unit.battleUnitId, entry.skillId);
+    const displayCooldownSeconds =
+      remainingCooldownMs > 0 ? Math.ceil(remainingCooldownMs / 1000) : 0;
+
+    if (
+      !eligibility.eligible &&
+      eligibility.rejectionCode &&
+      PERMANENT_RESERVATION_REJECTION_CODES.has(eligibility.rejectionCode)
+    ) {
+      return {
+        entry,
+        reservationOrder: idx + 1,
+        battleUnitId: unit.battleUnitId,
+        skillSlot: slot,
+        skillName: skillDef.skillName,
+        isFirstInQueue,
+        isReady: false,
+        executionStatus: 'INVALID',
+        waitingReason: null,
+        waitingMessage: eligibility.rejectionReasons[0] ?? eligibility.rejectionCode,
+        remainingCooldownMs,
+        displayCooldownSeconds,
+      };
+    }
+
+    let waitingReason: ReservationWaitingReason = null;
+    let waitingMessage: string | null = null;
+
+    if (!isFirstInQueue) {
+      waitingReason = 'WAITING_FOR_FIFO_ORDER';
+      waitingMessage = `Queued #${idx + 1} (waiting for FIFO order).`;
+    } else if (session.isPaused) {
+      waitingReason = 'BATTLE_PAUSED';
+      waitingMessage = 'Battle is paused.';
+    } else if (session.actionController.isActionLocked || session.activeAction !== null) {
+      waitingReason = 'WAITING_FOR_ACTION_LOCK';
+      waitingMessage = 'Waiting for active action to complete.';
+    } else if ((session.pendingCounterattacks?.length ?? 0) > 0) {
+      waitingReason = 'WAITING_FOR_COUNTERATTACK';
+      waitingMessage = 'Waiting for mandatory counterattack.';
+    } else if (isUnitIncapacitatedByCC(unit)) {
+      waitingReason = 'CASTER_RESTRICTED';
+      waitingMessage = `${unit.displayName} is restricted by ${getIncapacitatingCCName(unit) ?? 'CC'}.`;
+    } else if (isUnitSilenced(unit)) {
+      waitingReason = 'CASTER_SILENCED';
+      waitingMessage = `${unit.displayName} is Silenced.`;
+    } else if (remainingCooldownMs > 0) {
+      waitingReason = 'ON_COOLDOWN';
+      waitingMessage = `On cooldown (${displayCooldownSeconds}s).`;
+    } else if (unit.actionTiming.actionState !== 'ready') {
+      waitingReason = 'WAITING_FOR_TURN';
+      waitingMessage = `Waiting for ${unit.displayName}'s turn.`;
+    } else if (!hasAnyLivingTargetForReservedSkill(session, unit, slot)) {
+      waitingReason = 'NO_VALID_TARGET';
+      waitingMessage = 'Waiting for valid target.';
+    }
+
+    const isReady = waitingReason === null && eligibility.eligible;
+    return {
+      entry,
+      reservationOrder: idx + 1,
+      battleUnitId: unit.battleUnitId,
+      skillSlot: slot,
+      skillName: skillDef.skillName,
+      isFirstInQueue,
+      isReady,
+      executionStatus: isReady ? 'READY' : 'WAITING',
+      waitingReason,
+      waitingMessage,
+      remainingCooldownMs,
+      displayCooldownSeconds,
+    };
+  });
+
+  const usedCapacity = reservations.length;
+  return {
+    reservations,
+    items,
+    maxReservations,
+    usedCapacity,
+    remainingCapacity: Math.max(0, maxReservations - usedCapacity),
+    isFull: usedCapacity >= maxReservations,
+    nextPending: items[0] ?? null,
+  };
+}
+
+// =============================================================================
+// PHASE 04.5-C: AUTHORITATIVE LIVE BATTLE HUD & SKILL BUTTON SELECTORS
+// =============================================================================
+
+export type LiveSkillHudState =
+  | 'READY'
+  | 'COOLDOWN'
+  | 'RESERVED'
+  | 'WAITING'
+  | 'EXECUTING'
+  | 'DISABLED';
+
+export type BattleStateHudLabel =
+  | 'INITIALIZING'
+  | 'OPENING'
+  | 'LIVE'
+  | 'PAUSED'
+  | 'VICTORY'
+  | 'DEFEAT'
+  | 'DRAW'
+  | 'ERROR';
+
+export interface LiveSkillSlotHudSnapshot {
+  readonly battleUnitId: string;
+  readonly teamSlotId: string;
+  readonly riderId: string;
+  readonly displayName: string;
+  readonly skillSlot: 'activeSkill' | 'ultimateSkill';
+  readonly skillId: string | null;
+  readonly skillName: string | null;
+  readonly skillDef: SkillDefinition | null;
+  readonly iconAsset: string | null;
+  /** Independent runtime state flags (cooldown, reservation & execution never overwrite each other). */
+  readonly isOnCooldown: boolean;
+  readonly remainingCooldownMs: number;
+  readonly displayCooldownSeconds: number;
+  readonly cooldownProgress: number;
+  readonly totalDurationMs: number;
+  readonly isReserved: boolean;
+  readonly reservationOrder: number | null;
+  readonly isExecuting: boolean;
+  readonly isReady: boolean;
+  readonly isWaiting: boolean;
+  readonly waitingReason: ReservationWaitingReason;
+  readonly waitingMessage: string | null;
+  /** True when player may tap this button to add or cancel a pending reservation (allowed during cooldown!). */
+  readonly canToggleReserve: boolean;
+  readonly primaryState: LiveSkillHudState;
+}
+
+export interface BattleHudSnapshot {
+  readonly sessionId: string;
+  readonly battleStateLabel: BattleStateHudLabel;
+  readonly isInteractionEnabled: boolean;
+  readonly isPaused: boolean;
+  readonly battleSpeed: 1 | 2;
+  readonly livingAlliesCount: number;
+  readonly totalAlliesCount: number;
+  readonly livingEnemiesCount: number;
+  readonly totalEnemiesCount: number;
+  readonly activeCasterBattleUnitId: string | null;
+  readonly activeCasterName: string | null;
+  readonly activeSkillId: string | null;
+  readonly activeSkillName: string | null;
+  readonly queue: SkillReservationQueueSnapshot;
+  readonly skillStatesByUnitSlot: Readonly<Record<string, LiveSkillSlotHudSnapshot>>;
+  /** Compact change fingerprint so BattleScreen only re-renders when visible HUD values change. */
+  readonly hudSignature: string;
+}
+
+function resolveBattleStateHudLabel(session: CombatSession): BattleStateHudLabel {
+  if (session.status === 'ERROR' || session.status === 'ABORTED') return 'ERROR';
+  if (session.battleOutcome === 'victory') return 'VICTORY';
+  if (session.battleOutcome === 'defeat') return 'DEFEAT';
+  if (session.battleOutcome === 'draw') return 'DRAW';
+  if (session.phase === 'finished') return 'DEFEAT';
+  if (session.phase === 'initializing') return 'INITIALIZING';
+  if (session.phase === 'opening') return 'OPENING';
+  if (session.isPaused) return 'PAUSED';
+  return 'LIVE';
+}
+
+/**
+ * Pure read-only selector returning the complete live button state for a single
+ * player Active or Ultimate skill slot, strictly derived from CombatSession.
+ */
+export function selectUnitLiveSkillHudSnapshot(
+  session: CombatSession,
+  battleUnitId: string,
+  skillSlot: 'activeSkill' | 'ultimateSkill',
+  queueSnapshot?: SkillReservationQueueSnapshot
+): LiveSkillSlotHudSnapshot {
+  const unit = getCombatUnitById(session, battleUnitId);
+  const resolvedQueue = queueSnapshot ?? selectSkillReservationQueueSnapshot(session);
+  const isBattleRunning =
+    session.phase === 'running' &&
+    session.battleOutcome === null &&
+    session.status !== 'ERROR' &&
+    session.status !== 'ABORTED';
+
+  if (!unit) {
+    return {
+      battleUnitId,
+      teamSlotId: '',
+      riderId: '',
+      displayName: '',
+      skillSlot,
+      skillId: null,
+      skillName: null,
+      skillDef: null,
+      iconAsset: null,
+      isOnCooldown: false,
+      remainingCooldownMs: 0,
+      displayCooldownSeconds: 0,
+      cooldownProgress: 1,
+      totalDurationMs: 0,
+      isReserved: false,
+      reservationOrder: null,
+      isExecuting: false,
+      isReady: false,
+      isWaiting: false,
+      waitingReason: null,
+      waitingMessage: 'Unit unavailable.',
+      canToggleReserve: false,
+      primaryState: 'DISABLED',
+    };
+  }
+
+  const slotRef = unit.skills[skillSlot];
+  const skillDef =
+    unit.resolvedSkillData?.[skillSlot]?.originalSkill ?? slotRef?.definition ?? null;
+  const skillId = skillDef?.skillId ?? slotRef?.skillId ?? null;
+  const isEligibleSkill =
+    skillDef !== null &&
+    skillId !== null &&
+    isSkillReservableType(skillDef.skillType);
+  const isAlive = isUnitEligibleForAction(unit);
+
+  const cdSnap = selectSkillCooldownSnapshot(session, unit.battleUnitId, skillSlot);
+  const queueItem =
+    skillId !== null
+      ? resolvedQueue.items.find(
+          (item) =>
+            item.entry.teamSlotId === unit.slotId && item.entry.skillId === skillId
+        ) ?? null
+      : null;
+
+  const isExecuting = Boolean(
+    session.activeAction &&
+      session.activeAction.actorBattleUnitId === unit.battleUnitId &&
+      skillId !== null &&
+      session.activeAction.skillId === skillId
+  );
+
+  const isOnCooldown = cdSnap.isOnCooldown;
+  const isReserved = queueItem !== null && !isExecuting;
+  const reservationOrder = isReserved ? queueItem.reservationOrder : null;
+
+  const isRestrictedCC = isAlive && isUnitIncapacitatedByCC(unit);
+  const isSilenced = isAlive && isUnitSilenced(unit);
+  const isActionLockedByOther =
+    !isExecuting &&
+    (session.actionController.isActionLocked || session.activeAction !== null);
+
+  let waitingReason: ReservationWaitingReason = queueItem?.waitingReason ?? null;
+  let waitingMessage: string | null = queueItem?.waitingMessage ?? null;
+
+  if (!isReserved && isBattleRunning && isAlive && isEligibleSkill && !isExecuting) {
+    if (session.isPaused) {
+      waitingReason = 'BATTLE_PAUSED';
+      waitingMessage = 'Battle is paused.';
+    } else if (isRestrictedCC) {
+      waitingReason = 'CASTER_RESTRICTED';
+      waitingMessage = `${unit.displayName} is restricted by ${getIncapacitatingCCName(unit) ?? 'CC'}.`;
+    } else if (isSilenced) {
+      waitingReason = 'CASTER_SILENCED';
+      waitingMessage = `${unit.displayName} is Silenced.`;
+    } else if (isOnCooldown) {
+      waitingReason = 'ON_COOLDOWN';
+      waitingMessage = `On cooldown (${cdSnap.displayCooldownSeconds}s).`;
+    } else if (isActionLockedByOther) {
+      waitingReason = 'WAITING_FOR_ACTION_LOCK';
+      waitingMessage = 'Waiting for active action to complete.';
+    } else if (unit.actionTiming.actionState !== 'ready') {
+      waitingReason = 'WAITING_FOR_TURN';
+      waitingMessage = `Waiting for ${unit.displayName}'s turn.`;
+    } else if (!hasAnyLivingTargetForReservedSkill(session, unit, skillSlot)) {
+      waitingReason = 'NO_VALID_TARGET';
+      waitingMessage = 'Waiting for valid target.';
+    }
+  }
+
+  const isReady = Boolean(
+    isBattleRunning &&
+      isAlive &&
+      isEligibleSkill &&
+      !isExecuting &&
+      !isOnCooldown &&
+      !session.isPaused &&
+      !isRestrictedCC &&
+      !isSilenced &&
+      !isActionLockedByOther &&
+      cdSnap.isCooldownReady &&
+      unit.actionTiming.actionState === 'ready' &&
+      hasAnyLivingTargetForReservedSkill(session, unit, skillSlot)
+  );
+
+  // Check if permanently unsupported (cannot be queued)
+  const permanentlyInvalid =
+    queueItem?.executionStatus === 'INVALID' ||
+    (isEligibleSkill &&
+      skillDef &&
+      !classifySkillEffects(skillDef).supported);
+
+  // Eligible skills MAY be reserved while on cooldown (Phase 04.5-C requirement).
+  // Executing skills, defeated units, finished/opening states, and permanently invalid skills are disabled.
+  const canToggleReserve = Boolean(
+    isBattleRunning &&
+      isAlive &&
+      isEligibleSkill &&
+      !isExecuting &&
+      !permanentlyInvalid &&
+      (isReserved || !resolvedQueue.isFull)
+  );
+
+  const isWaiting = Boolean(
+    isBattleRunning &&
+      isAlive &&
+      isEligibleSkill &&
+      !isExecuting &&
+      !isOnCooldown &&
+      !isReady &&
+      waitingReason !== null
+  );
+
+  let primaryState: LiveSkillHudState;
+  if (isExecuting) {
+    primaryState = 'EXECUTING';
+  } else if (!isBattleRunning || !isAlive || !isEligibleSkill || permanentlyInvalid) {
+    primaryState = 'DISABLED';
+  } else if (isOnCooldown) {
+    primaryState = 'COOLDOWN';
+  } else if (isReserved) {
+    primaryState = 'RESERVED';
+  } else if (isWaiting) {
+    primaryState = 'WAITING';
+  } else if (!canToggleReserve && resolvedQueue.isFull) {
+    primaryState = 'DISABLED';
+  } else {
+    primaryState = 'READY';
+  }
+
+  return {
+    battleUnitId: unit.battleUnitId,
+    teamSlotId: unit.slotId,
+    riderId: unit.riderId,
+    displayName: unit.displayName,
+    skillSlot,
+    skillId,
+    skillName: skillDef?.skillName ?? null,
+    skillDef,
+    iconAsset: skillDef?.iconAsset ?? null,
+    isOnCooldown,
+    remainingCooldownMs: cdSnap.remainingCooldownMs,
+    displayCooldownSeconds: cdSnap.displayCooldownSeconds,
+    cooldownProgress: cdSnap.cooldownProgress,
+    totalDurationMs: cdSnap.totalDurationMs,
+    isReserved,
+    reservationOrder,
+    isExecuting,
+    isReady,
+    isWaiting,
+    waitingReason,
+    waitingMessage,
+    canToggleReserve,
+    primaryState,
+  };
+}
+
+/**
+ * Single authoritative read-only HUD snapshot selector for BattleScreen & BattleControls.
+ * Combines Phase 04.5-A cooldown runtime and Phase 04.5-B FIFO reservation queue
+ * without creating duplicate state or independent timers.
+ */
+export function selectBattleHudSnapshot(session: CombatSession): BattleHudSnapshot {
+  const queue = selectSkillReservationQueueSnapshot(session);
+  const battleStateLabel = resolveBattleStateHudLabel(session);
+  const isInteractionEnabled =
+    session.phase === 'running' &&
+    session.battleOutcome === null &&
+    session.status !== 'ERROR' &&
+    session.status !== 'ABORTED';
+
+  const livingAlliesCount = session.playerUnits.filter((u) => isUnitEligibleForAction(u)).length;
+  const livingEnemiesCount = session.enemyUnits.filter((u) => isUnitEligibleForAction(u)).length;
+
+  const activeActor = session.activeAction
+    ? getCombatUnitById(session, session.activeAction.actorBattleUnitId)
+    : null;
+
+  const skillStatesByUnitSlot: Record<string, LiveSkillSlotHudSnapshot> = {};
+  const sigParts: string[] = [
+    session.sessionId,
+    battleStateLabel,
+    String(session.battleSpeed),
+    `${livingAlliesCount}/${session.playerUnits.length}`,
+    `${livingEnemiesCount}/${session.enemyUnits.length}`,
+    session.activeAction?.actionId ?? '',
+  ];
+
+  for (const unit of session.playerUnits) {
+    for (const slot of ['activeSkill', 'ultimateSkill'] as const) {
+      const snap = selectUnitLiveSkillHudSnapshot(session, unit.battleUnitId, slot, queue);
+      const key = `${unit.battleUnitId}:${slot}`;
+      skillStatesByUnitSlot[key] = snap;
+      const pctBucket = Math.round(snap.cooldownProgress * 50) * 2;
+      sigParts.push(
+        `${key}=${snap.primaryState}:${snap.displayCooldownSeconds}:${pctBucket}:${snap.reservationOrder ?? 0}:${snap.canToggleReserve ? 1 : 0}:${snap.waitingReason ?? ''}`
+      );
+    }
+  }
+
+  for (const item of queue.items) {
+    sigParts.push(
+      `q${item.reservationOrder}=${item.entry.teamSlotId}:${item.entry.skillId}:${item.executionStatus}:${item.waitingReason ?? ''}:${item.displayCooldownSeconds}`
+    );
+  }
+
+  return {
+    sessionId: session.sessionId,
+    battleStateLabel,
+    isInteractionEnabled,
+    isPaused: session.isPaused,
+    battleSpeed: session.battleSpeed,
+    livingAlliesCount,
+    totalAlliesCount: session.playerUnits.length,
+    livingEnemiesCount,
+    totalEnemiesCount: session.enemyUnits.length,
+    activeCasterBattleUnitId: session.activeAction?.actorBattleUnitId ?? null,
+    activeCasterName: activeActor?.displayName ?? null,
+    activeSkillId: session.activeAction?.skillId ?? null,
+    activeSkillName: session.activeAction?.skillName ?? null,
+    queue,
+    skillStatesByUnitSlot,
+    hudSignature: sigParts.join('|'),
+  };
+}
+
+
+/**
+ * Authoritative FIFO reservation evaluator invoked by `stepCombatSimulation`
+ * strictly AFTER:
+ *   1) Active action completes (global Action Lock is free)
+ *   2) Mandatory passive/counterattack queue is empty
+ *
+ * Inspects ONLY the first valid pending reservation (strict FIFO).
+ * Temporarily unavailable reservations wait without stalling basic attacks.
+ * Permanently invalid reservations are removed and queue order is normalized.
+ */
+export function evaluateAndExecuteNextReservedSkill(
+  session: CombatSession,
+  emittedCollector?: CombatEventRecord[],
+  options?: SkillExecutionOptions
+): EvaluateReservedSkillResult {
+  const cleaned = cleanupInvalidSkillReservations(session, options);
+  let current = cleaned.session;
+
+  if (
+    current.phase !== 'running' ||
+    current.isPaused ||
+    current.battleOutcome !== null ||
+    current.status === 'ERROR' ||
+    current.status === 'ABORTED'
+  ) {
+    return {
+      session: current,
+      executed: false,
+      consumedEntry: null,
+      removedInvalid: cleaned.removed,
+      emittedEvents: [],
+      waitingReason: current.isPaused ? 'BATTLE_PAUSED' : null,
+      rejectionCode: null,
+    };
+  }
+
+  if (current.actionController.isActionLocked || current.activeAction !== null) {
+    return {
+      session: current,
+      executed: false,
+      consumedEntry: null,
+      removedInvalid: cleaned.removed,
+      emittedEvents: [],
+      waitingReason: 'WAITING_FOR_ACTION_LOCK',
+      rejectionCode: 'ACTION_LOCK_BUSY',
+    };
+  }
+
+  if ((current.pendingCounterattacks?.length ?? 0) > 0) {
+    return {
+      session: current,
+      executed: false,
+      consumedEntry: null,
+      removedInvalid: cleaned.removed,
+      emittedEvents: [],
+      waitingReason: 'WAITING_FOR_COUNTERATTACK',
+      rejectionCode: null,
+    };
+  }
+
+  const allRemoved = [...cleaned.removed];
+  const maxAttempts = getMaxReservationsForSession(current) + 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const queue = selectSkillReservations(current);
+    if (queue.length === 0) {
+      return {
+        session: current,
+        executed: false,
+        consumedEntry: null,
+        removedInvalid: allRemoved,
+        emittedEvents: [],
+        waitingReason: null,
+        rejectionCode: null,
+      };
+    }
+
+    const first = queue[0];
+    const unit = current.playerUnits.find((u) => u.slotId === first.teamSlotId);
+    const slot = unit ? resolveActiveOrUltSlotBySkillId(unit, first.skillId) : null;
+
+    if (!unit || !isUnitEligibleForAction(unit) || !slot) {
+      allRemoved.push({ entry: first, reason: 'Caster or skill is no longer valid.' });
+      current = {
+        ...current,
+        skillReservations: normalizeReservationOrders(queue.slice(1)),
+      };
+      continue;
+    }
+
+    // Strict FIFO temporary wait checks — NEVER skip ahead to queue[1]!
+    if (isUnitIncapacitatedByCC(unit)) {
+      return {
+        session: current,
+        executed: false,
+        consumedEntry: null,
+        removedInvalid: allRemoved,
+        emittedEvents: [],
+        waitingReason: 'CASTER_RESTRICTED',
+        rejectionCode: 'CASTER_RESTRICTED',
+      };
+    }
+    if (isUnitSilenced(unit)) {
+      return {
+        session: current,
+        executed: false,
+        consumedEntry: null,
+        removedInvalid: allRemoved,
+        emittedEvents: [],
+        waitingReason: 'CASTER_SILENCED',
+        rejectionCode: 'CASTER_SILENCED',
+      };
+    }
+    if (selectRemainingCooldownMs(current, unit.battleUnitId, first.skillId) > 0) {
+      return {
+        session: current,
+        executed: false,
+        consumedEntry: null,
+        removedInvalid: allRemoved,
+        emittedEvents: [],
+        waitingReason: 'ON_COOLDOWN',
+        rejectionCode: 'ON_COOLDOWN',
+      };
+    }
+    if (unit.actionTiming.actionState !== 'ready') {
+      return {
+        session: current,
+        executed: false,
+        consumedEntry: null,
+        removedInvalid: allRemoved,
+        emittedEvents: [],
+        waitingReason: 'WAITING_FOR_TURN',
+        rejectionCode: null,
+      };
+    }
+
+    const scopedOptions =
+      options?.resolvedSkillOverride && options.resolvedSkillOverride.skillId !== first.skillId
+        ? { ...options, resolvedSkillOverride: undefined }
+        : options;
+
+    const reqRes = requestAndValidateSkillExecution(
+      current,
+      {
+        casterBattleUnitId: unit.battleUnitId,
+        skillSlot: slot,
+      },
+      scopedOptions
+    );
+
+    if (reqRes.ok) {
+      // Consume reservation #1 atomically ONLY when execution is successfully committed.
+      const remainingQueue = normalizeReservationOrders(queue.slice(1));
+      const committedSession: CombatSession = {
+        ...reqRes.session,
+        skillReservations: remainingQueue,
+      };
+      if (emittedCollector) {
+        emittedCollector.push(...reqRes.emittedEvents);
+      }
+      return {
+        session: committedSession,
+        executed: true,
+        consumedEntry: first,
+        removedInvalid: allRemoved,
+        emittedEvents: reqRes.emittedEvents,
+        waitingReason: null,
+        rejectionCode: null,
+      };
+    }
+
+    if (
+      reqRes.rejectionCode &&
+      PERMANENT_RESERVATION_REJECTION_CODES.has(reqRes.rejectionCode)
+    ) {
+      allRemoved.push({
+        entry: first,
+        reason: reqRes.rejectionReason ?? reqRes.rejectionCode,
+      });
+      current = {
+        ...current,
+        skillReservations: normalizeReservationOrders(queue.slice(1)),
+      };
+      continue;
+    }
+
+    const waitingReason: ReservationWaitingReason =
+      reqRes.rejectionCode === 'ON_COOLDOWN'
+        ? 'ON_COOLDOWN'
+        : reqRes.rejectionCode === 'CASTER_RESTRICTED'
+          ? 'CASTER_RESTRICTED'
+          : reqRes.rejectionCode === 'CASTER_SILENCED'
+            ? 'CASTER_SILENCED'
+            : reqRes.rejectionCode === 'BATTLE_PAUSED'
+              ? 'BATTLE_PAUSED'
+              : reqRes.rejectionCode === 'ACTION_LOCK_BUSY'
+                ? 'WAITING_FOR_ACTION_LOCK'
+                : reqRes.rejectionCode === 'TARGET_INELIGIBLE'
+                  ? 'NO_VALID_TARGET'
+                  : null;
+
+    return {
+      session: current,
+      executed: false,
+      consumedEntry: null,
+      removedInvalid: allRemoved,
+      emittedEvents: [],
+      waitingReason,
+      rejectionCode: reqRes.rejectionCode,
+    };
+  }
+
+  return {
+    session: current,
+    executed: false,
+    consumedEntry: null,
+    removedInvalid: allRemoved,
+    emittedEvents: [],
+    waitingReason: null,
+    rejectionCode: null,
+  };
+}
+
+// =============================================================================
 // READ-ONLY ELIGIBILITY AUDIT
 // =============================================================================
 
@@ -510,6 +2193,45 @@ export function evaluateSkillExecutionEligibility(
     };
   }
 
+  const remainingCooldownMs = selectRemainingCooldownMs(
+    session,
+    casterBattleUnitId,
+    resolved.skillId
+  );
+  const cooldownEntry = selectSkillCooldownEntry(
+    session,
+    casterBattleUnitId,
+    resolved.skillId
+  );
+
+  if (
+    resolved.skillType !== 'BASIC_ATTACK' &&
+    resolved.skillType !== 'PASSIVE_SKILL' &&
+    remainingCooldownMs > 0
+  ) {
+    const displaySec = Math.ceil(remainingCooldownMs / 1000);
+    return {
+      eligible: false,
+      casterBattleUnitId,
+      skillSlot,
+      skillId: resolved.skillId,
+      skillName: resolved.skillName,
+      skillType: resolved.skillType,
+      damagePattern: classification.damagePattern,
+      cooldownSecondsMetadata: cooldownMeta,
+      remainingCooldownMs,
+      readyAtSimulationMs: cooldownEntry?.readyAtSimulationMs ?? null,
+      requiredCategories: classification.requiredCategories,
+      unsupportedCategories: [],
+      rejectionCode: 'ON_COOLDOWN',
+      rejectionReasons: [
+        `${resolved.skillName} is on cooldown (${displaySec}s remaining).`,
+      ],
+      resolvedSkill: resolved,
+      classification,
+    };
+  }
+
   return {
     eligible: true,
     casterBattleUnitId,
@@ -519,6 +2241,8 @@ export function evaluateSkillExecutionEligibility(
     skillType: resolved.skillType,
     damagePattern: classification.damagePattern,
     cooldownSecondsMetadata: cooldownMeta,
+    remainingCooldownMs,
+    readyAtSimulationMs: cooldownEntry?.readyAtSimulationMs ?? null,
     requiredCategories: classification.requiredCategories,
     unsupportedCategories: [],
     rejectionCode: null,
@@ -1347,9 +3071,40 @@ export function requestAndValidateSkillExecution(
         classification
       );
     }
-    primaryTargetIds = [explicitTarget.battleUnitId];
-    appliedTargetRule = 'normal';
-    overrideDetail = 'Explicit validated target';
+    if (!targetingConfig.ignoreTaunt) {
+      const tauntCheck = resolveTarget({
+        combatSessionId: session.sessionId,
+        actorBattleUnitId: caster.battleUnitId,
+        skillId: resolvedSkill.skillId,
+        targetingConfig: { ...targetingConfig, targetCount: 1 },
+        combatState: session,
+        actionId,
+        randomSource: rng,
+        tauntReferences: options?.activeTaunts,
+        focusTargetReferences: options?.activeFocusTargets,
+        targetMarkReferences: options?.activeMarks,
+      });
+      if (
+        tauntCheck.success &&
+        tauntCheck.overrideSource === 'TAUNT' &&
+        tauntCheck.primaryTargetId &&
+        tauntCheck.primaryTargetId !== explicitTarget.battleUnitId
+      ) {
+        primaryTargetIds = [tauntCheck.primaryTargetId];
+        appliedTargetRule = tauntCheck.appliedTargetRule;
+        overrideSource = 'TAUNT';
+        overrideDetail = tauntCheck.overrideDetail ?? 'Explicit target redirected by active TAUNT';
+        fallbackUsed = tauntCheck.fallbackUsed;
+      } else {
+        primaryTargetIds = [explicitTarget.battleUnitId];
+        appliedTargetRule = 'normal';
+        overrideDetail = 'Explicit validated target';
+      }
+    } else {
+      primaryTargetIds = [explicitTarget.battleUnitId];
+      appliedTargetRule = 'normal';
+      overrideDetail = 'Explicit validated target';
+    }
   } else {
     const targetRes = resolveTarget({
       combatSessionId: session.sessionId,
@@ -1461,6 +3216,25 @@ export function requestAndValidateSkillExecution(
     lockedTargets,
   };
 
+  const committedCooldownMs =
+    resolvedSkill.skillType !== 'BASIC_ATTACK' &&
+    resolvedSkill.skillType !== 'PASSIVE_SKILL'
+      ? normalizeCooldownSecondsToMs(resolvedSkill.originalSkill.cooldownSeconds)
+      : 0;
+  const committedReadyAtMs =
+    committedCooldownMs > 0 ? startedAtMs + committedCooldownMs : null;
+  const nextSkillCooldowns =
+    committedCooldownMs > 0 && committedReadyAtMs !== null
+      ? commitSkillCooldownEntry(session.skillCooldowns, {
+          battleUnitId: caster.battleUnitId,
+          skillId: resolvedSkill.skillId,
+          skillSlot: request.skillSlot,
+          readyAtSimulationMs: committedReadyAtMs,
+          totalDurationMs: committedCooldownMs,
+          startedAtSimulationMs: startedAtMs,
+        })
+      : session.skillCooldowns;
+
   const emitted: CombatEventRecord[] = [];
   let next: CombatSession = updateUnitTimingToExecuting(
     session,
@@ -1472,6 +3246,7 @@ export function requestAndValidateSkillExecution(
     actionSequence: nextActionSeq,
     targetingRngState: nextTargetingRngState,
     executedSkillExecutionIds: recordConsumedExecutionId(next, executionId),
+    skillCooldowns: nextSkillCooldowns,
     activeAction,
     actionController: {
       isActionLocked: true,
@@ -1526,6 +3301,9 @@ export function requestAndValidateSkillExecution(
         timingFallbackUsed: hitPlan.length > 1,
         executionState: 'VALIDATED' as SkillExecutionState,
         categories: classification.requiredCategories,
+        cooldownDurationMs: committedCooldownMs,
+        cooldownStartedAtMs: committedCooldownMs > 0 ? startedAtMs : null,
+        readyAtSimulationMs: committedReadyAtMs,
       },
     },
     emitted

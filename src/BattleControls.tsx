@@ -11,7 +11,6 @@ import {
   RIDER_FORMS,
   getRiderBaseForm,
   resolveEffectiveFormTraits,
-  resolveRiderSkills,
 } from './riderDatabase';
 import type { RiderDefinition } from './riderDatabase';
 import {
@@ -36,18 +35,53 @@ import {
 } from './i18n';
 import {
   BATTLE_LAYER_Z_INDEX,
-  DEFAULT_FORMATION_SLOTS,
   FULL_ART_PORTRAIT_FOCUS,
 } from './battleData';
 import type {
   BattleSkillVisualState,
-  BattleSlotId,
   BattleSpeedMode,
 } from './battleData';
 import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatState';
 import type { CombatUnit } from './combatState';
+import type {
+  BattleHudSnapshot,
+  BattleStateHudLabel,
+  LiveSkillSlotHudSnapshot,
+  ReservationWaitingReason,
+} from './combat/skills';
 
 const LONG_PRESS_MS = 450;
+
+function formatWaitingShortLabel(
+  reason: ReservationWaitingReason,
+  displayCooldownSeconds: number,
+  isReady: boolean
+): string {
+  if (isReady) return 'READY';
+  if (reason === 'ON_COOLDOWN' && displayCooldownSeconds > 0) {
+    return `CD ${displayCooldownSeconds}s`;
+  }
+  switch (reason) {
+    case 'WAITING_FOR_FIFO_ORDER':
+      return 'FIFO';
+    case 'WAITING_FOR_ACTION_LOCK':
+      return 'LOCK';
+    case 'WAITING_FOR_COUNTERATTACK':
+      return 'CTR';
+    case 'WAITING_FOR_TURN':
+      return 'WAIT';
+    case 'CASTER_RESTRICTED':
+      return 'CC';
+    case 'CASTER_SILENCED':
+      return 'SIL';
+    case 'BATTLE_PAUSED':
+      return 'PAUSE';
+    case 'NO_VALID_TARGET':
+      return 'NO TGT';
+    default:
+      return displayCooldownSeconds > 0 ? `CD ${displayCooldownSeconds}s` : 'WAIT';
+  }
+}
 
 // =============================================================================
 // TOP HUD — MINIMAL FLOATING BAR
@@ -58,6 +92,14 @@ export interface BattleTopHUDProps {
   stageName: string;
   waveCurrent: number;
   waveTotal: number;
+  battleStateLabel?: BattleStateHudLabel;
+  activeActionLabel?: string | null;
+  livingCounts?: {
+    alliesAlive: number;
+    alliesTotal: number;
+    enemiesAlive: number;
+    enemiesTotal: number;
+  };
   onPause: () => void;
 }
 
@@ -66,6 +108,9 @@ export const BattleTopHUD = memo(function BattleTopHUD({
   stageName,
   waveCurrent,
   waveTotal,
+  battleStateLabel,
+  activeActionLabel,
+  livingCounts,
   onPause,
 }: BattleTopHUDProps) {
   return (
@@ -76,15 +121,39 @@ export const BattleTopHUD = memo(function BattleTopHUD({
     >
       {/* Top-left: Stage code & small location subtitle */}
       <div className="battle-top-left">
-        <div className="font-pixel battle-stage-code">{stageCode}</div>
+        <div className="flex items-center gap-2">
+          <div className="font-pixel battle-stage-code">{stageCode}</div>
+          {battleStateLabel && (
+            <span
+              className={`font-pixel battle-state-pill is-${battleStateLabel.toLowerCase()}`}
+              data-battle-state-label={battleStateLabel}
+            >
+              {battleStateLabel}
+            </span>
+          )}
+        </div>
         <div className="battle-stage-name">{stageName}</div>
       </div>
 
-      {/* Top-center: Wave counter */}
+      {/* Top-center: Wave counter & concise live unit / active action identity */}
       <div className="battle-top-center" aria-live="off">
-        <span className="font-pixel battle-wave-text">
-          WAVE {waveCurrent}/{waveTotal}
-        </span>
+        <div className="flex items-center justify-center gap-2.5">
+          <span className="font-pixel battle-wave-text">
+            WAVE {waveCurrent}/{waveTotal}
+          </span>
+          {livingCounts && (
+            <span className="battle-living-counts tabular-nums" aria-label="Living units">
+              <span className="text-[#E8E9ED]">{livingCounts.alliesAlive}/{livingCounts.alliesTotal}</span>
+              <span className="text-[#6B7280]">vs</span>
+              <span className="text-[#EF9A9A]">{livingCounts.enemiesAlive}/{livingCounts.enemiesTotal}</span>
+            </span>
+          )}
+        </div>
+        {activeActionLabel && (
+          <div className="battle-active-action-label truncate" data-active-action-label>
+            {activeActionLabel}
+          </div>
+        )}
       </div>
 
       {/* Top-right: Minimal pause button */}
@@ -279,27 +348,41 @@ export const BattleCharacterPortrait = memo(function BattleCharacterPortrait({
 
 export interface BattleSkillButtonProps {
   teamSlotId: string;
+  battleUnitId?: string;
   riderName: string;
   slotBadge: 'A' | 'U';
   skill: SkillDefinition | null;
   accentColor: string;
   visualState: BattleSkillVisualState;
   reservationOrder: number | null;
-  /** Demo-only cooldown overlay value (never driven by real timers in Phase 04.1). */
-  demoCooldownSeconds?: number | null;
+  /** Authoritative ceiling-rounded cooldown seconds remaining (0 when ready). */
+  cooldownSeconds?: number;
+  /** Authoritative normalized cooldown progress in [0, 1] (0 = fresh CD, 1 = ready). */
+  cooldownProgress?: number;
+  /** Independent authoritative flags from selectUnitLiveSkillHudSnapshot. */
+  isExecuting?: boolean;
+  isWaiting?: boolean;
+  waitingReason?: ReservationWaitingReason;
+  canToggleReserve?: boolean;
   onToggleReserve: (skill: SkillDefinition) => void;
   onInspect: (skill: SkillDefinition) => void;
 }
 
 export const BattleSkillButton = memo(function BattleSkillButton({
   teamSlotId,
+  battleUnitId,
   riderName,
   slotBadge,
   skill,
   accentColor,
   visualState,
   reservationOrder,
-  demoCooldownSeconds = null,
+  cooldownSeconds = 0,
+  cooldownProgress = 1,
+  isExecuting = false,
+  isWaiting = false,
+  waitingReason = null,
+  canToggleReserve,
   onToggleReserve,
   onInspect,
 }: BattleSkillButtonProps) {
@@ -320,10 +403,18 @@ export const BattleSkillButton = memo(function BattleSkillButton({
   }, [clearLongPress]);
 
   const isUnavailable = !skill || visualState === 'unavailable';
-  const isDisabled = isUnavailable || visualState === 'disabled' || visualState === 'cooldown';
   const isReserved = reservationOrder !== null || visualState === 'reserved';
+  const isCooldown = cooldownSeconds > 0;
   const isSelected = visualState === 'selected';
-  const isCooldown = visualState === 'cooldown' && typeof demoCooldownSeconds === 'number';
+  const isTapDisabled =
+    isUnavailable ||
+    isExecuting ||
+    (typeof canToggleReserve === 'boolean'
+      ? !canToggleReserve
+      : visualState === 'disabled');
+
+  const clampedProgress = Math.min(1, Math.max(0, cooldownProgress));
+  const remainingPct = Math.round((1 - clampedProgress) * 100);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!skill || event.button === 2) return;
@@ -342,25 +433,53 @@ export const BattleSkillButton = memo(function BattleSkillButton({
       suppressClickRef.current = false;
       return;
     }
-    if (isDisabled) return;
+    if (isTapDisabled) return;
     onToggleReserve(skill);
   };
 
-  const borderColor = isReserved
-    ? '#D4B477'
-    : isSelected
-      ? '#E8E9ED'
-      : isUnavailable || isDisabled
-        ? '#303642'
-        : slotBadge === 'U'
-          ? '#D4B477'
-          : accentColor;
+  const borderColor = isExecuting
+    ? '#F5E6B8'
+    : isReserved
+      ? '#D4B477'
+      : isSelected
+        ? '#E8E9ED'
+        : isUnavailable || (isTapDisabled && !isCooldown)
+          ? '#303642'
+          : isCooldown
+            ? '#525A6B'
+            : slotBadge === 'U'
+              ? '#D4B477'
+              : accentColor;
+
+  const waitingBadgeText =
+    !isExecuting && !isCooldown && isWaiting && waitingReason
+      ? formatWaitingShortLabel(waitingReason, cooldownSeconds, false)
+      : null;
+
+  const stateTag = isExecuting
+    ? 'EXECUTING'
+    : isUnavailable || (isTapDisabled && !isCooldown && !isReserved)
+      ? 'DISABLED'
+      : isCooldown && isReserved
+        ? 'COOLDOWN_RESERVED'
+        : isCooldown
+          ? 'COOLDOWN'
+          : isReserved
+            ? 'RESERVED'
+            : isWaiting
+              ? 'WAITING'
+              : 'READY';
 
   return (
-    <div className="battle-skill-wrap" data-skill-slot={`${teamSlotId}-${slotBadge}`}>
+    <div
+      className="battle-skill-wrap"
+      data-skill-slot={`${teamSlotId}-${slotBadge}`}
+      data-battle-unit-id={battleUnitId ?? undefined}
+      data-skill-id={skill?.skillId ?? undefined}
+    >
       <button
         type="button"
-        disabled={isUnavailable || visualState === 'disabled'}
+        disabled={isTapDisabled}
         onClick={handleClick}
         onPointerDown={handlePointerDown}
         onPointerUp={clearLongPress}
@@ -369,27 +488,44 @@ export const BattleSkillButton = memo(function BattleSkillButton({
         onContextMenu={(e) => {
           if (!skill) return;
           e.preventDefault();
+          suppressClickRef.current = true;
+          clearLongPress();
           onInspect(skill);
         }}
         aria-pressed={isReserved}
         aria-label={
           skill
             ? `${riderName} ${slotBadge === 'A' ? 'Active' : 'Ultimate'} Skill: ${skill.skillName}${
-                reservationOrder !== null ? `, Reserved ${reservationOrder}` : ''
-              }${isCooldown ? `, Cooldown ${demoCooldownSeconds}s` : ''}`
+                isExecuting ? ', Executing' : ''
+              }${reservationOrder !== null ? `, Reserved ${reservationOrder}` : ''}${
+                isCooldown ? `, Cooldown ${cooldownSeconds}s` : ''
+              }${waitingBadgeText ? `, ${waitingBadgeText}` : ''}`
             : `${riderName} ${slotBadge === 'A' ? 'Active' : 'Ultimate'} Skill unavailable`
         }
         title={
           skill
-            ? `${skill.skillName} (${slotBadge === 'A' ? 'Active' : 'Ultimate'}) — Tap to reserve · Hold / Right-click for details`
+            ? `${skill.skillName} (${slotBadge === 'A' ? 'Active' : 'Ultimate'})${
+                isExecuting
+                  ? ' — Executing'
+                  : isCooldown
+                    ? ` — Cooldown ${cooldownSeconds}s · Tap to ${isReserved ? 'cancel reservation' : 'reserve'}`
+                    : isReserved
+                      ? ` — Reserved #${reservationOrder} · Tap to cancel`
+                      : ' — Tap to reserve'
+              } · Hold / Right-click for details`
             : 'Skill unavailable'
         }
-        data-visual-state={isReserved ? 'reserved' : visualState}
+        data-visual-state={stateTag}
+        data-on-cooldown={isCooldown ? 'true' : 'false'}
+        data-reserved={isReserved ? 'true' : 'false'}
+        data-executing={isExecuting ? 'true' : 'false'}
         style={{ borderColor }}
-        className={`battle-skill-btn ${
+        className={`battle-skill-btn ${isExecuting ? 'battle-skill-executing' : ''} ${
           isReserved ? 'battle-skill-reserved' : ''
-        } ${isSelected ? 'battle-skill-selected' : ''} ${
-          isDisabled ? 'battle-skill-disabled' : ''
+        } ${isCooldown && isReserved ? 'battle-skill-cooldown-reserved' : ''} ${
+          isSelected ? 'battle-skill-selected' : ''
+        } ${isTapDisabled && !isExecuting ? 'battle-skill-disabled' : ''} ${
+          isCooldown && !isTapDisabled ? 'battle-skill-cooldown-reservable' : ''
         }`}
       >
         <SkillIcon
@@ -411,25 +547,46 @@ export const BattleSkillButton = memo(function BattleSkillButton({
           {slotBadge}
         </span>
 
-        {/* Cooldown visual state overlay (inactive demo support only) */}
-        {isCooldown && (
+        {/* Authoritative cooldown overlay + pixel progress sweep (independent of reservation badge) */}
+        {isCooldown && !isExecuting && (
           <span className="battle-skill-cooldown-overlay" aria-hidden="true">
-            <span className="font-pixel tabular-nums">{demoCooldownSeconds}</span>
+            <span
+              className="battle-skill-cd-fill"
+              style={{ height: `${remainingPct}%` }}
+            />
+            <span className="battle-skill-cd-num font-pixel tabular-nums">
+              {cooldownSeconds}
+            </span>
           </span>
         )}
 
-        {/* Gold reservation sequence badge (1 / 2 / 3) */}
-        {reservationOrder !== null && (
+        {/* Active executing marker (never cancellable through pending controls) */}
+        {isExecuting && (
+          <span className="battle-skill-exec-badge font-pixel" aria-hidden="true">
+            ACT
+          </span>
+        )}
+
+        {/* Subtle waiting status badge when not on cooldown or executing */}
+        {waitingBadgeText && waitingBadgeText !== 'WAIT' && waitingBadgeText !== 'PAUSE' && (
+          <span className="battle-skill-wait-badge font-pixel" aria-hidden="true">
+            {waitingBadgeText}
+          </span>
+        )}
+
+        {/* Gold reservation sequence badge (1 / 2 / 3) — visible even while on cooldown */}
+        {reservationOrder !== null && !isExecuting && (
           <span className="battle-reserve-badge" aria-hidden="true">
             {reservationOrder}
           </span>
         )}
       </button>
 
-      {/* Subtle desktop inspect button (never triggers reservation) */}
+      {/* Subtle inspect button (never triggers reservation) */}
       {skill && (
         <button
           type="button"
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             onInspect(skill);
@@ -451,184 +608,257 @@ export const BattleSkillButton = memo(function BattleSkillButton({
 
 export interface BattleControlProps {
   teamSlots: readonly TeamFormationSlot[];
-  /** Authoritative player Combat Units from CombatSession (overrides demo HP when provided). */
+  /** Authoritative player Combat Units from CombatSession. */
   playerUnits?: readonly CombatUnit[];
+  /** Authoritative combined HUD snapshot from selectBattleHudSnapshot. */
+  battleHud: BattleHudSnapshot;
   reservations: readonly SkillReservationEntry[];
   maxReservations: number;
   selectedSkillKey: string | null;
   notice: string | null;
-  onToggleReserve: (teamSlotId: string, riderId: string, skill: SkillDefinition) => void;
+  onToggleReserve: (
+    teamSlotId: string,
+    battleUnitId: string,
+    riderId: string,
+    skill: SkillDefinition
+  ) => void;
+  onCancelReservation: (
+    teamSlotId: string,
+    skillId: string,
+    reservationOrder: number
+  ) => void;
   onResetReservations: () => void;
   onInspectSkill: (skill: SkillDefinition) => void;
-  /** Optional demo-only cooldown map keyed by skillId (empty by default). */
-  demoCooldownBySkillId?: Readonly<Record<string, number>>;
-  /** Live authoritative cooldowns (seconds remaining) keyed by `${battleUnitId}:${skillSlot}`. */
-  skillCooldownsByUnitSlot?: Readonly<Record<string, number>>;
-  /** When true (victory/defeat/draw), disables skill reservation controls. */
+  /** When true (victory/defeat/draw/opening), disables skill reservation controls. */
   isBattleFinished?: boolean;
 }
 
 /**
- * Compact 7K-inspired bottom-right floating Battle Control:
+ * Compact 7K-inspired bottom-right floating Battle Control + Live 3-Slot FIFO Action Queue:
+ *  - Driven strictly by authoritative CombatSession selectors (no demo HP or mock timers)
  *  - Only deployed members rendered, anchored bottom-right (1..3 Riders)
- *  - Each unit: Non-Chibi Full Art portrait + stacked A (upper) / U (lower) + compact HP bar
- *  - Reads authoritative HP & lifeState from CombatUnit when provided
- *  - Basic Attack and Passive Skill never occupy manual slots
+ *  - Each unit: Non-Chibi Full Art portrait + stacked A (upper) / U (lower) + live HP bar
+ *  - Eligible skills may be reserved while on cooldown (displays both CD and queue badge)
  */
 export const BattleControl = memo(function BattleControl({
   teamSlots,
   playerUnits,
+  battleHud,
   reservations,
   maxReservations,
   selectedSkillKey,
   notice,
   onToggleReserve,
+  onCancelReservation,
   onResetReservations,
   onInspectSkill,
-  demoCooldownBySkillId,
-  skillCooldownsByUnitSlot,
   isBattleFinished = false,
 }: BattleControlProps) {
   const { lang } = useLanguage();
   const t = UI_STRINGS[lang];
-
-  const orderByKey = new Map<string, number>();
-  for (const entry of reservations) {
-    orderByKey.set(`${entry.teamSlotId}:${entry.skillId}`, entry.reservationOrder);
-  }
+  const isInteractive = battleHud.isInteractionEnabled && !isBattleFinished;
+  const queueItems = battleHud.queue.items;
+  const slotIndices = Array.from({ length: Math.min(3, Math.max(1, maxReservations)) }, (_, i) => i);
 
   return (
     <section
       className="battle-control-dock"
       style={{ zIndex: BATTLE_LAYER_Z_INDEX.floatingHud }}
-      aria-label="Battle control and skill reservation"
+      aria-label="Battle control and live skill reservation queue"
+      data-interaction-enabled={isInteractive ? 'true' : 'false'}
     >
-      {/* Compact inline reservation utility row */}
-      <div className="battle-control-bar">
-        <div className="battle-reserve-status">
-          {notice ? (
-            <span className="battle-reserve-notice">{notice}</span>
-          ) : (
-            <span className="battle-reserve-count tabular-nums">
-              {reservations.length}/{maxReservations}
-            </span>
-          )}
+      {/* Compact authoritative 3-slot FIFO Action Queue strip */}
+      <div
+        className="battle-control-bar"
+        aria-label={`Skill reservation queue (${reservations.length} of ${maxReservations})`}
+      >
+        <div className="battle-live-queue" role="list" aria-label="Pending skill reservations">
+          {slotIndices.map((idx) => {
+            const item = queueItems[idx] ?? null;
+            if (!item) {
+              return (
+                <div
+                  key={`empty_${idx}`}
+                  className="battle-queue-slot is-empty"
+                  role="listitem"
+                  aria-label={`Queue slot ${idx + 1} empty`}
+                >
+                  <span className="battle-queue-pos font-pixel">{idx + 1}</span>
+                  <span className="battle-queue-empty-label">—</span>
+                </div>
+              );
+            }
+            const unit = item.battleUnitId
+              ? playerUnits?.find((u) => u.battleUnitId === item.battleUnitId) ?? null
+              : null;
+            const rider = RIDER_BY_ID[item.entry.riderId];
+            const casterShort = (unit?.displayName ?? rider?.name ?? item.entry.teamSlotId)
+              .replace(/^Kamen Rider\s+/i, '');
+            const skillDef =
+              unit && item.skillSlot
+                ? unit.resolvedSkillData?.[item.skillSlot]?.originalSkill ??
+                  unit.skills[item.skillSlot].definition
+                : null;
+            const statusText = formatWaitingShortLabel(
+              item.waitingReason,
+              item.displayCooldownSeconds,
+              item.isReady
+            );
+            const isSlotReady = item.isReady;
+
+            return (
+              <div
+                key={`${item.entry.teamSlotId}_${item.entry.skillId}_${item.reservationOrder}`}
+                className={`battle-queue-slot ${isSlotReady ? 'is-ready' : 'is-waiting'}`}
+                role="listitem"
+                data-queue-position={item.reservationOrder}
+                data-queue-skill-id={item.entry.skillId}
+                title={`${item.reservationOrder}. ${casterShort} — ${item.skillName ?? item.entry.skillId} (${item.waitingMessage ?? statusText})`}
+              >
+                <span className="battle-queue-pos font-pixel">{item.reservationOrder}</span>
+                <div className="battle-queue-icon">
+                  <SkillIcon
+                    skillId={item.entry.skillId}
+                    skillType={skillDef?.skillType ?? (item.skillSlot === 'ultimateSkill' ? 'ULTIMATE_SKILL' : 'ACTIVE_SKILL')}
+                    iconAsset={skillDef?.iconAsset}
+                    accentColor={item.skillSlot === 'ultimateSkill' ? '#D4B477' : '#E8E9ED'}
+                    alt={item.skillName ?? item.entry.skillId}
+                    className="h-full w-full"
+                  />
+                </div>
+                <div className="battle-queue-meta">
+                  <span className="battle-queue-skill truncate">
+                    {item.skillName ?? casterShort}
+                  </span>
+                  <span className="battle-queue-sub truncate">
+                    <span className="battle-queue-caster">{casterShort}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className={`battle-queue-status tabular-nums ${isSlotReady ? 'text-[#D4B477]' : 'text-[#9299A6]'}`}>
+                      {statusText}
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isInteractive}
+                  onClick={() =>
+                    onCancelReservation(
+                      item.entry.teamSlotId,
+                      item.entry.skillId,
+                      item.reservationOrder
+                    )
+                  }
+                  aria-label={`Cancel reservation ${item.reservationOrder}: ${item.skillName ?? item.entry.skillId}`}
+                  title="Cancel pending reservation"
+                  className="battle-queue-cancel-btn"
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
         </div>
 
-        <button
-          type="button"
-          onClick={onResetReservations}
-          disabled={reservations.length === 0}
-          aria-label="Reset reserved skills"
-          className="battle-reset-btn"
-        >
-          {t.reset}
-        </button>
+        <div className="battle-queue-actions">
+          <div className="battle-reserve-status">
+            {notice ? (
+              <span className="battle-reserve-notice" role="status">{notice}</span>
+            ) : (
+              <span className="battle-reserve-count tabular-nums">
+                {reservations.length}/{maxReservations}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onResetReservations}
+            disabled={!isInteractive || reservations.length === 0}
+            aria-label="Clear pending reserved skills"
+            title="Clear pending reservations only"
+            className="battle-reset-btn"
+          >
+            {t.reset}
+          </button>
+        </div>
       </div>
 
       {/* Deployed Rider units (1..3, anchored bottom-right) */}
       <div className="battle-control-units" role="group" aria-label="Team Rider battle skills">
         {teamSlots.slice(0, 3).map((slot) => {
           const combatUnit = playerUnits?.find((u) => u.slotId === slot.teamSlotId) ?? null;
-          const rider = combatUnit
-            ? RIDER_BY_ID[combatUnit.riderId]
-            : slot.riderId
-              ? RIDER_BY_ID[slot.riderId]
-              : undefined;
+          if (!combatUnit) return null;
+          const rider = RIDER_BY_ID[combatUnit.riderId];
           if (!rider) return null;
 
           const activeForm =
-            (combatUnit?.formId ?? slot.formId
+            (combatUnit.formId
               ? RIDER_FORMS.find(
                   (f) =>
-                    f.formId === (combatUnit?.formId ?? slot.formId) &&
+                    f.formId === combatUnit.formId &&
                     f.parentRiderId === rider.id
                 )
               : undefined) ?? getRiderBaseForm(rider.id);
           const effective = activeForm
             ? resolveEffectiveFormTraits(rider, activeForm)
             : { attribute: rider.attribute, element: rider.attribute, fullArt: rider.assets.fullArt };
-          const fallbackSkills = resolveRiderSkills(rider, activeForm);
-          const activeSkill = combatUnit
-            ? combatUnit.skills.activeSkill.definition
-            : fallbackSkills.activeSkill;
-          const ultimateSkill = combatUnit
-            ? combatUnit.skills.ultimateSkill.definition
-            : fallbackSkills.ultimateSkill;
           const elemColor =
-            ATTRIBUTES[combatUnit?.attribute ?? combatUnit?.element ?? effective.attribute].color;
-          const placement = DEFAULT_FORMATION_SLOTS[slot.teamSlotId as BattleSlotId];
-          const isDefeated = combatUnit?.lifeState === 'defeated';
-          const currentHP = combatUnit ? getUnitCurrentHp(combatUnit) : undefined;
-          const maxHP = combatUnit ? getUnitMaxHp(combatUnit) : undefined;
-          const fallbackDemoHp = combatUnit ? undefined : placement?.demoHpPercent ?? 100;
+            ATTRIBUTES[combatUnit.attribute ?? combatUnit.element ?? effective.attribute].color;
+          const isDefeated = combatUnit.lifeState === 'defeated' || combatUnit.currentHp <= 0;
+          const currentHP = getUnitCurrentHp(combatUnit);
+          const maxHP = getUnitMaxHp(combatUnit);
+
+          const activeHud: LiveSkillSlotHudSnapshot | null =
+            battleHud.skillStatesByUnitSlot[`${combatUnit.battleUnitId}:activeSkill`] ?? null;
+          const ultimateHud: LiveSkillSlotHudSnapshot | null =
+            battleHud.skillStatesByUnitSlot[`${combatUnit.battleUnitId}:ultimateSkill`] ?? null;
+
+          const activeSkill = activeHud?.skillDef ?? combatUnit.skills.activeSkill.definition;
+          const ultimateSkill = ultimateHud?.skillDef ?? combatUnit.skills.ultimateSkill.definition;
 
           const activeKey = activeSkill ? `${slot.teamSlotId}:${activeSkill.skillId}` : null;
           const ultimateKey = ultimateSkill ? `${slot.teamSlotId}:${ultimateSkill.skillId}` : null;
 
-          const activeOrder = activeKey ? orderByKey.get(activeKey) ?? null : null;
-          const ultimateOrder = ultimateKey ? orderByKey.get(ultimateKey) ?? null : null;
-
-          const liveActiveCd = combatUnit
-            ? skillCooldownsByUnitSlot?.[`${combatUnit.battleUnitId}:activeSkill`]
-            : undefined;
-          const liveUltimateCd = combatUnit
-            ? skillCooldownsByUnitSlot?.[`${combatUnit.battleUnitId}:ultimateSkill`]
-            : undefined;
-
-          const activeCooldown =
-            typeof liveActiveCd === 'number' && liveActiveCd > 0
-              ? Math.ceil(liveActiveCd)
-              : activeSkill
-                ? demoCooldownBySkillId?.[activeSkill.skillId] ?? null
-                : null;
-          const ultimateCooldown =
-            typeof liveUltimateCd === 'number' && liveUltimateCd > 0
-              ? Math.ceil(liveUltimateCd)
-              : ultimateSkill
-                ? demoCooldownBySkillId?.[ultimateSkill.skillId] ?? null
-                : null;
-
-          const resolveState = (
+          const mapHudToVisualState = (
+            snap: LiveSkillSlotHudSnapshot | null,
             skill: SkillDefinition | null,
-            key: string | null,
-            order: number | null,
-            cooldown: number | null
+            key: string | null
           ): BattleSkillVisualState => {
-            if (!skill) return 'unavailable';
-            if (isDefeated || isBattleFinished) return 'disabled';
-            if (typeof cooldown === 'number' && cooldown > 0) return 'cooldown';
-            if (order !== null) return 'reserved';
+            if (!skill || !snap) return 'unavailable';
+            if (snap.primaryState === 'EXECUTING') return 'executing';
+            if (!isInteractive || snap.primaryState === 'DISABLED') return 'disabled';
+            if (snap.primaryState === 'COOLDOWN') return 'cooldown';
+            if (snap.primaryState === 'RESERVED') return 'reserved';
+            if (snap.primaryState === 'WAITING') return 'waiting';
             if (key && selectedSkillKey === key) return 'selected';
-            if (reservations.length >= maxReservations) return 'disabled';
-            return 'available';
+            return 'ready';
           };
 
           return (
             <div
-              key={combatUnit?.battleUnitId ?? slot.teamSlotId}
+              key={combatUnit.battleUnitId}
               className={`battle-unit-card ${
                 isDefeated ? 'battle-unit-card-defeated' : ''
               }`}
               data-control-slot={slot.teamSlotId}
-              data-life-state={combatUnit?.lifeState ?? 'alive'}
+              data-battle-unit-id={combatUnit.battleUnitId}
+              data-life-state={isDefeated ? 'defeated' : combatUnit.lifeState}
             >
               <div className="battle-unit-top-row">
-                {/* Non-Chibi Full Art Portrait + tiny HP bar */}
+                {/* Non-Chibi Full Art Portrait + authoritative live HP bar */}
                 <div className="battle-unit-portrait-col">
                   <BattleCharacterPortrait
                     rider={rider}
                     accentColor={elemColor}
-                    fullArtOverride={combatUnit?.assets.fullArt ?? effective.fullArt}
+                    fullArtOverride={combatUnit.assets.fullArt ?? effective.fullArt}
                     isDefeated={isDefeated}
                   />
                   <div className="battle-unit-hp-slot">
                     <PremiumPixelHPBar
-                      label={combatUnit?.displayName ?? rider.name}
+                      label={combatUnit.displayName}
                       currentHP={currentHP}
                       maxHP={maxHP}
-                      shieldAmount={combatUnit ? getUnitCurrentShield(combatUnit) : 0}
-                      hpPercentage={fallbackDemoHp}
+                      shieldAmount={getUnitCurrentShield(combatUnit)}
                       displayVariant="compact"
                     />
                   </div>
@@ -638,26 +868,42 @@ export const BattleControl = memo(function BattleControl({
                 <div className="battle-unit-skill-col">
                   <BattleSkillButton
                     teamSlotId={slot.teamSlotId}
-                    riderName={rider.name}
+                    battleUnitId={combatUnit.battleUnitId}
+                    riderName={combatUnit.displayName}
                     slotBadge="A"
                     skill={activeSkill}
                     accentColor={elemColor}
-                    visualState={resolveState(activeSkill, activeKey, activeOrder, activeCooldown)}
-                    reservationOrder={activeOrder}
-                    demoCooldownSeconds={activeCooldown}
-                    onToggleReserve={(skill) => onToggleReserve(slot.teamSlotId, rider.id, skill)}
+                    visualState={mapHudToVisualState(activeHud, activeSkill, activeKey)}
+                    reservationOrder={activeHud?.reservationOrder ?? null}
+                    cooldownSeconds={activeHud?.displayCooldownSeconds ?? 0}
+                    cooldownProgress={activeHud?.cooldownProgress ?? 1}
+                    isExecuting={activeHud?.isExecuting ?? false}
+                    isWaiting={activeHud?.isWaiting ?? false}
+                    waitingReason={activeHud?.waitingReason ?? null}
+                    canToggleReserve={isInteractive && (activeHud?.canToggleReserve ?? false)}
+                    onToggleReserve={(skill) =>
+                      onToggleReserve(slot.teamSlotId, combatUnit.battleUnitId, rider.id, skill)
+                    }
                     onInspect={onInspectSkill}
                   />
                   <BattleSkillButton
                     teamSlotId={slot.teamSlotId}
-                    riderName={rider.name}
+                    battleUnitId={combatUnit.battleUnitId}
+                    riderName={combatUnit.displayName}
                     slotBadge="U"
                     skill={ultimateSkill}
                     accentColor="#D4B477"
-                    visualState={resolveState(ultimateSkill, ultimateKey, ultimateOrder, ultimateCooldown)}
-                    reservationOrder={ultimateOrder}
-                    demoCooldownSeconds={ultimateCooldown}
-                    onToggleReserve={(skill) => onToggleReserve(slot.teamSlotId, rider.id, skill)}
+                    visualState={mapHudToVisualState(ultimateHud, ultimateSkill, ultimateKey)}
+                    reservationOrder={ultimateHud?.reservationOrder ?? null}
+                    cooldownSeconds={ultimateHud?.displayCooldownSeconds ?? 0}
+                    cooldownProgress={ultimateHud?.cooldownProgress ?? 1}
+                    isExecuting={ultimateHud?.isExecuting ?? false}
+                    isWaiting={ultimateHud?.isWaiting ?? false}
+                    waitingReason={ultimateHud?.waitingReason ?? null}
+                    canToggleReserve={isInteractive && (ultimateHud?.canToggleReserve ?? false)}
+                    onToggleReserve={(skill) =>
+                      onToggleReserve(slot.teamSlotId, combatUnit.battleUnitId, rider.id, skill)
+                    }
                     onInspect={onInspectSkill}
                   />
                 </div>

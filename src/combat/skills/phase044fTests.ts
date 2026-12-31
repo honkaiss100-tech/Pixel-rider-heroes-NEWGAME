@@ -46,6 +46,7 @@ import type {
   CombatStats,
   EnemyEncounterDefinition,
 } from '../../combatState';
+import { createStatefulSeededRng } from '../targeting/targetingConfig';
 import { AWAKENING_REGISTRY } from '../../progression/awakeningDatabase';
 import {
   EQUIPMENT_SET_ORDER,
@@ -1092,9 +1093,14 @@ export function runAllPhase044FTests(): Phase044FTestSuiteReport {
         assert(s.simulationTimeMs === pausedTime, 'Paused session must not advance time');
         s = setCombatSessionPaused(s, false).session;
 
+        const dmgRng = createStatefulSeededRng(4409);
+        const tgtRng = createStatefulSeededRng(9044);
         const ticks = speed === 1 ? 60 : 30;
         for (let i = 0; i < ticks && s.battleOutcome === null; i++) {
-          s = stepCombatSimulation(s, 150 * speed).session;
+          s = stepCombatSimulation(s, 150 * speed, {
+            randomSource: dmgRng,
+            targetingRandomSource: tgtRng,
+          }).session;
         }
         return s;
       };

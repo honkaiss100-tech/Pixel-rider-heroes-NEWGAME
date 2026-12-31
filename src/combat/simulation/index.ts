@@ -10,3 +10,4 @@
 export * from './combatFixtures';
 export * from './combatSimulation';
 export * from './combatSimulationDriver';
+export * from './enemyAi';
