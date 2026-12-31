@@ -1523,7 +1523,8 @@ export function settleAuthorizedBattleResult(
       roster,
       nextDestination: resolveNextStageDestination(
         existingReceipt.stageId,
-        countUnlockedResourceDungeonsEasy(inventory)
+        countUnlockedResourceDungeonsEasy(inventory),
+        inventory.clearedStageIds
       ),
       message: buildSettlementSummaryMessage(existingReceipt, true),
     };
@@ -1920,7 +1921,8 @@ export function settleAuthorizedBattleResult(
     roster: nextRoster,
     nextDestination: resolveNextStageDestination(
       resultSnapshot.stageId,
-      countUnlockedResourceDungeonsEasy(nextInventory)
+      countUnlockedResourceDungeonsEasy(nextInventory),
+      nextInventory.clearedStageIds
     ),
     message: buildSettlementSummaryMessage(receipt, false),
   };

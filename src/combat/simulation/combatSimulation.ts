@@ -34,12 +34,14 @@ import type { BattleSpeedMode } from '../../battleData';
 import type { SkillDefinition } from '../../skillDatabase';
 import {
   COMBAT_TIMING_CONFIG,
+  buildEnemyCombatUnits,
   calculateActionIntervalMs,
   deriveActionTimerFromTiming,
   getAllCombatUnits,
   getCombatUnitById,
   getUnitRemainingWaitMs,
   getUnitShieldInstances,
+  initializeSessionSkillCooldowns,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
 } from '../../combatState';
@@ -464,6 +466,414 @@ function finalizeBattleOutcome(
   );
 
   return next;
+}
+
+// =============================================================================
+// PHASE 05.2 / 05.3 — MULTI-WAVE TRANSITIONS & BOSS PHASE EVALUATION
+// =============================================================================
+
+export interface WaveTransitionAdvanceResult {
+  readonly session: CombatSession;
+  readonly emittedEvents: readonly CombatEventRecord[];
+  readonly meaningfulChange: boolean;
+  readonly waveStarted: boolean;
+}
+
+export interface CampaignBalanceObservation {
+  readonly stageId: string;
+  readonly outcome: BattleOutcome | null;
+  readonly durationSeconds: number;
+  readonly wavesCleared: number;
+  readonly totalWaves: number;
+  readonly totalEnemiesDefeated: number;
+  readonly livingPlayerCount: number;
+  readonly totalPlayerCount: number;
+  readonly playerDamageDealt: number;
+  readonly playerDamageTaken: number;
+  readonly bossEncountered: boolean;
+  readonly bossDefeated: boolean;
+  readonly bossPhaseTransitions: number;
+}
+
+/**
+ * Evaluates exact-once Boss phase triggers for all living Boss units.
+ * Single-phase bosses (bossPhases empty or omitted) remain strictly inert.
+ */
+export function evaluateBossPhaseTransitions(
+  session: CombatSession,
+  emittedCollector?: CombatEventRecord[],
+  encounterEventKeys?: readonly string[]
+): CombatSession {
+  const livingBosses = session.enemyUnits.filter(
+    (u) =>
+      u.isBoss &&
+      isUnitEligibleForNormalTarget(u) &&
+      u.bossPhases &&
+      u.bossPhases.length > 0
+  );
+  if (livingBosses.length === 0) return session;
+
+  const triggered = new Set(session.bossPhaseTriggeredKeys ?? []);
+  const eventKeySet = encounterEventKeys ? new Set(encounterEventKeys) : null;
+  let next = session;
+
+  for (const boss of livingBosses) {
+    const phases = [...(boss.bossPhases ?? [])].sort(
+      (a, b) => a.phaseNumber - b.phaseNumber
+    );
+    const hpRatio = boss.maxHp > 0 ? boss.currentHp / boss.maxHp : 0;
+
+    for (const phase of phases) {
+      const key = `${boss.battleUnitId}:${phase.phaseId}`;
+      if (triggered.has(key)) continue;
+
+      let shouldTrigger = false;
+      if (phase.triggerType === 'HP_PERCENT') {
+        const threshold = phase.hpPercentThreshold;
+        if (typeof threshold === 'number' && Number.isFinite(threshold)) {
+          shouldTrigger = hpRatio <= threshold / 100;
+        }
+      } else if (phase.triggerType === 'STATUS_ACTIVE') {
+        shouldTrigger =
+          Boolean(phase.statusId) &&
+          boss.statusEffects.some((s) => s.statusId === phase.statusId);
+      } else if (phase.triggerType === 'ENCOUNTER_EVENT') {
+        shouldTrigger =
+          Boolean(phase.encounterEventKey) &&
+          Boolean(eventKeySet?.has(phase.encounterEventKey as string));
+      }
+
+      if (!shouldTrigger) continue;
+      triggered.add(key);
+
+      next = {
+        ...next,
+        bossPhaseTriggeredKeys: Array.from(triggered),
+      };
+      next = appendEvent(
+        next,
+        'BOSS_PHASE_CHANGED',
+        {
+          timestampMs: next.simulationTimeMs,
+          actorBattleUnitId: boss.battleUnitId,
+          message:
+            phase.message ??
+            `${boss.displayName} entered Phase ${phase.phaseNumber}: ${phase.label}`,
+          payload: {
+            phaseId: phase.phaseId,
+            phaseNumber: phase.phaseNumber,
+            label: phase.label,
+            triggerType: phase.triggerType,
+          },
+        },
+        emittedCollector
+      );
+    }
+  }
+
+  return next;
+}
+
+function beginWaveTransition(
+  session: CombatSession,
+  emittedCollector?: CombatEventRecord[]
+): CombatSession {
+  const remaining = session.remainingWaves ?? [];
+  const nextWave = remaining[0];
+  if (!nextWave) {
+    return finalizeBattleOutcome(session, 'victory', emittedCollector);
+  }
+
+  const completedWaveNum = session.waveCurrent;
+  const totalWaves = session.waveTotal;
+  const completedLabel = `WAVE ${completedWaveNum}/${totalWaves} COMPLETE`;
+  const nextLabel = nextWave.isBossWave
+    ? `WAVE ${nextWave.waveNumber}/${totalWaves} · BOSS`
+    : nextWave.isFinalWave
+      ? `FINAL WAVE ${nextWave.waveNumber}/${totalWaves}`
+      : `WAVE ${nextWave.waveNumber}/${totalWaves}`;
+  const durationMs =
+    typeof session.waveTransitionDurationMs === 'number' &&
+    Number.isFinite(session.waveTransitionDurationMs) &&
+    session.waveTransitionDurationMs > 0
+      ? session.waveTransitionDurationMs
+      : COMBAT_TIMING_CONFIG.waveTransitionDurationMs;
+
+  let next: CombatSession = {
+    ...session,
+    waveTransitionState: 'TRANSITIONING',
+    waveTransitionRemainingMs: durationMs,
+    waveTransitionDurationMs: durationMs,
+    waveTransitionCompletedLabel: completedLabel,
+    waveTransitionNextLabel: nextLabel,
+    waveTransitionNonce: (session.waveTransitionNonce ?? 0) + 1,
+    activeAction: null,
+    pendingCounterattacks: [],
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+
+  next = appendEvent(
+    next,
+    'WAVE_COMPLETED',
+    {
+      timestampMs: next.simulationTimeMs,
+      message: completedLabel,
+      payload: {
+        completedWaveNumber: completedWaveNum,
+        totalWaves,
+      },
+    },
+    emittedCollector
+  );
+  next = appendEvent(
+    next,
+    'WAVE_TRANSITION_STARTED',
+    {
+      timestampMs: next.simulationTimeMs,
+      message: nextLabel,
+      payload: {
+        nextWaveNumber: nextWave.waveNumber,
+        isBossWave: Boolean(nextWave.isBossWave),
+        isFinalWave: Boolean(nextWave.isFinalWave),
+        durationMs,
+      },
+    },
+    emittedCollector
+  );
+
+  return next;
+}
+
+/**
+ * Routes battle outcome checks so clearing a non-final wave begins a wave
+ * transition instead of ending the battle. Defeat/Draw ALWAYS terminate immediately.
+ */
+function handleEncounterOutcome(
+  session: CombatSession,
+  outcome: BattleOutcome,
+  emittedCollector?: CombatEventRecord[]
+): CombatSession {
+  if (outcome === 'victory' && (session.remainingWaves?.length ?? 0) > 0) {
+    return beginWaveTransition(session, emittedCollector);
+  }
+  return finalizeBattleOutcome(session, outcome, emittedCollector);
+}
+
+/**
+ * Advances the unscaled real-time wave transition banner and spawns the next wave
+ * while preserving player HP, defeated allies, cooldowns, passives, statuses,
+ * Auto Battle mode, and valid queued reservations.
+ */
+export function advanceWaveTransition(
+  session: CombatSession,
+  unscaledDeltaMs: number,
+  options?: CombatSimulationStepOptions
+): WaveTransitionAdvanceResult {
+  if (
+    session.phase !== 'running' ||
+    session.isPaused ||
+    session.battleOutcome !== null ||
+    session.waveTransitionState !== 'TRANSITIONING' ||
+    !Number.isFinite(unscaledDeltaMs) ||
+    unscaledDeltaMs < 0
+  ) {
+    return {
+      session,
+      emittedEvents: [],
+      meaningfulChange: false,
+      waveStarted: false,
+    };
+  }
+
+  const remainingMs = Math.max(
+    0,
+    (session.waveTransitionRemainingMs ?? 0) - unscaledDeltaMs
+  );
+  if (remainingMs > COMBAT_TIMING_CONFIG.timestampEpsilonMs) {
+    return {
+      session: {
+        ...session,
+        waveTransitionRemainingMs: remainingMs,
+      },
+      emittedEvents: [],
+      meaningfulChange: false,
+      waveStarted: false,
+    };
+  }
+
+  const remainingWaves = session.remainingWaves ?? [];
+  const nextWave = remainingWaves[0];
+  const emitted: CombatEventRecord[] = [];
+  if (!nextWave) {
+    const finalized = finalizeBattleOutcome(
+      {
+        ...session,
+        waveTransitionState: 'IDLE',
+        waveTransitionRemainingMs: 0,
+      },
+      'victory',
+      emitted
+    );
+    return {
+      session: finalized,
+      emittedEvents: emitted,
+      meaningfulChange: true,
+      waveStarted: false,
+    };
+  }
+
+  const historicalEnemies = [
+    ...(session.defeatedWaveEnemyHistory ?? []),
+    ...session.enemyUnits,
+  ];
+  const buildRes = buildEnemyCombatUnits(
+    session.sessionId,
+    nextWave.enemies,
+    nextWave.waveNumber,
+    historicalEnemies.length * 10
+  );
+  const simTimeMs = session.simulationTimeMs;
+  const spawnedEnemies = buildRes.enemyUnits.map((enemy) => {
+    const intervalMs = enemy.actionTiming.actionIntervalMs;
+    return {
+      ...enemy,
+      actionTiming: {
+        ...enemy.actionTiming,
+        actionState: 'waiting' as const,
+        nextReadyAtMs: simTimeMs + intervalMs,
+        readySinceMs: null,
+        lastActionStartedAtMs: null,
+        lastActionCompletedAtMs: null,
+        completedActionCount: 0,
+      },
+    };
+  });
+
+  // Merge fresh cooldowns for newly spawned enemies while preserving ALL player cooldowns
+  const enemyInitialCooldowns = initializeSessionSkillCooldowns(
+    [],
+    spawnedEnemies,
+    simTimeMs
+  );
+  const mergedCooldowns = {
+    ...(session.skillCooldowns ?? {}),
+    ...enemyInitialCooldowns,
+  };
+
+  let next: CombatSession = {
+    ...session,
+    enemyUnits: spawnedEnemies,
+    defeatedWaveEnemyHistory: historicalEnemies,
+    remainingWaves: remainingWaves.slice(1),
+    currentWaveIndex: (session.currentWaveIndex ?? 0) + 1,
+    waveCurrent: nextWave.waveNumber,
+    currentWaveIsBoss: Boolean(
+      nextWave.isBossWave || spawnedEnemies.some((u) => u.isBoss)
+    ),
+    waveTransitionState: 'IDLE',
+    waveTransitionRemainingMs: 0,
+    waveTransitionCompletedLabel: null,
+    waveTransitionNextLabel: null,
+    skillCooldowns: mergedCooldowns,
+    activeAction: null,
+    pendingCounterattacks: [],
+    actionController: {
+      currentAction: null,
+      isActionLocked: false,
+    },
+  };
+
+  if ((next.skillReservations?.length ?? 0) > 0) {
+    next = cleanupInvalidSkillReservations(next, options).session;
+  }
+
+  next = syncTeamAurasAndContinuousPassives(next, { emittedCollector: emitted });
+  next = syncAllUnitActionTimers(next);
+  next = appendEvent(
+    next,
+    'WAVE_STARTED',
+    {
+      timestampMs: simTimeMs,
+      message: nextWave.isBossWave
+        ? `WAVE ${nextWave.waveNumber}/${next.waveTotal} — BOSS ENGAGED`
+        : `WAVE ${nextWave.waveNumber}/${next.waveTotal} STARTED`,
+      payload: {
+        waveNumber: nextWave.waveNumber,
+        totalWaves: next.waveTotal,
+        isBossWave: Boolean(nextWave.isBossWave),
+        isFinalWave: Boolean(nextWave.isFinalWave),
+        enemyCount: spawnedEnemies.length,
+      },
+    },
+    emitted
+  );
+
+  return {
+    session: next,
+    emittedEvents: emitted,
+    meaningfulChange: true,
+    waveStarted: true,
+  };
+}
+
+/**
+ * Pure dev-only balance observation snapshot computed strictly from authoritative
+ * CombatSession state and events.
+ */
+export function computeCampaignBalanceObservation(
+  session: CombatSession
+): CampaignBalanceObservation {
+  const allEnemies = [
+    ...(session.defeatedWaveEnemyHistory ?? []),
+    ...session.enemyUnits,
+  ];
+  const durationMs = session.terminalAtMs ?? session.simulationTimeMs;
+  const totalWaves = Math.max(1, session.waveTotal);
+  const completedWaveEvents = session.events.filter(
+    (e) => e.type === 'WAVE_COMPLETED'
+  ).length;
+  const wavesCleared =
+    session.battleOutcome === 'victory' ? totalWaves : completedWaveEvents;
+  let playerDamageDealt = 0;
+  let playerDamageTaken = 0;
+  let bossPhaseTransitions = 0;
+
+  const playerIds = new Set(session.playerUnits.map((u) => u.battleUnitId));
+  for (const evt of session.events) {
+    if (evt.type === 'DAMAGE_APPLIED' && evt.damageResult) {
+      const dmg = evt.damageResult.actualHpLoss ?? 0;
+      if (evt.actorBattleUnitId && playerIds.has(evt.actorBattleUnitId)) {
+        playerDamageDealt += dmg;
+      }
+      if (evt.targetBattleUnitId && playerIds.has(evt.targetBattleUnitId)) {
+        playerDamageTaken += dmg;
+      }
+    } else if (evt.type === 'BOSS_PHASE_CHANGED') {
+      bossPhaseTransitions += 1;
+    }
+  }
+
+  const bosses = allEnemies.filter((e) => e.isBoss);
+  return {
+    stageId: session.stageId,
+    outcome: session.battleOutcome,
+    durationSeconds: Number((durationMs / 1000).toFixed(2)),
+    wavesCleared,
+    totalWaves,
+    totalEnemiesDefeated: allEnemies.filter((e) => e.lifeState === 'defeated')
+      .length,
+    livingPlayerCount: session.playerUnits.filter(isUnitEligibleForNormalTarget)
+      .length,
+    totalPlayerCount: session.playerUnits.length,
+    playerDamageDealt,
+    playerDamageTaken,
+    bossEncountered: bosses.length > 0,
+    bossDefeated: bosses.length > 0 && bosses.every((b) => b.lifeState === 'defeated'),
+    bossPhaseTransitions,
+  };
 }
 
 // =============================================================================
@@ -1441,10 +1851,13 @@ function executeBasicAttackHit(
     emittedCollector: emitted,
   }).session;
 
-  // Check terminal battle outcome immediately after every committed damage & lifesteal event
+  // Evaluate authorized Boss phase triggers before outcome resolution
+  next = evaluateBossPhaseTransitions(next, emitted);
+
+  // Check encounter outcome immediately after every committed damage & lifesteal event
   const outcome = checkBattleOutcome(next);
   if (outcome) {
-    next = finalizeBattleOutcome(next, outcome, emitted);
+    next = handleEncounterOutcome(next, outcome, emitted);
   }
 
   return next;
@@ -1634,7 +2047,7 @@ function tryScheduleNextAction(
     if (!targetRes.result.success || !targetRes.result.primaryTargetId) {
       const outcome = checkBattleOutcome(next);
       if (outcome) {
-        next = finalizeBattleOutcome(next, outcome, emitted);
+        next = handleEncounterOutcome(next, outcome, emitted);
         return { session: next, started: true };
       }
       continue;
@@ -1835,6 +2248,7 @@ export function stepCombatSimulation(
     session.phase !== 'running' ||
     session.isPaused ||
     session.battleOutcome !== null ||
+    session.waveTransitionState === 'TRANSITIONING' ||
     session.status === 'ERROR' ||
     !Number.isFinite(stepMs) ||
     stepMs < 0
@@ -1851,7 +2265,7 @@ export function stepCombatSimulation(
 
   const immediateOutcome = checkBattleOutcome(next);
   if (immediateOutcome) {
-    next = finalizeBattleOutcome(next, immediateOutcome, emitted);
+    next = handleEncounterOutcome(next, immediateOutcome, emitted);
     return {
       session: next,
       emittedEvents: emitted,
@@ -1863,7 +2277,12 @@ export function stepCombatSimulation(
   let lastTimestamp = next.simulationTimeMs;
   let totalGuard = 0;
 
-  while (next.phase === 'running' && next.battleOutcome === null && totalGuard < 256) {
+  while (
+    next.phase === 'running' &&
+    next.battleOutcome === null &&
+    next.waveTransitionState !== 'TRANSITIONING' &&
+    totalGuard < 256
+  ) {
     totalGuard += 1;
 
     // 1. Find earliest upcoming event timestamp within [current, targetTimeMs]
@@ -1902,7 +2321,7 @@ export function stepCombatSimulation(
       progressed = true;
       const outcomeAfterDot = checkBattleOutcome(next);
       if (outcomeAfterDot) {
-        next = finalizeBattleOutcome(next, outcomeAfterDot, emitted);
+        next = handleEncounterOutcome(next, outcomeAfterDot, emitted);
         break;
       }
     }
@@ -1946,10 +2365,10 @@ export function stepCombatSimulation(
       ) {
         const hitRes = resolveNextScheduledSkillHit(next, act, emitted, options);
         if (hitRes.ok) {
-          next = hitRes.session;
+          next = evaluateBossPhaseTransitions(hitRes.session, emitted);
           const outcome = checkBattleOutcome(next);
           if (outcome) {
-            next = finalizeBattleOutcome(next, outcome, emitted);
+            next = handleEncounterOutcome(next, outcome, emitted);
           }
         } else {
           const resetTimer = hitRes.errorCode !== 'ACTOR_INVALIDATED';
@@ -1962,11 +2381,15 @@ export function stepCombatSimulation(
           );
           const outcome = checkBattleOutcome(next);
           if (outcome) {
-            next = finalizeBattleOutcome(next, outcome, emitted);
+            next = handleEncounterOutcome(next, outcome, emitted);
           }
         }
         progressed = true;
-        if (next.battleOutcome !== null || next.phase === 'finished') {
+        if (
+          next.battleOutcome !== null ||
+          next.phase === 'finished' ||
+          next.waveTransitionState === 'TRANSITIONING'
+        ) {
           break;
         }
       } else if (
@@ -1977,10 +2400,10 @@ export function stepCombatSimulation(
         if (act.actionType === 'active' || act.actionType === 'ultimate') {
           const hitRes = resolveNextScheduledSkillHit(next, act, emitted, options);
           if (hitRes.ok) {
-            next = hitRes.session;
+            next = evaluateBossPhaseTransitions(hitRes.session, emitted);
             const outcome = checkBattleOutcome(next);
             if (outcome) {
-              next = finalizeBattleOutcome(next, outcome, emitted);
+              next = handleEncounterOutcome(next, outcome, emitted);
             }
           } else {
             const resetTimer = hitRes.errorCode !== 'ACTOR_INVALIDATED';
@@ -1993,14 +2416,18 @@ export function stepCombatSimulation(
             );
             const outcome = checkBattleOutcome(next);
             if (outcome) {
-              next = finalizeBattleOutcome(next, outcome, emitted);
+              next = handleEncounterOutcome(next, outcome, emitted);
             }
           }
         } else {
           next = executeBasicAttackHit(next, act, emitted, options);
         }
         progressed = true;
-        if (next.battleOutcome !== null || next.phase === 'finished') {
+        if (
+          next.battleOutcome !== null ||
+          next.phase === 'finished' ||
+          next.waveTransitionState === 'TRANSITIONING'
+        ) {
           break;
         }
       } else if (
@@ -2023,7 +2450,7 @@ export function stepCombatSimulation(
         progressed = true;
         const outcome = checkBattleOutcome(next);
         if (outcome) {
-          next = finalizeBattleOutcome(next, outcome, emitted);
+          next = handleEncounterOutcome(next, outcome, emitted);
           break;
         }
       }
@@ -2093,6 +2520,8 @@ export function stepCombatSimulation(
     next.activeAction?.phase !== session.activeAction?.phase ||
     next.activeAction?.actionId !== session.activeAction?.actionId ||
     (next.skillReservations?.length ?? 0) !== (session.skillReservations?.length ?? 0) ||
+    next.waveTransitionState !== session.waveTransitionState ||
+    next.waveCurrent !== session.waveCurrent ||
     emitted.some(
       (e) =>
         e.type === 'DAMAGE_APPLIED' ||
@@ -2125,6 +2554,10 @@ export function stepCombatSimulation(
         e.type === 'ACTION_STARTED' ||
         e.type === 'ACTION_COMPLETED' ||
         e.type === 'ACTION_CANCELLED' ||
+        e.type === 'WAVE_COMPLETED' ||
+        e.type === 'WAVE_TRANSITION_STARTED' ||
+        e.type === 'WAVE_STARTED' ||
+        e.type === 'BOSS_PHASE_CHANGED' ||
         e.type === 'BATTLE_FINISHED' ||
         e.type === 'BATTLE_STARTED'
     );

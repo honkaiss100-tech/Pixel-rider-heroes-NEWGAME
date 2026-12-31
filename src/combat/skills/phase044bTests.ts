@@ -655,9 +655,12 @@ export function runAllPhase044BTests(): Phase044BTestSuiteReport {
     const kpRes = executeSupportedSkillInTestSession(killPrim, { casterBattleUnitId: killPrim.playerUnits[0].battleUnitId, skillSlot: 'ultimateSkill' }, { randomSource: createFixedRandomSource(0.99) });
     assert(kpRes.session.battleOutcome === 'victory' && kpRes.session.activeAction === null, 'Expected immediate victory & lock cleanup.');
 
-    // Mixed-effect unsupported rejection check (Kuuga Ult = CONDITIONAL_EFFECT deferred)
+    // Phase 04.10-H: Kuuga Mighty Kick (Burn conditional direct damage) is now runtime-supported,
+    // while Drive Ultimate (SLOW conditional, pendingRuntimeImplementation) remains deferred.
     const kuugaUltClass = classifySkillEffects(SKILL_BY_ID['skill_heisei_01_kuuga_mighty_ultimate']);
-    assert(!kuugaUltClass.supported, 'Kuuga Ult (CONDITIONAL_EFFECT) must remain rejected.');
+    assert(kuugaUltClass.supported, 'Kuuga Ult (Burn conditional damage) must now be supported.');
+    const driveUltClass = classifySkillEffects(SKILL_BY_ID['skill_heisei_16_drive_base_ultimate']);
+    assert(!driveUltClass.supported, 'Drive Ult (SLOW conditional deferred) must remain rejected.');
 
     // Disposal cleanup & zero save mutation
     const disposed = disposeCombatSession(started.session);

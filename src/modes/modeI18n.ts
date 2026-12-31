@@ -90,6 +90,25 @@ export interface ModeUiText {
   readonly previewNote: string;
   readonly fallbackArt: string;
   readonly noExpCreditDropNote: string;
+  readonly adventureTitle: string;
+  readonly adventureSubtitle: string;
+  readonly chapterClearedBadge: string;
+  readonly stageClearedBadge: string;
+  readonly stageUnlockedBadge: string;
+  readonly stageLockedBadge: string;
+  readonly stageUnavailableBadge: string;
+  readonly wavesLabel: string;
+  readonly waveSingularLabel: string;
+  readonly bossBadge: string;
+  readonly teamSizeLabel: string;
+  readonly prereqPrefix: string;
+  readonly rewardsUnconfiguredNote: string;
+  readonly rewardsSectionTitle: string;
+  readonly chapterProgressLabel: string;
+  readonly prepareTeamCta: string;
+  readonly difficultyLockedNote: string;
+  readonly unlocksDungeonsNote: string;
+  readonly chapterCompleteNote: string;
 }
 
 export const MODE_UI_TEXT: Readonly<Record<Language, ModeUiText>> = Object.freeze({
@@ -162,6 +181,25 @@ export const MODE_UI_TEXT: Readonly<Record<Language, ModeUiText>> = Object.freez
     previewNote: 'Read-only data from authoritative dungeon definitions',
     fallbackArt: 'Environment preview unavailable',
     noExpCreditDropNote: 'Enhancement Stones only — no Equipment, Gold, Rider EXP, or EXP Credit.',
+    adventureTitle: 'Adventure Campaign',
+    adventureSubtitle: 'Select a chapter stage and prepare your squad',
+    chapterClearedBadge: 'Chapter Cleared',
+    stageClearedBadge: 'Cleared',
+    stageUnlockedBadge: 'Ready',
+    stageLockedBadge: 'Locked',
+    stageUnavailableBadge: 'Unavailable',
+    wavesLabel: 'Waves',
+    waveSingularLabel: 'Wave',
+    bossBadge: 'BOSS',
+    teamSizeLabel: 'Squad',
+    prereqPrefix: 'Clear first:',
+    rewardsUnconfiguredNote: 'Gold / EXP / item drop table not configured yet.',
+    rewardsSectionTitle: 'Stage Rewards',
+    chapterProgressLabel: 'Cleared',
+    prepareTeamCta: 'Prepare Team',
+    difficultyLockedNote: 'Not configured yet',
+    unlocksDungeonsNote: 'First clear unlocks Resource Dungeons (EASY).',
+    chapterCompleteNote: 'All Chapter 01 stages cleared.',
   },
   th: {
     back: 'ย้อนกลับ',
@@ -232,5 +270,24 @@ export const MODE_UI_TEXT: Readonly<Record<Language, ModeUiText>> = Object.freez
     previewNote: 'ข้อมูลอ่านอย่างเดียวจากฐานข้อมูลดันเจี้ยนหลัก',
     fallbackArt: 'ไม่พบภาพพื้นหลัง',
     noExpCreditDropNote: 'ได้รับเฉพาะหินเสริมพลัง — ไม่มีอุปกรณ์, Gold, Rider EXP หรือ EXP Credit',
+    adventureTitle: 'แคมเปญผจญภัย',
+    adventureSubtitle: 'เลือกด่านในบทและเตรียมทีมก่อนเข้าสู่การต่อสู้',
+    chapterClearedBadge: 'ผ่านทั้งบทแล้ว',
+    stageClearedBadge: 'ผ่านแล้ว',
+    stageUnlockedBadge: 'พร้อมรบ',
+    stageLockedBadge: 'ล็อกอยู่',
+    stageUnavailableBadge: 'ยังไม่เปิด',
+    wavesLabel: 'ระลอก',
+    waveSingularLabel: 'ระลอก',
+    bossBadge: 'BOSS',
+    teamSizeLabel: 'ขนาดทีม',
+    prereqPrefix: 'ต้องผ่านด่าน:',
+    rewardsUnconfiguredNote: 'ยังไม่ได้ตั้งค่ารางวัล Gold / EXP / ไอเทมสำหรับด่านนี้',
+    rewardsSectionTitle: 'รางวัลด่าน',
+    chapterProgressLabel: 'ผ่านแล้ว',
+    prepareTeamCta: 'เตรียมทีม',
+    difficultyLockedNote: 'ยังไม่เปิดใช้งาน',
+    unlocksDungeonsNote: 'ผ่านครั้งแรกปลดล็อกดันเจี้ยนทรัพยากร (EASY)',
+    chapterCompleteNote: 'ผ่านครบทุกด่านในบทที่ 01 แล้ว',
   },
 });

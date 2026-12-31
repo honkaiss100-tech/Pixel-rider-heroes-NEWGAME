@@ -60,6 +60,7 @@ import {
 } from '../skills/statusEffects';
 import {
   advanceOpeningPresentation,
+  advanceWaveTransition,
   compareReadyUnits,
   disposeCombatSession,
   setCombatSessionControlMode,
@@ -369,6 +370,7 @@ export class CombatSimulationDriver {
       !this.isCurrentSessionValid() ||
       activeSession.phase !== 'running' ||
       activeSession.isPaused ||
+      activeSession.waveTransitionState === 'TRANSITIONING' ||
       activeSession.battleOutcome !== null
     ) {
       return { ok: false, rejectionCode: 'SESSION_NOT_RUNNING', message: 'Battle is not running.' };
@@ -422,6 +424,7 @@ export class CombatSimulationDriver {
       !this.isCurrentSessionValid() ||
       activeSession.phase !== 'running' ||
       activeSession.isPaused ||
+      activeSession.waveTransitionState === 'TRANSITIONING' ||
       activeSession.battleOutcome !== null ||
       activeSession.actionController.isActionLocked ||
       activeSession.activeAction !== null ||
@@ -622,6 +625,22 @@ export class CombatSimulationDriver {
       this.session = res.session;
       this.emit('control');
     }
+  }
+
+  public setWaveTransitionQuickMode(quick: boolean): void {
+    if (!this.isCurrentSessionValid()) return;
+    const nextDuration = quick
+      ? COMBAT_TIMING_CONFIG.waveTransitionQuickDurationMs
+      : COMBAT_TIMING_CONFIG.waveTransitionDurationMs;
+    if (this.session.waveTransitionDurationMs === nextDuration) return;
+    this.session = {
+      ...this.session,
+      waveTransitionDurationMs: nextDuration,
+      waveTransitionRemainingMs:
+        this.session.waveTransitionState === 'TRANSITIONING'
+          ? Math.min(this.session.waveTransitionRemainingMs ?? nextDuration, nextDuration)
+          : this.session.waveTransitionRemainingMs,
+    };
   }
 
   /**
@@ -987,6 +1006,16 @@ export class CombatSimulationDriver {
         this.emit('lifecycle');
         notifiedMeaningful = true;
       }
+    } else if (this.session.phase === 'running' && this.session.waveTransitionState === 'TRANSITIONING') {
+      // Wave transition runs in unscaled real time so x2 never hides wave announcements
+      const res = advanceWaveTransition(this.session, clampedRealDeltaMs, this.options);
+      this.session = res.session;
+      if (res.meaningfulChange) {
+        this.simAccumulatorMs = 0;
+        this.lastTickNotifyMs = sampleTime;
+        this.emit('meaningful');
+        notifiedMeaningful = true;
+      }
     } else if (this.session.phase === 'running') {
       this.simAccumulatorMs += clampedRealDeltaMs * this.session.battleSpeed;
       const maxSteps = COMBAT_TIMING_CONFIG.maxCatchUpStepsPerTick;
@@ -996,6 +1025,7 @@ export class CombatSimulationDriver {
         this.simAccumulatorMs >= stepMs &&
         stepsRun < maxSteps &&
         this.session.phase === 'running' &&
+        this.session.waveTransitionState !== 'TRANSITIONING' &&
         !this.session.isPaused &&
         this.session.battleOutcome === null
       ) {

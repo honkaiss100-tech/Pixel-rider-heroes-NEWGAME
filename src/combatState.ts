@@ -128,6 +128,8 @@ export const COMBAT_TIMING_CONFIG = {
   hitPhaseDurationMs: 100,
   recoveryDurationMs: 300,
   openingDurationMs: 1000,
+  waveTransitionDurationMs: 1100,
+  waveTransitionQuickDurationMs: 600,
   simulationStepMs: 50,
   maxCatchUpStepsPerTick: 6,
   maxSameTimestampTransitions: 16,
@@ -579,8 +581,40 @@ export interface CombatUnit {
     | 'SUPPORT'
     | 'CONTROLLER'
     | 'BOSS';
+  /** Phase 05.3: Authoritative Boss encounter flags & optional phase definitions. */
+  readonly isBoss?: boolean;
+  readonly bossTitle?: string;
+  readonly bossPhases?: readonly BossPhaseDefinition[];
   /** True only for temporary development encounter / test fixtures. */
   readonly isTemporaryFixture?: boolean;
+}
+
+/** Phase 05.3: Explicit, data-driven boss phase transition definition (zero hidden actions). */
+export interface BossPhaseDefinition {
+  readonly phaseId: string;
+  readonly phaseNumber: number;
+  readonly label: string;
+  readonly triggerType: 'HP_PERCENT' | 'STATUS_ACTIVE' | 'ENCOUNTER_EVENT';
+  /** Trigger when currentHp / maxHp <= hpPercentThreshold / 100 (for HP_PERCENT). */
+  readonly hpPercentThreshold?: number;
+  /** Trigger when boss has this status active (for STATUS_ACTIVE). */
+  readonly statusId?: string;
+  /** Trigger when matching authorized encounter event fires (for ENCOUNTER_EVENT). */
+  readonly encounterEventKey?: string;
+  /** Optional message logged when phase activates. */
+  readonly message?: string;
+}
+
+/** Phase 05.2: Wave transition state inside a single CombatSession. */
+export type WaveTransitionState = 'IDLE' | 'TRANSITIONING';
+
+/** Phase 05.2: Runtime enemy wave definition attached to CombatSession. */
+export interface CombatWaveRuntimeDefinition {
+  readonly waveNumber: number;
+  readonly waveLabel?: string;
+  readonly isBossWave: boolean;
+  readonly isFinalWave: boolean;
+  readonly enemies: readonly EnemyEncounterDefinition[];
 }
 
 export type CombatActionType = 'basic' | 'active' | 'ultimate' | 'passive';
@@ -728,7 +762,11 @@ export type CombatEventType =
   | 'COUNTERATTACK_SCHEDULED'
   | 'PASSIVE_LOOP_GUARD_STOPPED'
   | 'EQUIPMENT_LIFESTEAL_APPLIED'
-  | 'AWAKENING_EFFECT_ACTIVATED';
+  | 'AWAKENING_EFFECT_ACTIVATED'
+  | 'WAVE_COMPLETED'
+  | 'WAVE_TRANSITION_STARTED'
+  | 'WAVE_STARTED'
+  | 'BOSS_PHASE_CHANGED';
 
 // =============================================================================
 // PHASE 04.4-E: BATTLE-LOCAL PASSIVE & TRIGGER TYPES
@@ -969,6 +1007,20 @@ export interface CombatSession {
   readonly maxSkillReservations?: number;
   readonly playerUnits: readonly CombatUnit[];
   readonly enemyUnits: readonly CombatUnit[];
+  /** Phase 05.2: Ordered remaining enemy waves for this single stage attempt. */
+  readonly remainingWaves?: readonly CombatWaveRuntimeDefinition[];
+  readonly currentWaveIndex?: number;
+  readonly currentWaveIsBoss?: boolean;
+  readonly waveTransitionState?: WaveTransitionState;
+  readonly waveTransitionRemainingMs?: number;
+  readonly waveTransitionDurationMs?: number;
+  readonly waveTransitionCompletedLabel?: string | null;
+  readonly waveTransitionNextLabel?: string | null;
+  readonly waveTransitionNonce?: number;
+  /** Phase 05.2: Completed previous-wave enemy units retained for accurate stage-wide statistics. */
+  readonly defeatedWaveEnemyHistory?: readonly CombatUnit[];
+  /** Phase 05.3: Exact-once boss phase trigger keys (`${battleUnitId}:${phaseId}`). */
+  readonly bossPhaseTriggeredKeys?: readonly string[];
   readonly events: readonly CombatEventRecord[];
   readonly diagnostics: readonly CombatDiagnostic[];
   readonly isDevFixtureSession: boolean;
@@ -1028,6 +1080,10 @@ export interface EnemyEncounterDefinition {
     | 'SUPPORT'
     | 'CONTROLLER'
     | 'BOSS';
+  /** Phase 05.3: Optional authoritative Boss encounter flags & phase config. */
+  readonly isBoss?: boolean;
+  readonly bossTitle?: string;
+  readonly bossPhases?: readonly BossPhaseDefinition[];
   readonly isTemporaryFixture: true;
 }
 
@@ -2013,6 +2069,10 @@ export interface InitializeCombatSessionOptions {
   initialReservations?: readonly SkillReservationEntry[];
   /** Phase 04.5-B optional max reservation capacity override (defaults to DEFAULT_MAX_SKILL_RESERVATIONS = 3). */
   maxSkillReservations?: number;
+  /** Phase 05.2: Optional ordered enemy waves (including wave 1, or remaining waves after `enemies`). */
+  waves?: readonly CombatWaveRuntimeDefinition[];
+  /** Phase 05.2: Explicit wave transition duration override (ms). */
+  waveTransitionDurationMs?: number;
 }
 
 const VALID_PLAYER_SLOTS = new Set<string>(TEAM_POSITIONS);
@@ -2061,6 +2121,166 @@ function buildErrorSession(
     diagnostics,
     isDevFixtureSession,
   };
+}
+
+export interface BuildEnemyCombatUnitsResult {
+  readonly enemyUnits: CombatUnit[];
+  readonly diagnostics: CombatDiagnostic[];
+}
+
+/**
+ * Builds validated enemy CombatUnits for an initial or subsequent wave.
+ * Incorporates `waveNumber` and `ordinalOffset` into each `battleUnitId` so
+ * units across different waves never collide in cooldown, targeting, or callback maps.
+ */
+export function buildEnemyCombatUnits(
+  sessionId: string,
+  enemyDefinitions: readonly EnemyEncounterDefinition[],
+  waveNumber: number,
+  ordinalOffset = 0,
+  externalDiagnostics?: CombatDiagnostic[]
+): BuildEnemyCombatUnitsResult {
+  const diagnostics = externalDiagnostics ?? [];
+  const enemyUnits: CombatUnit[] = [];
+  const seenEnemySlots = new Set<string>();
+  const safeWaveNumber = Number.isFinite(waveNumber) && waveNumber >= 1 ? Math.floor(waveNumber) : 1;
+
+  enemyDefinitions.forEach((enemy, index) => {
+    const slotId = enemy.slotId;
+    if (!VALID_ENEMY_SLOTS.has(slotId)) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_POSITION',
+        slotId,
+        message: `Enemy "${enemy.displayName}": Invalid enemy slot "${String(slotId)}".`,
+      });
+      return;
+    }
+
+    if (seenEnemySlots.has(slotId)) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'DUPLICATE_POSITION',
+        slotId,
+        message: `Wave ${safeWaveNumber}: Duplicate enemy formation slot "${slotId}".`,
+      });
+      return;
+    }
+    seenEnemySlots.add(slotId);
+
+    const statDiagnostics = validateCombatStats(
+      enemy.baseStats,
+      `Enemy ${slotId} (${enemy.displayName})`,
+      slotId
+    );
+    diagnostics.push(...statDiagnostics);
+    if (statDiagnostics.some((d) => d.severity === 'error')) {
+      return;
+    }
+
+    const actionTimer = createInitialActionTimer(enemy.baseStats.speed);
+    const actionTiming = createInitialActionTiming(enemy.baseStats.speed);
+    if (!actionTimer || !actionTiming) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'INVALID_SPD',
+        slotId,
+        message: `Enemy ${slotId} (${enemy.displayName}): Failed to initialize action timing for SPD ${enemy.baseStats.speed}.`,
+      });
+      return;
+    }
+
+    const baseStats = cloneCombatStats(enemy.baseStats);
+    const effectiveStats = cloneCombatStats(enemy.baseStats);
+    const maxHp = Math.max(1, Math.round(baseStats.hp));
+    const ordinal = ordinalOffset + safeWaveNumber * 10 + index + 1;
+    const battleUnitId = createBattleUnitId(sessionId, 'enemy', slotId, ordinal);
+
+    const skills: CombatSkillReferences = {
+      basicAttack: buildSkillSlotRef(
+        'basicAttack',
+        enemy.skillIds.basicAttack,
+        undefined,
+        enemy.displayName,
+        slotId,
+        diagnostics,
+        true
+      ),
+      activeSkill: buildSkillSlotRef(
+        'activeSkill',
+        enemy.skillIds.activeSkill,
+        undefined,
+        enemy.displayName,
+        slotId,
+        diagnostics,
+        true
+      ),
+      ultimateSkill: buildSkillSlotRef(
+        'ultimateSkill',
+        enemy.skillIds.ultimateSkill,
+        undefined,
+        enemy.displayName,
+        slotId,
+        diagnostics,
+        true
+      ),
+      passiveSkill: buildSkillSlotRef(
+        'passiveSkill',
+        enemy.skillIds.passiveSkill,
+        undefined,
+        enemy.displayName,
+        slotId,
+        diagnostics,
+        true
+      ),
+    };
+
+    const resolvedElement = enemy.element ?? null;
+    const resolvedAttribute = enemy.attribute ?? undefined;
+
+    enemyUnits.push({
+      battleUnitId,
+      riderId: enemy.enemyId,
+      displayName: enemy.displayName,
+      side: 'enemy',
+      position: getCombatPositionForSlot(slotId),
+      slotId,
+      level: enemy.level,
+      attribute: resolvedAttribute,
+      element: resolvedElement,
+      classId: enemy.classId,
+      baseStats,
+      effectiveStats,
+      maxHp,
+      currentHp: maxHp,
+      currentShield: 0,
+      lifeState: 'alive',
+      actionTimer,
+      actionTiming,
+      skills,
+      statusEffects: [],
+      assets: {
+        battleSprite: enemy.battleSpriteAsset ?? null,
+        portrait: enemy.portraitAsset ?? null,
+        fullArt: null,
+        silhouetteVariant: enemy.silhouetteVariant,
+        accentColor: enemy.accentColor,
+      },
+      aiPersonality: enemy.aiPersonality,
+      isBoss: Boolean(enemy.isBoss),
+      bossTitle: enemy.bossTitle,
+      bossPhases: enemy.bossPhases ? [...enemy.bossPhases] : undefined,
+      isTemporaryFixture: enemy.isTemporaryFixture,
+    });
+  });
+
+  enemyUnits.sort(
+    (a, b) =>
+      ENEMY_SLOT_ORDER.indexOf(a.slotId as 'E1' | 'E2' | 'E3') -
+      ENEMY_SLOT_ORDER.indexOf(b.slotId as 'E1' | 'E2' | 'E3')
+  );
+
+  return { enemyUnits, diagnostics };
 }
 
 /**
@@ -2487,157 +2707,31 @@ export function initializeCombatSessionFromSnapshot(
   );
 
   // Initialize enemy Villain Rider Combat Units (same CombatUnit architecture)
-  const enemyDefinitions = options?.enemies ?? STAGE_1_1_DEV_ENEMY_FIXTURE;
-  const seenEnemySlots = new Set<string>();
-  const enemyUnits: CombatUnit[] = [];
-
-  if (!Array.isArray(enemyDefinitions) || enemyDefinitions.length === 0) {
-    diagnostics.push({
-      severity: 'error',
-      code: 'MISSING_ENEMY_DEFINITION',
-      message: 'No enemy encounter definitions supplied.',
-    });
-  } else {
-    enemyDefinitions.forEach((enemy, idx) => {
-      if (!enemy || typeof enemy !== 'object') {
-        diagnostics.push({
-          severity: 'error',
-          code: 'MISSING_ENEMY_DEFINITION',
-          message: `Enemy entry #${idx + 1} is missing or invalid.`,
-        });
-        return;
-      }
-
-      if (!VALID_ENEMY_SLOTS.has(enemy.slotId)) {
-        diagnostics.push({
-          severity: 'error',
-          code: 'INVALID_POSITION',
-          slotId: enemy.slotId,
-          message: `Invalid enemy formation position "${String(enemy.slotId)}".`,
-        });
-        return;
-      }
-
-      if (seenEnemySlots.has(enemy.slotId)) {
-        diagnostics.push({
-          severity: 'error',
-          code: 'DUPLICATE_POSITION',
-          slotId: enemy.slotId,
-          message: `Duplicate enemy unit assigned to position ${enemy.slotId}.`,
-        });
-        return;
-      }
-      seenEnemySlots.add(enemy.slotId);
-
-      const statDiagnostics = validateCombatStats(
-        enemy.baseStats,
-        `${enemy.slotId} (${enemy.displayName})`,
-        enemy.slotId
-      );
-      diagnostics.push(...statDiagnostics);
-      if (statDiagnostics.some((d) => d.severity === 'error')) {
-        return;
-      }
-
-      const baseStats = cloneCombatStats(enemy.baseStats);
-      const effectiveStats = cloneCombatStats(baseStats);
-      const maxHp = Math.round(baseStats.hp);
-      const actionTiming = createInitialActionTiming(effectiveStats.speed);
-      const actionTimer = actionTiming
-        ? deriveActionTimerFromTiming(actionTiming, 0)
-        : null;
-      if (!actionTiming || !actionTimer) {
-        diagnostics.push({
-          severity: 'error',
-          code: 'INVALID_SPD',
-          slotId: enemy.slotId,
-          message: `${enemy.slotId} (${enemy.displayName}): Invalid enemy SPD ${effectiveStats.speed}.`,
-        });
-        return;
-      }
-
-      const battleUnitId = createBattleUnitId(sessionId, 'enemy', enemy.slotId, idx + 1);
-      const skills: CombatSkillReferences = {
-        basicAttack: buildSkillSlotRef(
-          'basicAttack',
-          enemy.skillIds.basicAttack,
-          null,
-          enemy.displayName,
-          enemy.slotId,
-          diagnostics,
-          true
-        ),
-        activeSkill: buildSkillSlotRef(
-          'activeSkill',
-          enemy.skillIds.activeSkill,
-          null,
-          enemy.displayName,
-          enemy.slotId,
-          diagnostics,
-          true
-        ),
-        ultimateSkill: buildSkillSlotRef(
-          'ultimateSkill',
-          enemy.skillIds.ultimateSkill,
-          null,
-          enemy.displayName,
-          enemy.slotId,
-          diagnostics,
-          true
-        ),
-        passiveSkill: buildSkillSlotRef(
-          'passiveSkill',
-          enemy.skillIds.passiveSkill,
-          null,
-          enemy.displayName,
-          enemy.slotId,
-          diagnostics,
-          true
-        ),
-      };
-
-      enemyUnits.push({
-        battleUnitId,
-        riderId: enemy.enemyId,
-        displayName: enemy.displayName,
-        side: 'enemy',
-        position: getCombatPositionForSlot(enemy.slotId),
-        slotId: enemy.slotId,
-        level: enemy.level,
-        attribute: enemy.attribute !== undefined ? enemy.attribute : enemy.element,
-        element: enemy.attribute !== undefined ? enemy.attribute : enemy.element,
-        classId: enemy.classId,
-        baseStats,
-        effectiveStats,
-        maxHp,
-        currentHp: maxHp,
-        currentShield: 0,
-        lifeState: 'alive',
-        actionTimer,
-        actionTiming,
-        skills,
-        statusEffects: [],
-        assets: {
-          battleSprite: enemy.battleSpriteAsset,
-          portrait: enemy.portraitAsset,
-          fullArt: enemy.portraitAsset,
-          silhouetteVariant: enemy.silhouetteVariant,
-          accentColor: enemy.accentColor,
-        },
-        aiPersonality: enemy.aiPersonality,
-        isTemporaryFixture: enemy.isTemporaryFixture,
-      });
-    });
-  }
-
-  enemyUnits.sort(
-    (a, b) => ENEMY_SLOT_ORDER.indexOf(a.slotId as 'E1' | 'E2' | 'E3') -
-      ENEMY_SLOT_ORDER.indexOf(b.slotId as 'E1' | 'E2' | 'E3')
+  const waveList = options?.waves && options.waves.length > 0 ? options.waves : null;
+  const firstWave = waveList ? waveList[0] : null;
+  const remainingWaves: readonly CombatWaveRuntimeDefinition[] = waveList
+    ? waveList.slice(1)
+    : [];
+  const enemyDefinitions = options?.enemies ?? firstWave?.enemies ?? STAGE_1_1_DEV_ENEMY_FIXTURE;
+  const initialWaveNumber = options?.waveCurrent ?? firstWave?.waveNumber ?? stageMeta.waveCurrent;
+  const resolvedWaveTotal = waveList ? waveList.length : stageMeta.waveTotal;
+  const resolvedStageMeta = {
+    ...stageMeta,
+    waveCurrent: initialWaveNumber,
+    waveTotal: resolvedWaveTotal,
+  };
+  const enemyBuild = buildEnemyCombatUnits(
+    sessionId,
+    enemyDefinitions,
+    initialWaveNumber,
+    0,
+    diagnostics
   );
+  const enemyUnits = enemyBuild.enemyUnits;
 
   const hasErrors = diagnostics.some((d) => d.severity === 'error');
   if (hasErrors) {
-    return buildErrorSession(sessionId, snapshot, diagnostics, isDevFixtureSession, stageMeta);
+    return buildErrorSession(sessionId, snapshot, diagnostics, isDevFixtureSession, resolvedStageMeta);
   }
 
   const resolvedTargetingSeed =
@@ -2663,10 +2757,10 @@ export function initializeCombatSessionFromSnapshot(
   return {
     sessionId,
     stageId: snapshot.stageId,
-    stageCode: stageMeta.stageCode,
-    stageName: stageMeta.stageName,
-    waveCurrent: stageMeta.waveCurrent,
-    waveTotal: stageMeta.waveTotal,
+    stageCode: resolvedStageMeta.stageCode,
+    stageName: resolvedStageMeta.stageName,
+    waveCurrent: resolvedStageMeta.waveCurrent,
+    waveTotal: resolvedStageMeta.waveTotal,
     presetId: snapshot.presetId,
     presetName: snapshot.presetName,
     createdAt: Date.now(),
@@ -2708,6 +2802,18 @@ export function initializeCombatSessionFromSnapshot(
     maxSkillReservations,
     playerUnits,
     enemyUnits,
+    remainingWaves,
+    currentWaveIndex: 0,
+    currentWaveIsBoss: Boolean(firstWave?.isBossWave || enemyUnits.some((u) => u.isBoss)),
+    waveTransitionState: 'IDLE',
+    waveTransitionRemainingMs: 0,
+    waveTransitionDurationMs:
+      options?.waveTransitionDurationMs ?? COMBAT_TIMING_CONFIG.waveTransitionDurationMs,
+    waveTransitionCompletedLabel: null,
+    waveTransitionNextLabel: null,
+    waveTransitionNonce: 0,
+    defeatedWaveEnemyHistory: [],
+    bossPhaseTriggeredKeys: [],
     events: [],
     diagnostics,
     isDevFixtureSession,
@@ -2872,7 +2978,9 @@ export function createBattleAttemptId(
 export function computeBattleCombatStatistics(
   session: CombatSession
 ): BattleCombatStatistics {
-  const allUnits = [...session.playerUnits, ...session.enemyUnits];
+  const historicalEnemies = session.defeatedWaveEnemyHistory ?? [];
+  const allEnemies = [...historicalEnemies, ...session.enemyUnits];
+  const allUnits = [...session.playerUnits, ...allEnemies];
   const unitMap = new Map<string, CombatUnit>();
   const mutStats = new Map<
     string,
@@ -2999,7 +3107,8 @@ export function computeBattleCombatStatistics(
     }
   }
 
-  const enemiesDefeated = session.enemyUnits.filter(
+  const allWaveEnemies = [...(session.defeatedWaveEnemyHistory ?? []), ...session.enemyUnits];
+  const enemiesDefeated = allWaveEnemies.filter(
     (u) => u.lifeState === 'defeated' || u.currentHp <= 0
   ).length;
   const survivingAllies = session.playerUnits.filter(
@@ -3025,7 +3134,7 @@ export function computeBattleCombatStatistics(
     skillsCommitted,
     criticalHits,
     enemiesDefeated,
-    totalEnemies: session.enemyUnits.length,
+    totalEnemies: allWaveEnemies.length,
     survivingAllies,
     totalAllies: session.playerUnits.length,
     simulationDurationMs,

@@ -71,6 +71,7 @@ import type {
 
 export interface TeamFormationScreenProps {
   mode: TeamFormationMode;
+  stageId?: string;
   stageCode?: string;
   stageName?: string;
   roster: PlayerRosterSaveData;
@@ -650,6 +651,7 @@ const CollectionRiderTile = memo(function CollectionRiderTile({
 
 export default function TeamFormationScreen({
   mode,
+  stageId = BURNING_CHURCH_STAGE.stageId,
   stageCode = BURNING_CHURCH_STAGE.stageCode,
   stageName = BURNING_CHURCH_STAGE.stageName,
   roster,
@@ -858,7 +860,7 @@ export default function TeamFormationScreen({
 
   const handleStartBattle = useCallback(() => {
     const built = buildBattleEntrySnapshot(activePreset, roster, {
-      stageId: BURNING_CHURCH_STAGE.stageId,
+      stageId,
       inventory,
     });
     if (!built.ok || !built.snapshot) {
@@ -866,7 +868,7 @@ export default function TeamFormationScreen({
       return;
     }
     onStartBattle(built.snapshot);
-  }, [activePreset, inventory, onStartBattle, roster]);
+  }, [activePreset, inventory, onStartBattle, roster, stageId]);
 
   const formModalMember = formSelectorPos ? activePreset.slots[formSelectorPos] : null;
   const formModalRider = formModalMember ? RIDER_BY_ID[formModalMember.riderId] : null;

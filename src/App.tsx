@@ -24,7 +24,12 @@ import {
 import type { BattleSettlementOutcome } from './progression/equipmentFarming';
 import { DEFAULT_SAVE_SLOT_ID } from './combatState';
 import type { BattleResultSnapshot } from './combatState';
-import { BURNING_CHURCH_STAGE } from './battleData';
+import AdventureScreen from './modes/AdventureScreen';
+import {
+  BURNING_CHURCH_STAGE,
+  getCampaignStageById,
+  isStageEnterable,
+} from './battleData';
 import {
   RIDER_SAVE_STORAGE_KEY,
   STARTER_RIDER_ID,
@@ -66,6 +71,7 @@ type Screen =
   | 'team'
   | 'battle'
   | 'modes'
+  | 'adventure'
   | 'dungeons'
   | 'dungeonDetail';
 
@@ -817,6 +823,9 @@ export default function App() {
   const [selectedModeId, setSelectedModeId] = useState<GameModeCardId>('resource_dungeons');
   const [selectedDungeonId, setSelectedDungeonId] =
     useState<ResourceDungeonId>('assault_training_grounds');
+  const [selectedStageId, setSelectedStageId] = useState<string>(
+    BURNING_CHURCH_STAGE.stageId
+  );
   const modeScrollLeftRef = useRef(0);
   const dungeonScrollLeftRef = useRef(0);
   const teamReturnScreenRef = useRef<Screen>('home');
@@ -1430,16 +1439,40 @@ export default function App() {
     setScreen('team');
   }, [screen]);
 
-  const handleOpenPreBattle = useCallback(() => {
+  const handleOpenAdventure = useCallback(() => {
     if (transitionLockRef.current) {
       return;
     }
-    teamReturnScreenRef.current = screen === 'modes' ? 'modes' : 'home';
-    setTeamMode('prebattle');
-    setPreviousScreen(screen);
+    setPreviousScreen(screen === 'modes' ? 'modes' : 'home');
     hasNavigatedRef.current = true;
-    setScreen('team');
+    setScreen('adventure');
   }, [screen]);
+
+  const handleCloseAdventure = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    setScreen(previousScreen === 'modes' ? 'modes' : 'home');
+  }, [previousScreen]);
+
+  const handleSelectStageForTeam = useCallback(
+    (stageId: string) => {
+      if (transitionLockRef.current) {
+        return;
+      }
+      const cleared = inventoryRef.current.clearedStageIds ?? [];
+      if (!isStageEnterable(stageId, cleared)) {
+        return;
+      }
+      setSelectedStageId(stageId);
+      teamReturnScreenRef.current = 'adventure';
+      setTeamMode('prebattle');
+      setPreviousScreen('adventure');
+      hasNavigatedRef.current = true;
+      setScreen('team');
+    },
+    []
+  );
 
   const handleCloseTeam = useCallback(() => {
     if (transitionLockRef.current) {
@@ -1570,12 +1603,23 @@ export default function App() {
       setPreviousScreen('home');
       hasNavigatedRef.current = true;
       setScreen('dungeons');
-    } else if (dest.kind === 'team') {
-      teamReturnScreenRef.current = 'home';
-      setTeamMode('prebattle');
-      setPreviousScreen('home');
-      hasNavigatedRef.current = true;
-      setScreen('team');
+    } else if (dest.kind === 'stage' && dest.stageId) {
+      const cleared =
+        lastBattleSettlement.inventory?.clearedStageIds ??
+        inventoryRef.current.clearedStageIds ??
+        [];
+      if (isStageEnterable(dest.stageId, cleared)) {
+        setSelectedStageId(dest.stageId);
+        teamReturnScreenRef.current = 'adventure';
+        setTeamMode('prebattle');
+        setPreviousScreen('adventure');
+        hasNavigatedRef.current = true;
+        setScreen('team');
+      } else {
+        setPreviousScreen('home');
+        hasNavigatedRef.current = true;
+        setScreen('adventure');
+      }
     }
   }, [lastBattleSettlement]);
 
@@ -2297,20 +2341,39 @@ export default function App() {
       ) : screen === 'spritelab' ? (
         <BattleSpriteLabScreen onClose={handleCloseSpriteLab} />
       ) : screen === 'team' ? (
-        <TeamFormationScreen
-          mode={teamMode}
-          roster={roster}
-          inventory={inventory}
-          teamState={teamState}
-          stageCode={teamMode === 'prebattle' ? BURNING_CHURCH_STAGE.stageCode : undefined}
-          stageName={teamMode === 'prebattle' ? BURNING_CHURCH_STAGE.stageName : undefined}
-          saveStatus={teamSaveStatus}
-          saveError={teamSaveError}
-          onUpdateTeamState={handleUpdateTeamState}
-          onRetrySave={handleRetrySaveTeam}
-          onBack={handleCloseTeam}
-          onStartBattle={handleStartBattleWithSnapshot}
-        />
+        (() => {
+          const activeStage =
+            getCampaignStageById(selectedStageId) ?? getCampaignStageById(BURNING_CHURCH_STAGE.stageId);
+          return (
+            <TeamFormationScreen
+              mode={teamMode}
+              roster={roster}
+              inventory={inventory}
+              teamState={teamState}
+              stageId={
+                teamMode === 'prebattle'
+                  ? activeStage?.stageId ?? BURNING_CHURCH_STAGE.stageId
+                  : undefined
+              }
+              stageCode={
+                teamMode === 'prebattle'
+                  ? activeStage?.stageCode ?? BURNING_CHURCH_STAGE.stageCode
+                  : undefined
+              }
+              stageName={
+                teamMode === 'prebattle'
+                  ? activeStage?.stageName ?? BURNING_CHURCH_STAGE.stageName
+                  : undefined
+              }
+              saveStatus={teamSaveStatus}
+              saveError={teamSaveError}
+              onUpdateTeamState={handleUpdateTeamState}
+              onRetrySave={handleRetrySaveTeam}
+              onBack={handleCloseTeam}
+              onStartBattle={handleStartBattleWithSnapshot}
+            />
+          );
+        })()
       ) : screen === 'battle' ? (
         <BattleScreen
           battleSnapshot={activeBattleSnapshot}
@@ -2321,6 +2384,14 @@ export default function App() {
           onBattleOutcome={handleBattleOutcome}
           onRetrySave={handleRetryBattleSettlement}
           onNextStage={handleNextStageFromBattle}
+        />
+      ) : screen === 'adventure' ? (
+        <AdventureScreen
+          inventory={inventory}
+          initialStageId={selectedStageId}
+          onBack={handleCloseAdventure}
+          onHome={handleNavigateHome}
+          onSelectStageForTeam={handleSelectStageForTeam}
         />
       ) : screen === 'modes' ? (
         <GameModeScreen
@@ -2333,7 +2404,7 @@ export default function App() {
           onSelectModeId={setSelectedModeId}
           onBack={handleCloseModes}
           onHome={handleNavigateHome}
-          onOpenAdventure={handleOpenPreBattle}
+          onOpenAdventure={handleOpenAdventure}
           onOpenDungeons={handleOpenDungeons}
           onOpenTeam={handleOpenTeamHome}
         />
@@ -2365,7 +2436,7 @@ export default function App() {
           onOpenHeroes={handleOpenHeroes}
           onOpenGameModes={handleOpenGameModes}
           onOpenTeam={handleOpenTeamHome}
-          onOpenPreBattle={handleOpenPreBattle}
+          onOpenPreBattle={handleOpenAdventure}
         />
       )}
 

@@ -14,6 +14,7 @@ import {
   BATTLE_CHARACTER_SCALE_POLICY,
   PROTOTYPE_ENEMY_PLACEHOLDERS,
   computeBattleBackgroundRect,
+  getCampaignStageById,
 } from './battleData';
 import type { PlayerRosterSaveData } from './riderDatabase';
 import type { BattleEntrySnapshot } from './teamFormation';
@@ -36,12 +37,14 @@ import {
 import type { FloatingCombatTextItem } from './BattleArena';
 import {
   AutoBattleControl,
+  BattleBossHPBar,
   BattleControl,
   BattleOpeningBanner,
   BattleOutcomeIndicator,
   BattlePauseOverlay,
   BattleSpeedControl,
   BattleTopHUD,
+  BattleWaveTransitionBanner,
   PlaybackModeControl,
   SkillInformationOverlay,
 } from './BattleControls';
@@ -54,6 +57,7 @@ import {
   KUUGA_SKILL_ANIMATION_CONFIG,
   getRiderSkillAnimationConfig,
   getSkillAnimationSequenceBySkillId,
+  preloadAllChapter01MonsterAssets,
   resolveBattleFrameForPhase,
   resolveCinematicRoute,
   resolveEffectiveAnimationSpeed,
@@ -62,6 +66,7 @@ import {
 import type {
   CameraShakeStrength,
   CinematicActionKind,
+  CutsceneCompletionReason,
   SkillPreviewAssetValidation,
 } from './skillAnimation';
 
@@ -128,13 +133,22 @@ function createFreshCombatBundle(
 ): { session: CombatSession; effectiveSnapshot: BattleEntrySnapshot; attemptId: string } {
   const isDevFixture = !battleSnapshot;
   const effectiveSnapshot = battleSnapshot ?? createDevPrototypeSnapshot();
+  const stageDef = getCampaignStageById(effectiveSnapshot.stageId);
+  const runtimeWaves = stageDef?.waves.map((wave, idx) => ({
+    waveNumber: wave.waveNumber,
+    waveLabel: wave.label,
+    isBossWave: Boolean(wave.isBossWave),
+    isFinalWave: idx === stageDef.waves.length - 1,
+    enemies: wave.enemies,
+  }));
   const session = initializeCombatSessionFromSnapshot(effectiveSnapshot, {
     roster,
     isDevFixtureSession: isDevFixture,
-    stageCode: BURNING_CHURCH_STAGE.stageCode,
-    stageName: BURNING_CHURCH_STAGE.stageName,
-    waveCurrent: BURNING_CHURCH_STAGE.waveCurrent,
-    waveTotal: BURNING_CHURCH_STAGE.waveTotal,
+    stageCode: stageDef?.stageCode ?? BURNING_CHURCH_STAGE.stageCode,
+    stageName: stageDef?.stageName ?? BURNING_CHURCH_STAGE.stageName,
+    waveCurrent: 1,
+    waveTotal: stageDef ? stageDef.waves.length : BURNING_CHURCH_STAGE.waveTotal,
+    waves: runtimeWaves,
   });
   const attemptId = createBattleAttemptId(
     session.sessionId,
@@ -201,7 +215,10 @@ export default function BattleScreen({
   const hudSignatureRef = useRef<string>(battleHud.hudSignature);
   const [stageResultNotice, setStageResultNotice] = useState<string | null>(null);
   const [unitPassiveAuras, setUnitPassiveAuras] = useState<
-    Record<string, { key: string; label: string; stacks: number; maxStacks: number }>
+    Record<
+      string,
+      { key: string; label: string; stacks: number; maxStacks: number; durationMs?: number }
+    >
   >({});
 
   const driverRef = useRef<CombatSimulationDriver | null>(null);
@@ -219,46 +236,76 @@ export default function BattleScreen({
   const passiveAuraTimersRef = useRef<Map<string, number>>(new Map());
 
   const cutsceneHoldOwnerRef = useRef<string | null>(null);
-  const holdTimeoutRef = useRef<number | null>(null);
+  const finalizedHoldTokensRef = useRef<Set<string>>(new Set());
   const cutsceneFacingRef = useRef<'left' | 'right'>('right');
   const [resultCardDeferred, setResultCardDeferred] = useState(false);
 
-  const clearHoldTimeout = useCallback(() => {
-    if (holdTimeoutRef.current !== null) {
-      window.clearTimeout(holdTimeoutRef.current);
-      holdTimeoutRef.current = null;
-    }
-  }, []);
-
-  const releaseCutsceneHold = useCallback(
-    (token?: string) => {
-      const activeToken = token ?? cutsceneHoldOwnerRef.current ?? undefined;
-      if (!token || cutsceneHoldOwnerRef.current === token) {
-        cutsceneHoldOwnerRef.current = null;
-        clearHoldTimeout();
+  /**
+   * Unified BattleScreen cinematic finalizer.
+   * Ensures each (sessionId, actionId) presentation hold is released at most once,
+   * never clears an unrelated hold, and never overrides explicit player pause.
+   */
+  const finalizeBattleCutscene = useCallback(
+    (token?: string, reason: CutsceneCompletionReason = 'NORMAL_COMPLETION') => {
+      const targetToken = token ?? cutsceneHoldOwnerRef.current ?? undefined;
+      if (targetToken && finalizedHoldTokensRef.current.has(targetToken)) {
+        return;
       }
-      driverRef.current?.setPresentationHold(false, activeToken);
-      setResultCardDeferred(false);
+      if (targetToken) {
+        finalizedHoldTokensRef.current.add(targetToken);
+      }
+
+      if (reason === 'SESSION_DISPOSAL') {
+        if (targetToken && cutsceneHoldOwnerRef.current === targetToken) {
+          cutsceneHoldOwnerRef.current = null;
+          driverRef.current?.setPresentationHold(false, targetToken);
+        } else if (!token && cutsceneHoldOwnerRef.current) {
+          const currentOwner = cutsceneHoldOwnerRef.current;
+          cutsceneHoldOwnerRef.current = null;
+          driverRef.current?.setPresentationHold(false, currentOwner);
+        }
+        setResultCardDeferred(false);
+        return;
+      }
+
+      if (!targetToken || cutsceneHoldOwnerRef.current === targetToken) {
+        if (cutsceneHoldOwnerRef.current === targetToken || !token) {
+          cutsceneHoldOwnerRef.current = null;
+        }
+        if (targetToken) {
+          driverRef.current?.setPresentationHold(false, targetToken);
+        } else {
+          driverRef.current?.setPresentationHold(false);
+        }
+        setResultCardDeferred(false);
+      }
     },
-    [clearHoldTimeout]
+    []
   );
 
   const cutsceneCtrl = useSkillCutsceneController({
     externalPaused: combatSession.isPaused,
     externalSpeed: combatSession.battleSpeed,
-    onCutsceneComplete: (state) => {
+    autoCloseOnComplete: true,
+    onCutsceneFinalize: (state, reason) => {
       const driver = driverRef.current;
-      const token = driver ? `${driver.getSessionId()}:${state.actionId}` : undefined;
-      releaseCutsceneHold(token);
-    },
-    onCutsceneCancel: (state) => {
-      const driver = driverRef.current;
-      const token = state && driver ? `${driver.getSessionId()}:${state.actionId}` : undefined;
-      releaseCutsceneHold(token);
+      const token =
+        state?.actionId && driver ? `${driver.getSessionId()}:${state.actionId}` : undefined;
+      finalizeBattleCutscene(token, reason);
     },
   });
   const cutsceneCtrlRef = useRef(cutsceneCtrl);
   cutsceneCtrlRef.current = cutsceneCtrl;
+
+  // Keep unscaled wave transition banner timing aligned with Quick/Normal playback mode
+  useEffect(() => {
+    driverRef.current?.setWaveTransitionQuickMode(cutsceneCtrl.pendingMode === 'quick');
+  }, [cutsceneCtrl.pendingMode]);
+
+  // Preload Chapter 01 monster sheets and portraits once so Wave 2/3 spawns never flicker
+  useEffect(() => {
+    preloadAllChapter01MonsterAssets();
+  }, []);
 
   // Create, subscribe to, start, and cleanly dispose ONE simulation driver per session
   useEffect(() => {
@@ -276,8 +323,9 @@ export default function BattleScreen({
     setResultSnapshot(null);
     setLocalSettlement(null);
     setResultCardDeferred(false);
-    clearHoldTimeout();
+    finalizedHoldTokensRef.current.clear();
     cutsceneCtrlRef.current.clear();
+    finalizeBattleCutscene(undefined, 'SESSION_DISPOSAL');
     seenDamageEventIdsRef.current = new Set();
     seenCutsceneActionIdsRef.current = new Set();
     fctOffsetCounterRef.current = 0;
@@ -416,15 +464,6 @@ export default function BattleScreen({
               cutsceneFacingRef.current = actor.side === 'enemy' ? 'left' : 'right';
               cutsceneHoldOwnerRef.current = holdToken;
               driver.setPresentationHold(true, holdToken);
-              // Deadlock prevention: bounded fail-safe hold release
-              clearHoldTimeout();
-              const safeHoldTimeoutMs = Math.max(3000, route.effectiveDurationMs + 2000);
-              holdTimeoutRef.current = window.setTimeout(() => {
-                if (cutsceneHoldOwnerRef.current === holdToken) {
-                  cutsceneCtrlRef.current.cancel();
-                  releaseCutsceneHold(holdToken);
-                }
-              }, safeHoldTimeoutMs);
               try {
                 cutsceneCtrlRef.current.start({
                   sequence: route.sequence,
@@ -435,11 +474,10 @@ export default function BattleScreen({
                   targetVariant:
                     target?.assets.silhouetteVariant ?? enemyMeta?.silhouetteVariant ?? 'front',
                   initialSpeed: nextSession.battleSpeed,
-                  onComplete: () => releaseCutsceneHold(holdToken),
-                  onCancel: () => releaseCutsceneHold(holdToken),
+                  onFinalize: (reason) => finalizeBattleCutscene(holdToken, reason),
                 });
               } catch {
-                releaseCutsceneHold(holdToken);
+                finalizeBattleCutscene(holdToken, 'PRESENTATION_ERROR');
               }
             }
           }
@@ -451,11 +489,178 @@ export default function BattleScreen({
         const incoming: FloatingCombatTextItem[] = [];
 
         if (reason === 'meaningful' || reason === 'lifecycle') {
+          const triggerKuugaPassiveAura = (
+            ownerId: string,
+            eventId: string,
+            stacks: number,
+            maxStacks: number
+          ) => {
+            const prevTimer = passiveAuraTimersRef.current.get(ownerId);
+            if (prevTimer !== undefined) {
+              window.clearTimeout(prevTimer);
+            }
+            const activeMode = cutsceneCtrlRef.current.pendingMode;
+            const passiveBaseMs =
+              activeMode === 'quick'
+                ? (KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE.quickDurationMs ?? 800)
+                : KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs;
+            const effectiveSpeed = resolveEffectiveAnimationSpeed(
+              activeMode,
+              nextSession.battleSpeed
+            );
+            const clearMs = Math.max(200, Math.round(passiveBaseMs / effectiveSpeed));
+            setUnitPassiveAuras((prev) => ({
+              ...prev,
+              [ownerId]: {
+                key: eventId,
+                label: 'ANCIENT WARRIOR',
+                stacks,
+                maxStacks,
+                durationMs: Math.min(clearMs, Math.round(920 / effectiveSpeed)),
+              },
+            }));
+            const timerId = window.setTimeout(() => {
+              passiveAuraTimersRef.current.delete(ownerId);
+              if (driverRef.current !== driver) return;
+              setUnitPassiveAuras((prev) => {
+                if (prev[ownerId]?.key !== eventId) return prev;
+                const copy = { ...prev };
+                delete copy[ownerId];
+                return copy;
+              });
+            }, clearMs);
+            passiveAuraTimersRef.current.set(ownerId, timerId);
+          };
+
           for (const evt of nextSession.events) {
-            if (!evt.targetBattleUnitId || seen.has(evt.eventId)) {
+            if ((!evt.targetBattleUnitId && !evt.actorBattleUnitId) || seen.has(evt.eventId)) {
               continue;
             }
             const eventSimMs = evt.timestampMs ?? nextSession.simulationTimeMs;
+
+            if (evt.type === 'PASSIVE_STACK_CHANGED') {
+              seen.add(evt.eventId);
+              const ownerId = evt.actorBattleUnitId ?? evt.targetBattleUnitId;
+              const stackName =
+                typeof evt.payload?.stackName === 'string'
+                  ? evt.payload.stackName
+                  : 'STACK';
+              const count =
+                typeof evt.payload?.count === 'number' ? evt.payload.count : 1;
+              const maxStacks =
+                typeof evt.payload?.maxStacks === 'number' ? evt.payload.maxStacks : count;
+              if (ownerId) {
+                incoming.push({
+                  eventId: evt.eventId,
+                  targetBattleUnitId: ownerId,
+                  kind: 'passive_stack',
+                  displayDamage: 0,
+                  labelText: `${stackName.toUpperCase()} ${count}/${maxStacks}`,
+                  isCritical: false,
+                  isBlocked: false,
+                  attributeRelationship: 'neutral',
+                  createdAtSimMs: eventSimMs,
+                  expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                  offsetIndex: fctOffsetCounterRef.current++,
+                });
+              }
+
+              // Phase 04.9-P0: Trigger Kuuga Ancient Warrior golden aura strictly from authoritative passive event
+              const gained =
+                typeof evt.payload?.gained === 'number' ? evt.payload.gained : 0;
+              if (
+                ownerId &&
+                evt.skillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId &&
+                gained > 0
+              ) {
+                triggerKuugaPassiveAura(ownerId, evt.eventId, count, maxStacks);
+              }
+              continue;
+            }
+
+            if (evt.type === 'CONDITIONAL_EFFECT_APPLIED' || evt.type === 'PASSIVE_TRIGGERED') {
+              seen.add(evt.eventId);
+              const isKuugaAncientWarrior =
+                evt.type === 'PASSIVE_TRIGGERED' &&
+                evt.skillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId;
+              // passiveEngine.ts emits PASSIVE_TRIGGERED with actorBattleUnitId=owner and targetBattleUnitId=enemy
+              const displayOwnerId = isKuugaAncientWarrior
+                ? (evt.actorBattleUnitId ?? evt.targetBattleUnitId)
+                : evt.targetBattleUnitId;
+              const skillName =
+                typeof evt.payload?.skillName === 'string'
+                  ? evt.payload.skillName.toUpperCase()
+                  : 'PASSIVE';
+
+              let labelText = skillName;
+              if (isKuugaAncientWarrior && displayOwnerId) {
+                const ownerUnit = nextSession.playerUnits.find(
+                  (u) => u.battleUnitId === displayOwnerId
+                );
+                const maxStacks =
+                  typeof evt.payload?.maxActivations === 'number' && evt.payload.maxActivations > 0
+                    ? evt.payload.maxActivations
+                    : 5;
+                const statusStacks = ownerUnit?.statusEffects
+                  .filter(
+                    (s) =>
+                      s.statusId === 'ATK_UP' &&
+                      s.sourceSkillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId
+                  )
+                  .reduce((acc, s) => Math.max(acc, s.stacks), 0);
+                const rawStacks =
+                  statusStacks && statusStacks > 0
+                    ? statusStacks
+                    : typeof evt.payload?.activationCount === 'number'
+                      ? evt.payload.activationCount
+                      : 1;
+                const resolvedStacks = Math.max(1, Math.min(maxStacks, rawStacks));
+                labelText = `ANCIENT WARRIOR ${resolvedStacks}/${maxStacks}`;
+                triggerKuugaPassiveAura(displayOwnerId, evt.eventId, resolvedStacks, maxStacks);
+              }
+
+              if (displayOwnerId) {
+                incoming.push({
+                  eventId: evt.eventId,
+                  targetBattleUnitId: displayOwnerId,
+                  kind: isKuugaAncientWarrior ? 'passive_stack' : 'passive',
+                  displayDamage: 0,
+                  labelText,
+                  isCritical: false,
+                  isBlocked: false,
+                  attributeRelationship: 'neutral',
+                  createdAtSimMs: eventSimMs,
+                  expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                  offsetIndex: fctOffsetCounterRef.current++,
+                });
+              }
+              continue;
+            }
+
+            if (evt.type === 'COUNTERATTACK_SCHEDULED') {
+              seen.add(evt.eventId);
+              const counterOwnerId = evt.actorBattleUnitId ?? evt.targetBattleUnitId;
+              if (counterOwnerId) {
+                incoming.push({
+                  eventId: evt.eventId,
+                  targetBattleUnitId: counterOwnerId,
+                  kind: 'counterattack',
+                  displayDamage: 0,
+                  labelText: 'COUNTER',
+                  isCritical: false,
+                  isBlocked: false,
+                  attributeRelationship: 'neutral',
+                  createdAtSimMs: eventSimMs,
+                  expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
+                  offsetIndex: fctOffsetCounterRef.current++,
+                });
+              }
+              continue;
+            }
+
+            if (!evt.targetBattleUnitId) {
+              continue;
+            }
 
             if (evt.type === 'DAMAGE_APPLIED' && evt.damageResult) {
               seen.add(evt.eventId);
@@ -688,73 +893,6 @@ export default function BattleScreen({
                 expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
                 offsetIndex: fctOffsetCounterRef.current++,
               });
-            } else if (evt.type === 'PASSIVE_STACK_CHANGED') {
-              seen.add(evt.eventId);
-              const stackName =
-                typeof evt.payload?.stackName === 'string'
-                  ? evt.payload.stackName
-                  : 'STACK';
-              const count =
-                typeof evt.payload?.count === 'number' ? evt.payload.count : 1;
-              const maxStacks =
-                typeof evt.payload?.maxStacks === 'number' ? evt.payload.maxStacks : count;
-              incoming.push({
-                eventId: evt.eventId,
-                targetBattleUnitId: evt.targetBattleUnitId,
-                kind: 'passive_stack',
-                displayDamage: 0,
-                labelText: `${stackName.toUpperCase()} ${count}/${maxStacks}`,
-                isCritical: false,
-                isBlocked: false,
-                attributeRelationship: 'neutral',
-                createdAtSimMs: eventSimMs,
-                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
-                offsetIndex: fctOffsetCounterRef.current++,
-              });
-
-              // Phase 04.9-P0: Trigger Kuuga Ancient Warrior golden aura strictly from authoritative passive event
-              const gained =
-                typeof evt.payload?.gained === 'number' ? evt.payload.gained : 0;
-              if (
-                evt.skillId === KUUGA_SKILL_ANIMATION_CONFIG.passive.skillId &&
-                gained > 0
-              ) {
-                const targetId = evt.targetBattleUnitId;
-                const prevTimer = passiveAuraTimersRef.current.get(targetId);
-                if (prevTimer !== undefined) {
-                  window.clearTimeout(prevTimer);
-                }
-                setUnitPassiveAuras((prev) => ({
-                  ...prev,
-                  [targetId]: {
-                    key: evt.eventId,
-                    label: 'ANCIENT WARRIOR',
-                    stacks: count,
-                    maxStacks,
-                  },
-                }));
-                const activeMode = cutsceneCtrlRef.current.pendingMode;
-                const passiveBaseMs =
-                  activeMode === 'quick'
-                    ? (KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE.quickDurationMs ?? 800)
-                    : KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs;
-                const effectiveSpeed = resolveEffectiveAnimationSpeed(
-                  activeMode,
-                  nextSession.battleSpeed
-                );
-                const clearMs = Math.max(200, Math.round(passiveBaseMs / effectiveSpeed));
-                const timerId = window.setTimeout(() => {
-                  passiveAuraTimersRef.current.delete(targetId);
-                  if (driverRef.current !== driver) return;
-                  setUnitPassiveAuras((prev) => {
-                    if (prev[targetId]?.key !== evt.eventId) return prev;
-                    const copy = { ...prev };
-                    delete copy[targetId];
-                    return copy;
-                  });
-                }, clearMs);
-                passiveAuraTimersRef.current.set(targetId, timerId);
-              }
             } else if (evt.type === 'TEAM_AURA_APPLIED') {
               seen.add(evt.eventId);
               const skillName =
@@ -767,40 +905,6 @@ export default function BattleScreen({
                 kind: 'passive_aura',
                 displayDamage: 0,
                 labelText: `${skillName} AURA`,
-                isCritical: false,
-                isBlocked: false,
-                attributeRelationship: 'neutral',
-                createdAtSimMs: eventSimMs,
-                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
-                offsetIndex: fctOffsetCounterRef.current++,
-              });
-            } else if (evt.type === 'CONDITIONAL_EFFECT_APPLIED' || evt.type === 'PASSIVE_TRIGGERED') {
-              seen.add(evt.eventId);
-              const skillName =
-                typeof evt.payload?.skillName === 'string'
-                  ? evt.payload.skillName.toUpperCase()
-                  : 'PASSIVE';
-              incoming.push({
-                eventId: evt.eventId,
-                targetBattleUnitId: evt.targetBattleUnitId,
-                kind: 'passive',
-                displayDamage: 0,
-                labelText: skillName,
-                isCritical: false,
-                isBlocked: false,
-                attributeRelationship: 'neutral',
-                createdAtSimMs: eventSimMs,
-                expiresAtSimMs: eventSimMs + FLOATING_TEXT_LIFETIME_SIM_MS,
-                offsetIndex: fctOffsetCounterRef.current++,
-              });
-            } else if (evt.type === 'COUNTERATTACK_SCHEDULED') {
-              seen.add(evt.eventId);
-              incoming.push({
-                eventId: evt.eventId,
-                targetBattleUnitId: evt.actorBattleUnitId ?? evt.targetBattleUnitId,
-                kind: 'counterattack',
-                displayDamage: 0,
-                labelText: 'COUNTER',
                 isCritical: false,
                 isBlocked: false,
                 attributeRelationship: 'neutral',
@@ -896,16 +1000,16 @@ export default function BattleScreen({
       }
       passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       passiveAuraTimersRef.current.clear();
-      clearHoldTimeout();
       cutsceneCtrlRef.current.clear();
-      cutsceneHoldOwnerRef.current = null;
+      finalizeBattleCutscene(undefined, 'SESSION_DISPOSAL');
+      finalizedHoldTokensRef.current.clear();
       driver.setPresentationHold(false);
       if (driverRef.current === driver) {
         driverRef.current = null;
       }
       driver.dispose();
     };
-  }, [initialBundle, releaseCutsceneHold, clearHoldTimeout]);
+  }, [initialBundle, finalizeBattleCutscene]);
 
   // Authoritative read-only reservation queue derived directly from CombatSession
   const reservations = useMemo(
@@ -1089,13 +1193,12 @@ export default function BattleScreen({
         targetAccentColor: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.accentColor ?? '#D74444',
         targetVariant: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.silhouetteVariant ?? 'front',
         initialSpeed: previewSpeed,
-        onComplete: holdToken ? () => releaseCutsceneHold(holdToken) : undefined,
-        onCancel: holdToken ? () => releaseCutsceneHold(holdToken) : undefined,
+        onFinalize: holdToken ? (reason) => finalizeBattleCutscene(holdToken, reason) : undefined,
       });
     } catch {
-      if (holdToken) releaseCutsceneHold(holdToken);
+      if (holdToken) finalizeBattleCutscene(holdToken, 'PRESENTATION_ERROR');
     }
-  }, [combatSession.battleSpeed, releaseCutsceneHold]);
+  }, [combatSession.battleSpeed, finalizeBattleCutscene]);
 
   const handleExitBattle = useCallback(() => {
     if (finishCleanupTimerRef.current !== null) {
@@ -1104,10 +1207,10 @@ export default function BattleScreen({
     }
     passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
     passiveAuraTimersRef.current.clear();
-    clearHoldTimeout();
     setResultCardDeferred(false);
     cutsceneCtrlRef.current.clear();
-    cutsceneHoldOwnerRef.current = null;
+    finalizeBattleCutscene(undefined, 'SESSION_DISPOSAL');
+    finalizedHoldTokensRef.current.clear();
     const driver = driverRef.current;
     if (driver) {
       driver.setPresentationHold(false);
@@ -1122,7 +1225,7 @@ export default function BattleScreen({
     setInspectedSkill(null);
     setNotice(null);
     onExit();
-  }, [onExit, clearHoldTimeout]);
+  }, [onExit, finalizeBattleCutscene]);
 
   // Safe error boundary view for failed Combat Session initialization
   if (combatSession.status === 'ERROR') {
@@ -1229,6 +1332,57 @@ export default function BattleScreen({
 
       {/* Lightweight Premium Metallic Pixel "BATTLE START" Opening Banner (1.00s unscaled) */}
       {showOpeningBanner && !hideHudForCutscene && <BattleOpeningBanner />}
+
+      {/* Authoritative Boss Encounter HP Plate (visible while a living Boss exists) */}
+      {!hideHudForCutscene &&
+        combatSession.phase === 'running' &&
+        combatSession.waveTransitionState !== 'TRANSITIONING' &&
+        (() => {
+          const livingBoss = combatSession.enemyUnits.find(
+            (u) => u.isBoss && u.lifeState !== 'defeated' && u.currentHp > 0
+          );
+          if (!livingBoss) return null;
+          const totalPhases = livingBoss.bossPhases?.length ?? 0;
+          const triggeredCount = (combatSession.bossPhaseTriggeredKeys ?? []).filter((k) =>
+            k.startsWith(`${livingBoss.battleUnitId}:`)
+          ).length;
+          return (
+            <BattleBossHPBar
+              name={livingBoss.displayName}
+              title={livingBoss.bossTitle}
+              portraitAsset={livingBoss.assets.portrait}
+              currentHP={livingBoss.currentHp}
+              maxHP={livingBoss.maxHp}
+              shieldAmount={livingBoss.currentShield ?? 0}
+              phaseCurrent={totalPhases > 0 ? Math.min(totalPhases + 1, triggeredCount + 1) : undefined}
+              phaseTotal={totalPhases > 0 ? totalPhases + 1 : undefined}
+              statuses={livingBoss.statusEffects
+                .filter((st) => st.metadata?.hideFromStatusBar !== true)
+                .map((st) => ({
+                  statusId: String(st.statusId),
+                  category:
+                    st.effectKind === 'SHIELD' || String(st.statusId).toUpperCase() === 'SHIELD'
+                      ? 'SHIELD'
+                      : st.effectKind === 'CONTROL'
+                        ? 'CONTROL'
+                        : st.category === 'DEBUFF'
+                          ? 'DEBUFF'
+                          : 'BUFF',
+                  instanceId: st.instanceId,
+                  displayName: st.displayName,
+                  stacks: st.stacks,
+                }))}
+            />
+          );
+        })()}
+
+      {/* Multi-Wave Transition Banner (unscaled real time, freezes simulation clock) */}
+      {!hideHudForCutscene && combatSession.waveTransitionState === 'TRANSITIONING' && (
+        <BattleWaveTransitionBanner
+          completedLabel={combatSession.waveTransitionCompletedLabel}
+          nextLabel={combatSession.waveTransitionNextLabel}
+        />
+      )}
 
       {/* Terminal Outcome & Results Card (Victory / Defeat / Draw) */}
       {combatSession.phase === 'finished' &&
@@ -1406,7 +1560,7 @@ export default function BattleScreen({
               cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')
             }
             onToggleSpeed={handleToggleSpeed}
-            onCancel={() => cutsceneCtrl.cancel()}
+            onCancel={() => cutsceneCtrl.cancel('PLAYER_SKIP')}
           />
         );
       })()}

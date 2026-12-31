@@ -55,6 +55,7 @@ import {
   applyCleanseOrDispel,
   applyStatusEffect,
   collectStatusDamageModifiers,
+  hasActiveStatus,
   normalizeStatusId,
   resolveCanonicalStatusDef,
 } from './statusEffects';
@@ -170,6 +171,28 @@ function addUnique<T>(list: T[], value: T): void {
   if (!list.includes(value)) {
     list.push(value);
   }
+}
+
+/**
+ * Recognizes conditional direct-damage bonuses already supported by
+ * `buildDamageRequestsFromSkill` (currently Burn-conditioned flat % bonuses
+ * such as Kuuga Mighty Kick's +20% vs Burn). Deferred conditional effects
+ * (Drive SLOW, resource/stack consumption, pendingRuntimeImplementation) remain blocked.
+ */
+function isSupportedConditionalBurnDamageEffect(
+  effect: SkillEffectDefinition
+): boolean {
+  return (
+    effect.effectType === 'CONDITIONAL_EFFECT' &&
+    effect.statusEffectId === 'BURN' &&
+    typeof effect.flatValue === 'number' &&
+    Number.isFinite(effect.flatValue) &&
+    effect.flatValue > 0 &&
+    !effect.pendingRuntimeImplementation &&
+    !effect.consumesStacks &&
+    !effect.resourceId &&
+    !effect.perStackScalingMultiplier
+  );
 }
 
 function classifySingleEffect(
@@ -488,7 +511,20 @@ function classifySingleEffect(
       return;
     }
 
-    case 'CONDITIONAL_EFFECT':
+    case 'CONDITIONAL_EFFECT': {
+      // Phase 04.10-H: Conditional Burn direct damage bonus (e.g. Kuuga Mighty Kick +20% vs Burn)
+      // is already executed cleanly inside `buildDamageRequestsFromSkill` when `targetHasBurn` is passed.
+      if (isSupportedConditionalBurnDamageEffect(effect)) {
+        addUnique(categories, 'DIRECT_DAMAGE');
+        return;
+      }
+      addUnique(categories, 'PASSIVE_TRIGGERS');
+      reasons.push(
+        `${prefix}: ${effect.effectType}${effect.resourceId ? ` (${effect.resourceId})` : ''}${effect.statusEffectId ? ` (${effect.statusEffectId})` : ''} is deferred.`
+      );
+      return;
+    }
+
     case 'ADDITIONAL_ATTACK':
     case 'RESOURCE_GAIN':
     case 'RESOURCE_CONSUME':
@@ -596,6 +632,14 @@ export function classifySkillEffects(skill: SkillDefinition): SkillEffectClassif
     skill.effects.forEach((effect, idx) => {
       classifySingleEffect(effect, idx, categories, reasons);
     });
+
+    if (
+      damageEffects.length === 0 &&
+      skill.effects.some((e) => isSupportedConditionalBurnDamageEffect(e))
+    ) {
+      addUnique(categories, 'PASSIVE_TRIGGERS');
+      reasons.push('Conditional Burn damage bonus requires at least one DAMAGE effect.');
+    }
   }
 
   const unsupportedCategories = categories.filter(
@@ -787,7 +831,10 @@ function executeDamageStepHandler(
     ctx.projectedSkill,
     ctx.caster.battleUnitId,
     ctx.target.battleUnitId,
-    { damageEffectIndex: effectIdx }
+    {
+      damageEffectIndex: effectIdx,
+      targetHasBurn: hasActiveStatus(ctx.target, 'BURN'),
+    }
   );
 
   if (

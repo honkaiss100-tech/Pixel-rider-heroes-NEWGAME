@@ -717,12 +717,16 @@ export function runAllPhase044DTests(): Phase044DTestSuiteReport {
     );
     assert(allSkills.length === 80, `Expected 80 skills, found ${allSkills.length}.`);
 
-    // Verify unsupported sentinels remain blocked (DECADE, OOO, Ex-Aid Ult MODIFY_COOLDOWN, Passives, CONDITIONAL_EFFECT)
+    // Verify Kuuga Mighty Kick (Burn conditional damage) is supported in Phase 04.10-H
+    assert(
+      classifySkillEffects(SKILL_BY_ID['skill_heisei_01_kuuga_mighty_ultimate']).supported,
+      'Kuuga Mighty Kick MUST be supported in Phase 04.10-H!'
+    );
+    // Verify unsupported sentinels remain blocked (DECADE, OOO, Ex-Aid Ult MODIFY_COOLDOWN, Passives, deferred CONDITIONAL_EFFECT)
     for (const badId of [
       'skill_heisei_10_decade_base_active',
       'skill_heisei_12_ooo_base_basic',
       'skill_heisei_18_ex_aid_base_ultimate',
-      'skill_heisei_01_kuuga_mighty_ultimate',
       'skill_heisei_09_kiva_base_ultimate',
       'skill_heisei_16_drive_base_ultimate',
       'skill_heisei_14_wizard_base_passive',

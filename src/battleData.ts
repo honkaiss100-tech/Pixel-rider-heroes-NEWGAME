@@ -11,9 +11,16 @@
  * and temporary read-only demo lineup. Zero combat simulation.
  */
 
-import type { BattleFacingDirection } from './riderDatabase';
+import type { RiderAttribute } from './attributeSystem';
+import type { BattleFacingDirection, ElementId, RiderClassId } from './riderDatabase';
 import type { TeamFormationSlot } from './skillDatabase';
 import { DEFAULT_MAX_SKILL_RESERVATIONS } from './skillDatabase';
+import type {
+  CombatPosition,
+  CombatStats,
+  EnemyEncounterDefinition,
+  BossPhaseDefinition,
+} from './combatState';
 
 export type BattleCameraMode =
   | 'DEFAULT'
@@ -161,7 +168,8 @@ export interface BattleStageRewardItemEntry {
 }
 
 export interface BattleStageNextDestination {
-  readonly kind: 'dungeons';
+  readonly kind: 'dungeons' | 'stage';
+  readonly stageId?: string;
   readonly label: string;
   readonly description: string;
 }
@@ -191,9 +199,43 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
     nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_02',
+      label: 'STAGE 1-2',
+      description: 'Proceed to Stage 1-2: Sanctum Corridor.',
+    }),
+  }),
+  stage_ch01_02: Object.freeze({
+    stageId: 'stage_ch01_02',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-2 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_03',
+      label: 'STAGE 1-3',
+      description: 'Proceed to Stage 1-3: Altar of Ash (Boss).',
+    }),
+  }),
+  stage_ch01_03: Object.freeze({
+    stageId: 'stage_ch01_03',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-3 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
       kind: 'dungeons' as const,
       label: 'RESOURCE DUNGEONS',
-      description: 'EASY Resource Dungeons unlocked by clearing Stage 1-1.',
+      description: 'EASY Resource Dungeons unlocked from Chapter 1.',
     }),
   }),
 });
@@ -205,12 +247,23 @@ export function getStageRewardTable(stageId: string): BattleStageRewardTable | n
 
 export function resolveNextStageDestination(
   stageId: string,
-  unlockedDungeonEasyCount: number
+  unlockedDungeonEasyCount: number,
+  clearedStageIds?: readonly string[]
 ): BattleStageNextDestination | null {
   const table = getStageRewardTable(stageId);
   if (!table?.nextDestination) return null;
   if (table.nextDestination.kind === 'dungeons') {
     return unlockedDungeonEasyCount > 0 ? table.nextDestination : null;
+  }
+  if (table.nextDestination.kind === 'stage') {
+    const nextStageId = table.nextDestination.stageId;
+    if (!nextStageId) return null;
+    const nextStage = getCampaignStageById(nextStageId);
+    if (!nextStage || !nextStage.available) return null;
+    if (clearedStageIds !== undefined && !isStageEnterable(nextStageId, clearedStageIds)) {
+      return null;
+    }
+    return table.nextDestination;
   }
   return null;
 }
@@ -591,4 +644,818 @@ export interface OverheadStatusSlotData {
   readonly remainingActions?: number | null;
   readonly removable?: boolean;
   readonly shieldAmount?: number;
+}
+
+// =============================================================================
+// PHASE 05.1 / 05.4 / 05.5 — DATA-DRIVEN CAMPAIGN, CHAPTER & STAGE ARCHITECTURE
+// =============================================================================
+
+export type CampaignDifficultyId = 'NORMAL' | 'HARD' | 'HELL';
+
+export interface CampaignDifficultyProfile {
+  readonly difficultyId: CampaignDifficultyId;
+  readonly label: string;
+  readonly labelTh: string;
+  readonly available: boolean;
+  readonly unconfiguredReason: string | null;
+  readonly enemyStatMultiplier: number;
+  readonly rewardMultiplier: number;
+}
+
+export const CAMPAIGN_DIFFICULTY_PROFILES: Readonly<
+  Record<CampaignDifficultyId, CampaignDifficultyProfile>
+> = Object.freeze({
+  NORMAL: Object.freeze({
+    difficultyId: 'NORMAL',
+    label: 'NORMAL',
+    labelTh: 'ปกติ',
+    available: true,
+    unconfiguredReason: null,
+    enemyStatMultiplier: 1,
+    rewardMultiplier: 1,
+  }),
+  HARD: Object.freeze({
+    difficultyId: 'HARD',
+    label: 'HARD',
+    labelTh: 'ยาก',
+    available: false,
+    unconfiguredReason: 'HARD difficulty balancing is not configured yet.',
+    enemyStatMultiplier: 1,
+    rewardMultiplier: 1,
+  }),
+  HELL: Object.freeze({
+    difficultyId: 'HELL',
+    label: 'HELL',
+    labelTh: 'นรก',
+    available: false,
+    unconfiguredReason: 'HELL difficulty balancing is not configured yet.',
+    enemyStatMultiplier: 1,
+    rewardMultiplier: 1,
+  }),
+});
+
+export type CampaignStageStatus = 'LOCKED' | 'UNLOCKED' | 'CLEARED' | 'UNAVAILABLE';
+
+export interface CampaignWaveDefinition {
+  readonly waveNumber: number;
+  readonly label: string;
+  readonly isBossWave?: boolean;
+  readonly enemies: readonly EnemyEncounterDefinition[];
+}
+
+export interface CampaignStageDefinition {
+  readonly stageId: string;
+  readonly chapterId: string;
+  readonly stageCode: string;
+  readonly stageName: string;
+  readonly stageNameTh: string;
+  readonly description: string;
+  readonly descriptionTh: string;
+  readonly order: number;
+  readonly available: boolean;
+  readonly backgroundAsset: string;
+  readonly backgroundNativeWidth: number;
+  readonly backgroundNativeHeight: number;
+  readonly floorRegion: BattleFloorRegion;
+  readonly supportedTeamSize: Readonly<{ readonly min: number; readonly max: number }>;
+  readonly difficultyId: CampaignDifficultyId;
+  readonly prerequisiteStageIds: readonly string[];
+  readonly rewardTableId: string;
+  readonly hasBossEncounter: boolean;
+  readonly bossDisplayName?: string;
+  readonly waves: readonly CampaignWaveDefinition[];
+}
+
+export interface CampaignChapterDefinition {
+  readonly chapterId: string;
+  readonly chapterCode: string;
+  readonly chapterName: string;
+  readonly chapterNameTh: string;
+  readonly themeLabel: string;
+  readonly themeLabelTh: string;
+  readonly order: number;
+  readonly available: boolean;
+  readonly backgroundAsset: string;
+  readonly stageIds: readonly string[];
+  readonly unlockPrerequisiteStageIds: readonly string[];
+  readonly completionRequiredStageIds: readonly string[];
+}
+
+export interface CampaignValidationIssue {
+  readonly severity: 'error' | 'warning';
+  readonly code: string;
+  readonly targetId: string;
+  readonly message: string;
+}
+
+export interface ChapterProgressSummary {
+  readonly chapterId: string;
+  readonly status: CampaignStageStatus;
+  readonly clearedCount: number;
+  readonly totalStages: number;
+  readonly completionPercent: number;
+  readonly isCompleted: boolean;
+  readonly nextUnlockedStageId: string | null;
+}
+
+function makeFixtureStats(
+  hp: number,
+  attack: number,
+  defense: number,
+  speed: number,
+  criticalRate: number,
+  effectHitRate: number,
+  effectResistance: number,
+  blockRate: number
+): CombatStats {
+  return {
+    hp,
+    attack,
+    defense,
+    speed,
+    criticalRate,
+    criticalDamage: 150,
+    effectHitRate,
+    effectResistance,
+    blockRate,
+    healingBonus: 0,
+  };
+}
+
+function makePlaceholderEnemy(params: {
+  enemyId: string;
+  displayName: string;
+  slotId: Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>;
+  position: CombatPosition;
+  level: number;
+  classId: RiderClassId;
+  stats: CombatStats;
+  silhouetteVariant: 'front' | 'upper' | 'lower';
+  accentColor: string;
+  aiPersonality?: EnemyEncounterDefinition['aiPersonality'];
+  isBoss?: boolean;
+  bossTitle?: string;
+  bossPhases?: readonly BossPhaseDefinition[];
+  attribute?: RiderAttribute | null;
+  element?: ElementId | null;
+  battleSpriteAsset?: string | null;
+  portraitAsset?: string | null;
+}): EnemyEncounterDefinition {
+  return {
+    enemyId: params.enemyId,
+    displayName: params.displayName,
+    slotId: params.slotId,
+    position: params.position,
+    level: params.level,
+    attribute: params.attribute,
+    element: params.element ?? null,
+    classId: params.classId,
+    baseStats: params.stats,
+    skillIds: {
+      basicAttack: null,
+      activeSkill: null,
+      ultimateSkill: null,
+      passiveSkill: null,
+    },
+    battleSpriteAsset: params.battleSpriteAsset ?? null,
+    portraitAsset: params.portraitAsset ?? null,
+    silhouetteVariant: params.silhouetteVariant,
+    accentColor: params.accentColor,
+    aiPersonality: params.aiPersonality,
+    isBoss: params.isBoss,
+    bossTitle: params.bossTitle,
+    bossPhases: params.bossPhases,
+    isTemporaryFixture: true,
+  };
+}
+
+const STAGE_1_1_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Wave 1',
+    isBossWave: false,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'dev_fixture_villain_rider_01',
+        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy 01',
+        slotId: 'E1',
+        position: 'front',
+        level: 1,
+        classId: 'TANK',
+        stats: makeFixtureStats(1200, 95, 90, 75, 5, 0, 10, 10),
+        silhouetteVariant: 'front',
+        accentColor: '#D74444',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'dev_fixture_villain_rider_02',
+        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[1]?.displayLabel ?? 'Enemy 02',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 1,
+        classId: 'DPS',
+        stats: makeFixtureStats(950, 120, 65, 100, 10, 5, 0, 0),
+        silhouetteVariant: 'upper',
+        accentColor: '#B83636',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'dev_fixture_villain_rider_03',
+        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[2]?.displayLabel ?? 'Enemy 03',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 1,
+        classId: 'DPS',
+        stats: makeFixtureStats(900, 115, 60, 110, 10, 5, 0, 0),
+        silhouetteVariant: 'lower',
+        accentColor: '#9E2D2D',
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_2_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Vanguard Patrol',
+    isBossWave: false,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'ch01_02_w1_vanguard',
+        displayName: 'Ashen Guard',
+        slotId: 'E1',
+        position: 'front',
+        level: 2,
+        classId: 'TANK',
+        stats: makeFixtureStats(1250, 100, 92, 78, 6, 0, 10, 10),
+        silhouetteVariant: 'front',
+        accentColor: '#C43B3B',
+        aiPersonality: 'DEFENSIVE',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_02_w1_striker',
+        displayName: 'Cinder Stalker',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 2,
+        classId: 'DPS',
+        stats: makeFixtureStats(980, 124, 68, 104, 10, 5, 5, 0),
+        silhouetteVariant: 'upper',
+        accentColor: '#A83232',
+        aiPersonality: 'AGGRESSIVE',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Corridor Ambush',
+    isBossWave: false,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'ch01_02_w2_shield',
+        displayName: 'Bat Monster',
+        slotId: 'E1',
+        position: 'front',
+        level: 2,
+        classId: 'TANK',
+        stats: makeFixtureStats(1380, 108, 98, 80, 6, 0, 12, 12),
+        silhouetteVariant: 'front',
+        accentColor: '#7C3AED',
+        aiPersonality: 'DEFENSIVE',
+        battleSpriteAsset: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
+        portraitAsset: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_02_w2_raider_a',
+        displayName: 'Ember Striker',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 2,
+        classId: 'DPS',
+        stats: makeFixtureStats(1020, 130, 70, 108, 12, 5, 5, 0),
+        silhouetteVariant: 'upper',
+        accentColor: '#B83636',
+        aiPersonality: 'AGGRESSIVE',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_02_w2_raider_b',
+        displayName: 'Night Skirmisher',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 2,
+        classId: 'DPS',
+        stats: makeFixtureStats(980, 126, 65, 112, 10, 5, 5, 0),
+        silhouetteVariant: 'lower',
+        accentColor: '#9E2D2D',
+        aiPersonality: 'BALANCED',
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_3_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Outer Nave',
+    isBossWave: false,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_w1_guard',
+        displayName: 'Nave Defender',
+        slotId: 'E1',
+        position: 'front',
+        level: 3,
+        classId: 'TANK',
+        stats: makeFixtureStats(1320, 105, 95, 80, 6, 0, 10, 10),
+        silhouetteVariant: 'front',
+        accentColor: '#C43B3B',
+        aiPersonality: 'DEFENSIVE',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_w1_hound',
+        displayName: 'Ash Stalker',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 3,
+        classId: 'DPS',
+        stats: makeFixtureStats(1000, 128, 68, 106, 10, 5, 5, 0),
+        silhouetteVariant: 'lower',
+        accentColor: '#9E2D2D',
+        aiPersonality: 'AGGRESSIVE',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Altar Guard',
+    isBossWave: false,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_w2_warden',
+        displayName: 'Altar Bulwark',
+        slotId: 'E1',
+        position: 'front',
+        level: 3,
+        classId: 'TANK',
+        stats: makeFixtureStats(1420, 112, 100, 82, 6, 0, 12, 12),
+        silhouetteVariant: 'front',
+        accentColor: '#D74444',
+        aiPersonality: 'DEFENSIVE',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_w2_acolyte',
+        displayName: 'Crimson Raider',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 3,
+        classId: 'DPS',
+        stats: makeFixtureStats(1040, 132, 72, 110, 12, 5, 5, 0),
+        silhouetteVariant: 'upper',
+        accentColor: '#B83636',
+        aiPersonality: 'AGGRESSIVE',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 3,
+    label: 'Final Boss',
+    isBossWave: true,
+    enemies: Object.freeze([
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_boss_sanctum_warden',
+        displayName: 'Spider Boss',
+        slotId: 'E1',
+        position: 'front',
+        level: 4,
+        classId: 'TANK',
+        stats: makeFixtureStats(3200, 148, 112, 92, 12, 8, 20, 14),
+        silhouetteVariant: 'front',
+        accentColor: '#F59E0B',
+        aiPersonality: 'BOSS',
+        isBoss: true,
+        bossTitle: 'Keeper of the Burning Church',
+        bossPhases: Object.freeze([] as readonly BossPhaseDefinition[]),
+        battleSpriteAsset: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
+        portraitAsset: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
+      }),
+      makePlaceholderEnemy({
+        enemyId: 'ch01_03_w3_escort_a',
+        displayName: 'Ashen Escort',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 3,
+        classId: 'DPS',
+        stats: makeFixtureStats(950, 118, 68, 102, 10, 5, 5, 0),
+        silhouetteVariant: 'upper',
+        accentColor: '#B83636',
+        aiPersonality: 'AGGRESSIVE',
+      }),
+    ]),
+  }),
+]);
+
+export const CHAPTER_01_BURNING_CHURCH: CampaignChapterDefinition = Object.freeze({
+  chapterId: 'chapter_01_burning_church',
+  chapterCode: 'CHAPTER 01',
+  chapterName: 'Burning Church',
+  chapterNameTh: 'โบสถ์เพลิงผลาญ',
+  themeLabel: 'Gothic Ruins · Normal',
+  themeLabelTh: 'ซากวิหารโกธิค · ปกติ',
+  order: 1,
+  available: true,
+  backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+  stageIds: Object.freeze([
+    BURNING_CHURCH_STAGE.stageId,
+    'stage_ch01_02',
+    'stage_ch01_03',
+  ]),
+  unlockPrerequisiteStageIds: Object.freeze([]),
+  completionRequiredStageIds: Object.freeze([
+    BURNING_CHURCH_STAGE.stageId,
+    'stage_ch01_02',
+    'stage_ch01_03',
+  ]),
+});
+
+export const CAMPAIGN_CHAPTERS: readonly CampaignChapterDefinition[] = Object.freeze([
+  CHAPTER_01_BURNING_CHURCH,
+]);
+
+export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze([
+  Object.freeze({
+    stageId: BURNING_CHURCH_STAGE.stageId,
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: BURNING_CHURCH_STAGE.stageCode,
+    stageName: BURNING_CHURCH_STAGE.stageName,
+    stageNameTh: 'โบสถ์เพลิงผลาญ',
+    description: 'Clear the vanguard at the entrance of the Burning Church.',
+    descriptionTh: 'ปราบกองลาดตระเวนหน้าทางเข้าโบสถ์เพลิงผลาญ',
+    order: 1,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    prerequisiteStageIds: Object.freeze([]),
+    rewardTableId: BURNING_CHURCH_STAGE.stageId,
+    hasBossEncounter: false,
+    waves: STAGE_1_1_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_02',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-2',
+    stageName: 'Sanctum Corridor',
+    stageNameTh: 'โถงทางเดินศักดิ์สิทธิ์',
+    description: 'Push through two consecutive ambush waves inside the sanctum.',
+    descriptionTh: 'ฝ่าด่านซุ่มโจมตี 2 ระลอกภายในโถงทางเดินของวิหาร',
+    order: 2,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    prerequisiteStageIds: Object.freeze([BURNING_CHURCH_STAGE.stageId]),
+    rewardTableId: 'stage_ch01_02',
+    hasBossEncounter: false,
+    waves: STAGE_1_2_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_03',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-3',
+    stageName: 'Altar of Ash',
+    stageNameTh: 'แท่นบูชาเถ้าถ่าน',
+    description: 'Endure three waves and defeat the Sanctum Warden at the altar.',
+    descriptionTh: 'ฝ่าด่าน 3 ระลอกและโค่นผู้พิทักษ์แท่นบูชา',
+    order: 3,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    prerequisiteStageIds: Object.freeze(['stage_ch01_02']),
+    rewardTableId: 'stage_ch01_03',
+    hasBossEncounter: true,
+    bossDisplayName: 'Spider Boss',
+    waves: STAGE_1_3_WAVES,
+  }),
+]);
+
+export function getCampaignChapterById(
+  chapterId: string | null | undefined
+): CampaignChapterDefinition | null {
+  if (!chapterId) return null;
+  return CAMPAIGN_CHAPTERS.find((c) => c.chapterId === chapterId) ?? null;
+}
+
+export function getCampaignStageById(
+  stageId: string | null | undefined
+): CampaignStageDefinition | null {
+  if (!stageId) return null;
+  return CAMPAIGN_STAGES.find((s) => s.stageId === stageId) ?? null;
+}
+
+export function getChapterStages(chapterId: string): readonly CampaignStageDefinition[] {
+  const chapter = getCampaignChapterById(chapterId);
+  if (!chapter) return [];
+  const byId = new Map(CAMPAIGN_STAGES.map((s) => [s.stageId, s]));
+  return chapter.stageIds
+    .map((id) => byId.get(id))
+    .filter((s): s is CampaignStageDefinition => Boolean(s));
+}
+
+export function evaluateStageStatus(
+  stageId: string,
+  clearedStageIds: readonly string[]
+): CampaignStageStatus {
+  const stage = getCampaignStageById(stageId);
+  if (!stage || !stage.available) return 'UNAVAILABLE';
+  const clearedSet = new Set(clearedStageIds);
+  if (clearedSet.has(stage.stageId)) return 'CLEARED';
+  const allPrereqsCleared = stage.prerequisiteStageIds.every((id) => clearedSet.has(id));
+  return allPrereqsCleared ? 'UNLOCKED' : 'LOCKED';
+}
+
+export function isStageEnterable(
+  stageId: string,
+  clearedStageIds: readonly string[]
+): boolean {
+  const status = evaluateStageStatus(stageId, clearedStageIds);
+  return status === 'UNLOCKED' || status === 'CLEARED';
+}
+
+export function evaluateChapterStatus(
+  chapterId: string,
+  clearedStageIds: readonly string[]
+): CampaignStageStatus {
+  const chapter = getCampaignChapterById(chapterId);
+  if (!chapter || !chapter.available) return 'UNAVAILABLE';
+  const clearedSet = new Set(clearedStageIds);
+  const allPrereqsCleared = chapter.unlockPrerequisiteStageIds.every((id) =>
+    clearedSet.has(id)
+  );
+  if (!allPrereqsCleared) return 'LOCKED';
+  const isDone =
+    chapter.completionRequiredStageIds.length > 0 &&
+    chapter.completionRequiredStageIds.every((id) => clearedSet.has(id));
+  return isDone ? 'CLEARED' : 'UNLOCKED';
+}
+
+export function getChapterProgressSummary(
+  chapterId: string,
+  clearedStageIds: readonly string[]
+): ChapterProgressSummary {
+  const stages = getChapterStages(chapterId);
+  const status = evaluateChapterStatus(chapterId, clearedStageIds);
+  const clearedSet = new Set(clearedStageIds);
+  const clearedCount = stages.filter((s) => clearedSet.has(s.stageId)).length;
+  const totalStages = stages.length;
+  const completionPercent =
+    totalStages > 0 ? Math.round((clearedCount / totalStages) * 100) : 0;
+  const nextStage = stages.find(
+    (s) => evaluateStageStatus(s.stageId, clearedStageIds) === 'UNLOCKED'
+  );
+  return {
+    chapterId,
+    status,
+    clearedCount,
+    totalStages,
+    completionPercent,
+    isCompleted: status === 'CLEARED',
+    nextUnlockedStageId: nextStage?.stageId ?? null,
+  };
+}
+
+export function toBattleStageConfig(stage: CampaignStageDefinition): BattleStageConfig {
+  return {
+    stageId: stage.stageId,
+    stageCode: stage.stageCode,
+    stageName: stage.stageName,
+    waveCurrent: 1,
+    waveTotal: Math.max(1, stage.waves.length),
+    backgroundAsset: stage.backgroundAsset,
+    backgroundNativeWidth: stage.backgroundNativeWidth,
+    backgroundNativeHeight: stage.backgroundNativeHeight,
+    floorRegion: stage.floorRegion,
+    activeCameraMode: stage.hasBossEncounter ? 'BOSS' : 'DEFAULT',
+    maxReservations: DEFAULT_MAX_SKILL_RESERVATIONS,
+  };
+}
+
+/**
+ * Validates Campaign Chapters & Stages for structural integrity and
+ * prerequisite cycles. Pure & deterministic so it can run inside tests.
+ */
+export function validateCampaignData(
+  chapters: readonly CampaignChapterDefinition[] = CAMPAIGN_CHAPTERS,
+  stages: readonly CampaignStageDefinition[] = CAMPAIGN_STAGES
+): readonly CampaignValidationIssue[] {
+  const issues: CampaignValidationIssue[] = [];
+  const chapterIds = new Set<string>();
+  const stageIds = new Set<string>();
+  const stageById = new Map<string, CampaignStageDefinition>();
+
+  for (const chapter of chapters) {
+    if (chapterIds.has(chapter.chapterId)) {
+      issues.push({
+        severity: 'error',
+        code: 'DUPLICATE_CHAPTER_ID',
+        targetId: chapter.chapterId,
+        message: `Duplicate chapterId "${chapter.chapterId}".`,
+      });
+    }
+    chapterIds.add(chapter.chapterId);
+    if (!chapter.backgroundAsset) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_CHAPTER_BACKGROUND',
+        targetId: chapter.chapterId,
+        message: `Chapter "${chapter.chapterId}" is missing backgroundAsset.`,
+      });
+    }
+    if (chapter.stageIds.length === 0) {
+      issues.push({
+        severity: 'error',
+        code: 'EMPTY_CHAPTER',
+        targetId: chapter.chapterId,
+        message: `Chapter "${chapter.chapterId}" has no stages.`,
+      });
+    }
+  }
+
+  for (const stage of stages) {
+    if (stageIds.has(stage.stageId)) {
+      issues.push({
+        severity: 'error',
+        code: 'DUPLICATE_STAGE_ID',
+        targetId: stage.stageId,
+        message: `Duplicate stageId "${stage.stageId}".`,
+      });
+    }
+    stageIds.add(stage.stageId);
+    stageById.set(stage.stageId, stage);
+
+    if (!chapterIds.has(stage.chapterId)) {
+      issues.push({
+        severity: 'error',
+        code: 'INVALID_PARENT_CHAPTER',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" references missing chapter "${stage.chapterId}".`,
+      });
+    }
+    if (!stage.backgroundAsset) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_STAGE_BACKGROUND',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" is missing backgroundAsset.`,
+      });
+    }
+    if (
+      stage.supportedTeamSize.min < 1 ||
+      stage.supportedTeamSize.max > 3 ||
+      stage.supportedTeamSize.min > stage.supportedTeamSize.max
+    ) {
+      issues.push({
+        severity: 'error',
+        code: 'INVALID_TEAM_SIZE',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" has invalid supportedTeamSize (${stage.supportedTeamSize.min}..${stage.supportedTeamSize.max}).`,
+      });
+    }
+    if (!getStageRewardTable(stage.rewardTableId)) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_REWARD_TABLE',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" references missing reward table "${stage.rewardTableId}".`,
+      });
+    }
+    if (stage.waves.length === 0) {
+      issues.push({
+        severity: 'error',
+        code: 'EMPTY_STAGE_WAVES',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" has no waves configured.`,
+      });
+    }
+
+    const validSlots = new Set<string>(ENEMY_SLOT_ORDER);
+    let foundBossUnit = false;
+    for (const wave of stage.waves) {
+      if (wave.enemies.length === 0) {
+        issues.push({
+          severity: 'error',
+          code: 'EMPTY_WAVE',
+          targetId: `${stage.stageId}:wave${wave.waveNumber}`,
+          message: `Stage "${stage.stageId}" Wave ${wave.waveNumber} has no enemies.`,
+        });
+      }
+      const seenSlots = new Set<string>();
+      for (const enemy of wave.enemies) {
+        if (!validSlots.has(enemy.slotId)) {
+          issues.push({
+            severity: 'error',
+            code: 'INVALID_ENEMY_SLOT',
+            targetId: `${stage.stageId}:wave${wave.waveNumber}:${enemy.enemyId}`,
+            message: `Enemy "${enemy.enemyId}" uses invalid slot "${enemy.slotId}".`,
+          });
+        }
+        if (seenSlots.has(enemy.slotId)) {
+          issues.push({
+            severity: 'error',
+            code: 'DUPLICATE_ENEMY_SLOT',
+            targetId: `${stage.stageId}:wave${wave.waveNumber}:${enemy.slotId}`,
+            message: `Duplicate enemy slot "${enemy.slotId}" in Wave ${wave.waveNumber}.`,
+          });
+        }
+        seenSlots.add(enemy.slotId);
+        if (!Number.isFinite(enemy.baseStats.hp) || enemy.baseStats.hp <= 0) {
+          issues.push({
+            severity: 'error',
+            code: 'INVALID_ENEMY_HP',
+            targetId: enemy.enemyId,
+            message: `Enemy "${enemy.enemyId}" has invalid HP (${enemy.baseStats.hp}).`,
+          });
+        }
+        if (!Number.isFinite(enemy.baseStats.speed) || enemy.baseStats.speed <= 0) {
+          issues.push({
+            severity: 'error',
+            code: 'INVALID_ENEMY_SPEED',
+            targetId: enemy.enemyId,
+            message: `Enemy "${enemy.enemyId}" has invalid SPD (${enemy.baseStats.speed}).`,
+          });
+        }
+        if (enemy.isBoss) {
+          foundBossUnit = true;
+        }
+      }
+    }
+
+    if (stage.hasBossEncounter && !foundBossUnit) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_BOSS_UNIT',
+        targetId: stage.stageId,
+        message: `Stage "${stage.stageId}" declares hasBossEncounter=true without any isBoss enemy unit.`,
+      });
+    }
+  }
+
+  for (const chapter of chapters) {
+    for (const refStageId of chapter.stageIds) {
+      if (!stageById.has(refStageId)) {
+        issues.push({
+          severity: 'error',
+          code: 'MISSING_CHAPTER_STAGE_REF',
+          targetId: `${chapter.chapterId}:${refStageId}`,
+          message: `Chapter "${chapter.chapterId}" references missing stage "${refStageId}".`,
+        });
+      }
+    }
+  }
+
+  // Prerequisite reference checks + DFS cycle detection
+  const visitState = new Map<string, 1 | 2>();
+  const detectCycle = (stageId: string): void => {
+    const state = visitState.get(stageId);
+    if (state === 2) return;
+    if (state === 1) {
+      issues.push({
+        severity: 'error',
+        code: 'PREREQUISITE_CYCLE',
+        targetId: stageId,
+        message: `Circular prerequisite detected involving stage "${stageId}".`,
+      });
+      return;
+    }
+    visitState.set(stageId, 1);
+    const stage = stageById.get(stageId);
+    if (stage) {
+      for (const prereqId of stage.prerequisiteStageIds) {
+        if (!stageById.has(prereqId)) {
+          issues.push({
+            severity: 'error',
+            code: 'MISSING_PREREQUISITE_STAGE',
+            targetId: `${stageId}:${prereqId}`,
+            message: `Stage "${stageId}" references missing prerequisite "${prereqId}".`,
+          });
+        } else {
+          detectCycle(prereqId);
+        }
+      }
+    }
+    visitState.set(stageId, 2);
+  };
+
+  for (const stage of stages) {
+    detectCycle(stage.stageId);
+  }
+
+  return issues;
 }

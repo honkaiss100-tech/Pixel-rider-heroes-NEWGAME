@@ -7806,28 +7806,38 @@
 }
 
 .battle-unit-anchor[data-side='PLAYER'] .battle-anim-windup {
-  transform: translate3d(-10px, -2px, 0) rotate(-3deg);
+  transform: translate3d(var(--windup-dx, -10px), -2px, 0) rotate(-2deg);
   transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 .battle-unit-anchor[data-side='ENEMY'] .battle-anim-windup {
-  transform: translate3d(10px, -2px, 0) rotate(3deg);
+  transform: translate3d(var(--windup-dx, 10px), -2px, 0) rotate(2deg);
   transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 .battle-unit-anchor[data-side='PLAYER'] .battle-anim-lunge {
-  transform: translate3d(34px, -3px, 0) scale(1.03);
+  transform: translate3d(var(--attack-dx, 34px), var(--attack-dy, -3px), 0) scale(1.03);
   transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .battle-unit-anchor[data-side='ENEMY'] .battle-anim-lunge {
-  transform: translate3d(-34px, -3px, 0) scale(1.03);
+  transform: translate3d(var(--attack-dx, -34px), var(--attack-dy, -3px), 0) scale(1.03);
   transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .battle-unit-anchor .battle-anim-recovery {
   transform: translate3d(0, 0, 0);
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.battle-unit-anchor .battle-anim-ranged-cast {
+  transform: translate3d(0, -3px, 0) scale(1.02);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.battle-unit-anchor .battle-anim-support-cast {
+  transform: translate3d(0, -2px, 0) scale(1.015);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes battleHitRecoilRight {
@@ -10421,3 +10431,105 @@
   box-shadow: 0 12px 38px rgba(0, 0, 0, 0.65), 0 0 0 2px #4e0e13;
 }
 
+/* =============================================================================
+   PHASE 05.8-F — AUTHORITATIVE MONSTER IDLE, DEFEAT HOLD & SEPARATE VFX
+   ============================================================================= */
+
+@keyframes battleMonsterIdleBat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) scale(1.014, 0.992);
+  }
+}
+
+@keyframes battleMonsterIdleSpider {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) scale(1.012, 0.988);
+  }
+}
+
+@keyframes battleMonsterDefeatHold {
+  0% {
+    opacity: 1;
+    filter: brightness(1.15) grayscale(0.15);
+  }
+  52% {
+    opacity: 0.95;
+    filter: grayscale(0.85) brightness(0.62);
+  }
+  100% {
+    opacity: 0;
+    filter: grayscale(1) brightness(0.4);
+  }
+}
+
+@keyframes battleMonsterVfxSonic {
+  0% {
+    opacity: 0.92;
+    transform: translate3d(0, -50%, 0) scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-44px, -50%, 0) scale(1.38);
+  }
+}
+
+@keyframes battleMonsterVfxWeb {
+  0% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) scale(0.52) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.35) rotate(14deg);
+  }
+}
+
+.battle-monster-idle-bat {
+  animation: battleMonsterIdleBat 2.2s ease-in-out infinite;
+  transform-origin: 50% 90%;
+}
+
+.battle-monster-idle-spider {
+  animation: battleMonsterIdleSpider 2.8s ease-in-out infinite;
+  transform-origin: 50% 90%;
+}
+
+.battle-monster-defeat-hold {
+  pointer-events: none;
+  animation: battleMonsterDefeatHold 880ms ease-out forwards;
+}
+
+.battle-monster-vfx-sonic {
+  animation: battleMonsterVfxSonic 460ms ease-out infinite;
+}
+
+.battle-monster-vfx-web {
+  animation: battleMonsterVfxWeb 560ms ease-out infinite;
+}
+
+.battle-anim-paused .battle-monster-idle-bat,
+.battle-anim-paused .battle-monster-idle-spider,
+.battle-anim-paused .battle-monster-defeat-hold,
+.battle-anim-paused .battle-monster-vfx-sonic,
+.battle-anim-paused .battle-monster-vfx-web {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-monster-idle-bat,
+  .battle-monster-idle-spider,
+  .battle-monster-vfx-sonic,
+  .battle-monster-vfx-web {
+    animation: none !important;
+  }
+  .battle-monster-defeat-hold {
+    animation: none !important;
+    opacity: 0;
+  }
+}

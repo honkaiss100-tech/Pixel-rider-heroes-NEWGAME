@@ -458,23 +458,9 @@ export function runAllPhase045ATests(): Phase045ATestSuiteReport {
       'Cooldown must be started exactly once at commit, never shifted during hits or completion.'
     );
 
-    // Verify Mighty Kick (60s CD): existing deferred CONDITIONAL_EFFECT must reject with 0 CD consumed,
-    // and when executed as a supported override preserving 60s CD it commits 60000ms exactly once.
+    // Phase 04.10-H: Verify real Mighty Kick (60s CD) executes natively and commits 60000ms exactly once.
     const { session: ultSession } = createRunningSession(['heisei_01_kuuga']);
     const ultCaster = ultSession.playerUnits[0];
-    const ultRej = requestAndValidateSkillExecution(ultSession, {
-      casterBattleUnitId: ultCaster.battleUnitId,
-      skillSlot: 'ultimateSkill',
-      targetBattleUnitId: ultSession.enemyUnits[0].battleUnitId,
-    });
-    assert(!ultRej.ok && ultRej.rejectionCode === 'UNSUPPORTED_EFFECTS', 'Mighty Kick deferred conditional effect must reject cleanly.');
-    assert(
-      selectRemainingCooldownMs(ultRej.session, ultCaster.battleUnitId, ultId) === 0,
-      'Rejected Mighty Kick must not consume its 60s cooldown.'
-    );
-    const ultSupportedOverride = makeResolvedSkillOverride('heisei_01_kuuga', 'ultimateSkill', {
-      effects: [ultSession.playerUnits[0].skills.ultimateSkill.definition!.effects[0]],
-    });
     const ultReq = requestAndValidateSkillExecution(
       ultSession,
       {
@@ -482,16 +468,16 @@ export function runAllPhase045ATests(): Phase045ATestSuiteReport {
         skillSlot: 'ultimateSkill',
         targetBattleUnitId: ultSession.enemyUnits[0].battleUnitId,
       },
-      { resolvedSkillOverride: ultSupportedOverride, randomSource: createFixedRandomSource(0.99) }
+      { randomSource: createFixedRandomSource(0.99) }
     );
-    assert(ultReq.ok, `Supported 60s Ultimate commit failed: ${ultReq.rejectionReason}`);
+    assert(ultReq.ok, `Kuuga Mighty Kick native 60s Ultimate commit failed: ${ultReq.rejectionReason}`);
     const ultEntry = selectSkillCooldownEntry(ultReq.session, ultCaster.battleUnitId, ultId);
     assert(
       ultEntry?.readyAtSimulationMs === 60000 && ultEntry.totalDurationMs === 60000,
-      'Kuuga Mighty Kick override (60s) must commit 60000ms cooldown.'
+      'Kuuga Mighty Kick (60s) must commit 60000ms cooldown.'
     );
 
-    return `Basic=0ms, Active=${entry.totalDurationMs}ms (committed once at t=${commitTime}ms), Ult=60000ms (raw deferred rejected w/ 0 CD).`;
+    return `Basic=0ms, Active=${entry.totalDurationMs}ms (committed once at t=${commitTime}ms), Ult=60000ms (native Mighty Kick executed).`;
   });
 
   // CD-04: Exact expiration boundary (readyAt - 1ms vs readyAt vs readyAt + 1ms)

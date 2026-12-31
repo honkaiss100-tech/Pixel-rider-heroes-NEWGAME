@@ -802,35 +802,39 @@ export function runAllPhase045BTests(): Phase045BTestSuiteReport {
 
   // RES-09: Permanent invalidity cleanup & NO auto-restore after revival
   run('RES-09', 'Defeated unit reservation removed permanently (not restored on revival) & unsupported skill dropped', () => {
-    const { session } = createRunningSession(['heisei_01_kuuga', 'heisei_02_agito', 'heisei_04_faiz']);
+    const { session } = createRunningSession(['heisei_01_kuuga', 'heisei_02_agito', 'heisei_16_drive']);
     const kuuga = unitOf(session, 'heisei_01_kuuga');
     const agito = unitOf(session, 'heisei_02_agito');
-    const faiz = unitOf(session, 'heisei_04_faiz');
+    const drive = unitOf(session, 'heisei_16_drive');
 
-    // Queue: #1 Kuuga Active, #2 Faiz Active, #3 Kuuga Mighty Kick (raw deferred CONDITIONAL_EFFECT)
+    // Queue: #1 Kuuga Active, #2 Drive Active, #3 deferred Drive Ultimate
     let s = addSkillReservation(session, {
       teamSlotId: kuuga.slotId,
       riderId: kuuga.riderId,
       skillId: kuuga.skills.activeSkill.skillId!,
     }).session;
     s = addSkillReservation(s, {
-      teamSlotId: faiz.slotId,
-      riderId: faiz.riderId,
-      skillId: faiz.skills.activeSkill.skillId!,
+      teamSlotId: drive.slotId,
+      riderId: drive.riderId,
+      skillId: drive.skills.activeSkill.skillId!,
     }).session;
     s = addSkillReservation(s, {
-      teamSlotId: kuuga.slotId,
-      riderId: kuuga.riderId,
-      skillId: kuuga.skills.ultimateSkill.skillId!,
+      teamSlotId: drive.slotId,
+      riderId: drive.riderId,
+      skillId: drive.skills.ultimateSkill.skillId!,
     }).session;
     assert(selectSkillReservations(s).length === 3, 'Should start with 3 reservations.');
 
-    // Step 0ms cleanup should drop raw Mighty Kick (#3 UNSUPPORTED_EFFECTS) while keeping #1 and #2
+    // Step 0ms cleanup should drop deferred Drive Ultimate (#3) while keeping #1 and #2
     const clean1 = cleanupInvalidSkillReservations(s);
-    assert(clean1.removed.length === 1 && clean1.removed[0].entry.skillId === kuuga.skills.ultimateSkill.skillId, 'Unsupported Mighty Kick should be removed.');
+    assert(
+      clean1.removed.length === 1 &&
+        clean1.removed[0].entry.skillId === drive.skills.ultimateSkill.skillId,
+      'Unsupported Drive Ultimate should be removed.'
+    );
     assert(selectSkillReservations(clean1.session).length === 2, 'Two valid reservations must remain.');
 
-    // Defeat Kuuga -> simulation cleanup immediately removes Kuuga's #1 reservation and normalizes Faiz to #1
+    // Defeat Kuuga -> simulation cleanup immediately removes Kuuga's #1 reservation and normalizes Drive to #1
     const kuugaDefeated = setUnitCurrentHp(clean1.session, kuuga.battleUnitId, 0);
     const afterDefeat = stepCombatSimulation(kuugaDefeated, 50, {
       randomSource: createFixedRandomSource(0.99),
@@ -838,9 +842,9 @@ export function runAllPhase045BTests(): Phase045BTestSuiteReport {
     const afterDefeatQueue = selectSkillReservations(afterDefeat);
     assert(
       afterDefeatQueue.length === 1 &&
-        afterDefeatQueue[0].riderId === faiz.riderId &&
+        afterDefeatQueue[0].riderId === drive.riderId &&
         afterDefeatQueue[0].reservationOrder === 1,
-      'Defeated Kuuga reservation must be removed and Faiz normalized to order 1.'
+      'Defeated Kuuga reservation must be removed and Drive normalized to order 1.'
     );
 
     // Revive Kuuga via active revive -> removed reservation MUST NOT be auto-restored
@@ -854,11 +858,11 @@ export function runAllPhase045BTests(): Phase045BTestSuiteReport {
     assert(revived.ok, 'Active revive should succeed.');
     const postReviveQueue = selectSkillReservations(revived.session);
     assert(
-      postReviveQueue.length === 1 && postReviveQueue[0].riderId === faiz.riderId,
+      postReviveQueue.length === 1 && postReviveQueue[0].riderId === drive.riderId,
       'Defeated unit removed reservation must NEVER auto-restore after revival.'
     );
 
-    return 'Dropped unsupported Mighty Kick; removed defeated Kuuga #1; normalized Faiz->1; revival did not restore.';
+    return 'Dropped unsupported Drive Ultimate; removed defeated Kuuga #1; normalized Drive->1; revival did not restore.';
   });
 
   // RES-10: Simultaneous ready actions & duplicate-execution / Action Lock guard

@@ -40,6 +40,7 @@ import {
 import type {
   BattleSkillVisualState,
   BattleSpeedMode,
+  OverheadStatusSlotData,
 } from './battleData';
 import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatState';
 import type { CombatUnit } from './combatState';
@@ -65,7 +66,7 @@ function formatWaitingShortLabel(
     case 'WAITING_FOR_FIFO_ORDER':
       return 'FIFO';
     case 'WAITING_FOR_ACTION_LOCK':
-      return 'LOCK';
+      return 'BUSY';
     case 'WAITING_FOR_COUNTERATTACK':
       return 'CTR';
     case 'WAITING_FOR_TURN':
@@ -373,6 +374,7 @@ export interface BattleSkillButtonProps {
   isExecuting?: boolean;
   isWaiting?: boolean;
   waitingReason?: ReservationWaitingReason;
+  waitingMessage?: string | null;
   canToggleReserve?: boolean;
   onToggleReserve: (skill: SkillDefinition) => void;
   onInspect: (skill: SkillDefinition) => void;
@@ -392,6 +394,7 @@ export const BattleSkillButton = memo(function BattleSkillButton({
   isExecuting = false,
   isWaiting = false,
   waitingReason = null,
+  waitingMessage = null,
   canToggleReserve,
   onToggleReserve,
   onInspect,
@@ -466,19 +469,57 @@ export const BattleSkillButton = memo(function BattleSkillButton({
       ? formatWaitingShortLabel(waitingReason, cooldownSeconds, false)
       : null;
 
+  const lockReason = isExecuting
+    ? 'EXECUTING'
+    : !skill
+      ? 'INVALID_SKILL'
+      : isCooldown && isReserved
+        ? 'RESERVED_ON_COOLDOWN'
+        : isCooldown
+          ? 'COOLDOWN'
+          : isReserved
+            ? 'RESERVED'
+            : waitingReason === 'WAITING_FOR_ACTION_LOCK'
+              ? 'ACTION_IN_PROGRESS'
+              : waitingReason === 'WAITING_FOR_TURN' || waitingReason === 'WAITING_FOR_FIFO_ORDER'
+                ? 'WAITING_TURN'
+                : waitingReason === 'CASTER_RESTRICTED' || waitingReason === 'CASTER_SILENCED'
+                  ? 'STATUS_RESTRICTED'
+                  : waitingReason === 'NO_VALID_TARGET'
+                    ? 'INVALID_TARGET'
+                    : waitingReason === 'BATTLE_PAUSED'
+                      ? 'PAUSED'
+                      : isUnavailable || (isTapDisabled && !isCooldown && !isReserved)
+                        ? 'UNAVAILABLE'
+                        : 'READY';
+
   const stateTag = isExecuting
     ? 'EXECUTING'
     : isUnavailable || (isTapDisabled && !isCooldown && !isReserved)
-      ? 'DISABLED'
+      ? lockReason === 'INVALID_SKILL'
+        ? 'INVALID_SKILL'
+        : 'DISABLED'
       : isCooldown && isReserved
         ? 'COOLDOWN_RESERVED'
         : isCooldown
           ? 'COOLDOWN'
           : isReserved
             ? 'RESERVED'
-            : isWaiting
-              ? 'WAITING'
-              : 'READY';
+            : waitingReason === 'WAITING_FOR_ACTION_LOCK'
+              ? 'ACTION_IN_PROGRESS'
+              : isWaiting
+                ? 'WAITING'
+                : 'READY';
+
+  const tooltipReason = isExecuting
+    ? ' — Executing'
+    : isCooldown
+      ? ` — Cooldown ${cooldownSeconds}s · Tap to ${isReserved ? 'cancel reservation' : 'reserve'}`
+      : isReserved
+        ? ` — Reserved #${reservationOrder} · Tap to cancel`
+        : waitingMessage
+          ? ` — ${waitingMessage}${canToggleReserve ? ' · Tap to reserve' : ''}`
+          : ' — Tap to reserve';
 
   return (
     <div
@@ -514,18 +555,11 @@ export const BattleSkillButton = memo(function BattleSkillButton({
         }
         title={
           skill
-            ? `${skill.skillName} (${slotBadge === 'A' ? 'Active' : 'Ultimate'})${
-                isExecuting
-                  ? ' — Executing'
-                  : isCooldown
-                    ? ` — Cooldown ${cooldownSeconds}s · Tap to ${isReserved ? 'cancel reservation' : 'reserve'}`
-                    : isReserved
-                      ? ` — Reserved #${reservationOrder} · Tap to cancel`
-                      : ' — Tap to reserve'
-              } · Hold / Right-click for details`
+            ? `${skill.skillName} (${slotBadge === 'A' ? 'Active' : 'Ultimate'})${tooltipReason} · Hold / Right-click for details`
             : 'Skill unavailable'
         }
         data-visual-state={stateTag}
+        data-lock-reason={lockReason}
         data-on-cooldown={isCooldown ? 'true' : 'false'}
         data-reserved={isReserved ? 'true' : 'false'}
         data-executing={isExecuting ? 'true' : 'false'}
@@ -890,6 +924,7 @@ export const BattleControl = memo(function BattleControl({
                     isExecuting={activeHud?.isExecuting ?? false}
                     isWaiting={activeHud?.isWaiting ?? false}
                     waitingReason={activeHud?.waitingReason ?? null}
+                    waitingMessage={activeHud?.waitingMessage ?? null}
                     canToggleReserve={isInteractive && (activeHud?.canToggleReserve ?? false)}
                     onToggleReserve={(skill) =>
                       onToggleReserve(slot.teamSlotId, combatUnit.battleUnitId, rider.id, skill)
@@ -910,6 +945,7 @@ export const BattleControl = memo(function BattleControl({
                     isExecuting={ultimateHud?.isExecuting ?? false}
                     isWaiting={ultimateHud?.isWaiting ?? false}
                     waitingReason={ultimateHud?.waitingReason ?? null}
+                    waitingMessage={ultimateHud?.waitingMessage ?? null}
                     canToggleReserve={isInteractive && (ultimateHud?.canToggleReserve ?? false)}
                     onToggleReserve={(skill) =>
                       onToggleReserve(slot.teamSlotId, combatUnit.battleUnitId, rider.id, skill)
@@ -1614,6 +1650,153 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
             </button>
           )}
         </div>
+      </div>
+    </div>
+  );
+});
+
+export interface BattleBossHPBarProps {
+  name: string;
+  title?: string;
+  portraitAsset?: string | null;
+  currentHP: number;
+  maxHP: number;
+  shieldAmount?: number;
+  phaseCurrent?: number;
+  phaseTotal?: number;
+  statuses?: readonly OverheadStatusSlotData[];
+}
+
+export const BattleBossHPBar = memo(function BattleBossHPBar({
+  name,
+  title,
+  portraitAsset = null,
+  currentHP,
+  maxHP,
+  shieldAmount = 0,
+  phaseCurrent,
+  phaseTotal,
+  statuses = [],
+}: BattleBossHPBarProps) {
+  const [failedPortrait, setFailedPortrait] = useState<string | null>(null);
+  const safeMax = Math.max(1, Math.round(maxHP));
+  const safeCurrent = Math.max(0, Math.min(safeMax, Math.round(currentHP)));
+  const hpPct = (safeCurrent / safeMax) * 100;
+  const shieldPct = Math.min(100, (Math.max(0, shieldAmount) / safeMax) * 100);
+  const showPhase =
+    typeof phaseTotal === 'number' &&
+    phaseTotal > 1 &&
+    typeof phaseCurrent === 'number' &&
+    phaseCurrent >= 1;
+  const showPortrait = Boolean(portraitAsset && failedPortrait !== portraitAsset);
+
+  return (
+    <div
+      className="pointer-events-none fixed top-12 left-1/2 z-30 w-[min(92vw,420px)] -translate-x-1/2"
+      data-boss-hud="true"
+    >
+      <div className="flex items-center gap-2 rounded border border-[#D97706]/85 bg-[#0D0B0A]/92 px-3 py-1.5 shadow-[0_6px_22px_rgba(0,0,0,0.65)] backdrop-blur-sm">
+        {showPortrait && portraitAsset && (
+          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-sm border border-[#F59E0B]/70 bg-[#1A1210]">
+            <img
+              src={portraitAsset}
+              alt={name}
+              draggable={false}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFailedPortrait(portraitAsset)}
+              className="pixel-art h-full w-full object-contain"
+            />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 rounded border border-[#F59E0B]/90 bg-[#3E1C0C] px-1.5 py-0.5 font-mono text-[9px] font-black tracking-[0.16em] text-[#FCD34D] uppercase">
+                BOSS
+              </span>
+              <span className="truncate font-mono text-xs font-black tracking-wide text-[#F9EFE0]">
+                {name}
+              </span>
+              {showPhase && (
+                <span className="shrink-0 rounded border border-[#C89B3C]/60 bg-[#231B0E] px-1 py-0.5 font-mono text-[9px] font-bold text-[#F3D27A]">
+                  P{phaseCurrent}/{phaseTotal}
+                </span>
+              )}
+            </div>
+            <span className="shrink-0 font-mono text-[10px] font-bold text-[#F6E4C5] tabular-nums">
+              {safeCurrent.toLocaleString()} / {safeMax.toLocaleString()}
+              {shieldAmount > 0 ? ` (+${Math.round(shieldAmount)})` : ''}
+            </span>
+          </div>
+
+          {title && (
+            <div className="mt-0.5 truncate font-mono text-[9px] tracking-wider text-[#B89D7A] uppercase">
+              {title}
+            </div>
+          )}
+
+          <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-sm border border-[#4A2E1A] bg-[#1D120F]">
+          <div
+            className="h-full bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#F59E0B] transition-[width] duration-150 ease-out"
+            style={{ width: `${hpPct}%` }}
+          />
+          {shieldAmount > 0 && (
+            <div
+              className="absolute inset-y-0 right-0 bg-[#93C5FD]/55"
+              style={{ width: `${shieldPct}%` }}
+            />
+          )}
+        </div>
+
+        {statuses.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {statuses.slice(0, 6).map((st, idx) => (
+              <span
+                key={st.instanceId ?? `${st.statusId}_${idx}`}
+                className={`rounded border px-1 py-0.2 font-mono text-[8px] font-bold uppercase ${
+                  st.category === 'DEBUFF' || st.category === 'CONTROL'
+                    ? 'border-[#B91C1C]/70 bg-[#2E1111] text-[#FCA5A5]'
+                    : st.category === 'SHIELD'
+                      ? 'border-[#60A5FA]/70 bg-[#112033] text-[#BFDBFE]'
+                      : 'border-[#34D399]/70 bg-[#0F2A20] text-[#A7F3D0]'
+                }`}
+              >
+                {st.displayName ?? st.statusId}
+                {st.stacks && st.stacks > 1 ? ` ×${st.stacks}` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+export interface BattleWaveTransitionBannerProps {
+  completedLabel?: string | null;
+  nextLabel?: string | null;
+}
+
+export const BattleWaveTransitionBanner = memo(function BattleWaveTransitionBanner({
+  completedLabel,
+  nextLabel,
+}: BattleWaveTransitionBannerProps) {
+  return (
+    <div
+      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#06070A]/35"
+      data-wave-transition="true"
+    >
+      <div className="flex min-w-[260px] flex-col items-center gap-1 rounded-md border border-[#C89B3C]/90 bg-gradient-to-b from-[#171921]/95 to-[#0D0F14]/95 px-7 py-4 text-center shadow-[0_12px_40px_rgba(0,0,0,0.75)]">
+        {completedLabel && (
+          <span className="font-mono text-[10px] font-black tracking-[0.2em] text-[#6EE7A8] uppercase">
+            {completedLabel}
+          </span>
+        )}
+        <span className="font-mono text-lg font-black tracking-[0.16em] text-[#F7DC8C] uppercase sm:text-xl">
+          {nextLabel ?? 'NEXT WAVE'}
+        </span>
       </div>
     </div>
   );

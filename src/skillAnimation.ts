@@ -18,8 +18,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BattleSpeedMode } from './battleData';
-import type { SkillSlotKey } from './skillDatabase';
-import { BATCH_01_SKILL_IDS } from './skillDatabase';
+import type { SkillDefinition, SkillSlotKey } from './skillDatabase';
+import { BATCH_01_SKILL_IDS, SKILL_BY_ID } from './skillDatabase';
 import { COMBAT_TIMING_CONFIG } from './combatState';
 import { R5_GOLDEN_FIRE_PALETTE, sharedAdaptiveVfxMonitor } from './proceduralPixelVfx';
 
@@ -45,6 +45,8 @@ export interface SpriteSheetGridConfig {
   readonly targetAnchorY: number;
   /** Optional per-frame measured boot baseline Y (prevents 3-5px floating on grounded poses). */
   readonly frameBaselines?: Readonly<Record<number, number>>;
+  /** Optional per-frame measured horizontal stance anchor X (0..1 inside a cell). */
+  readonly frameAnchorsX?: Readonly<Record<number, number>>;
 }
 
 export interface SpriteSheetFrameOverride {
@@ -2034,7 +2036,7 @@ export function buildSpriteSheetFrameOverride(
     frameWidth: sheet.frameWidth,
     frameHeight: sheet.frameHeight,
     baselineY: sheet.frameBaselines?.[clamped] ?? sheet.baselineY,
-    anchorX: sheet.anchorX,
+    anchorX: sheet.frameAnchorsX?.[clamped] ?? sheet.anchorX,
     renderScale: sheet.renderScale,
     targetAnchorY: sheet.targetAnchorY,
   };
@@ -2750,6 +2752,77 @@ export function useSkillPreviewAssetValidation(
 // SHARED SKILL CUTSCENE CONTROLLER HOOK (BATTLE TEST + SPRITE LAB + DETAILS)
 // =============================================================================
 
+export type CutsceneCompletionReason =
+  | 'NORMAL_COMPLETION'
+  | 'PLAYER_SKIP'
+  | 'PRESENTATION_ERROR'
+  | 'TIMEOUT_FALLBACK'
+  | 'SESSION_DISPOSAL';
+
+export type AttackMovementProfile =
+  | 'MELEE_APPROACH'
+  | 'RANGED_STATIONARY'
+  | 'SUPPORT_STATIONARY'
+  | 'SIGNATURE_CINEMATIC';
+
+export interface ClassifyAttackMovementOptions {
+  /** True when the action routes to a dedicated S-Tier mini/fullscreen signature timeline. */
+  readonly isSignatureCinematic?: boolean;
+}
+
+const SUPPORT_TARGET_TYPES = new Set<string>([
+  'SELF',
+  'ALL_ALLIES',
+  'SINGLE_ALLY',
+  'LOWEST_HP_ALLY',
+  'HIGHEST_ATK_ALLY',
+]);
+
+/**
+ * Classifies how an attacker unit should move on the live battlefield.
+ * - SIGNATURE_CINEMATIC: Dedicated S-Tier mini/fullscreen sequence handles its own choreography.
+ * - SUPPORT_STATIONARY: Buff/heal/shield/passive/non-damaging control skills stay anchored.
+ * - RANGED_STATIONARY: Offensive AoE / full-field wave attacks cast in place without lunging.
+ * - MELEE_APPROACH: Single/close-range offensive attacks smoothly approach their intended target.
+ */
+export function classifyAttackMovementProfile(
+  skillDef: Pick<SkillDefinition, 'skillType' | 'targetType' | 'effects'> | null | undefined,
+  options?: ClassifyAttackMovementOptions
+): AttackMovementProfile {
+  if (options?.isSignatureCinematic) {
+    return 'SIGNATURE_CINEMATIC';
+  }
+  if (!skillDef) {
+    return 'MELEE_APPROACH';
+  }
+  if (skillDef.skillType === 'PASSIVE_SKILL') {
+    return 'SUPPORT_STATIONARY';
+  }
+  if (SUPPORT_TARGET_TYPES.has(skillDef.targetType)) {
+    return 'SUPPORT_STATIONARY';
+  }
+  const hasDamageEffect = skillDef.effects.some((e) => e.effectType === 'DAMAGE');
+  if (!hasDamageEffect) {
+    return 'SUPPORT_STATIONARY';
+  }
+  const isRangedAoE =
+    skillDef.targetType === 'ALL_ENEMIES' ||
+    skillDef.effects.some((e) => e.effectType === 'DAMAGE' && e.target === 'ALL_ENEMIES');
+  if (isRangedAoE) {
+    return 'RANGED_STATIONARY';
+  }
+  return 'MELEE_APPROACH';
+}
+
+export function computeCutsceneWatchdogMs(
+  remainingPlaybackMs: number,
+  effectiveSpeed: number
+): number {
+  const safeSpeed = Math.max(0.25, Number.isFinite(effectiveSpeed) ? effectiveSpeed : 1);
+  const safeRemaining = Math.max(0, Number.isFinite(remainingPlaybackMs) ? remainingPlaybackMs : 0);
+  return Math.max(3000, Math.ceil(safeRemaining / safeSpeed) + 2500);
+}
+
 export interface SkillCutsceneRequest {
   readonly sequence: SkillAnimationSequence;
   /** Optional authoritative CombatAction ID (prevents duplicate triggers). */
@@ -2767,9 +2840,11 @@ export interface SkillCutsceneRequest {
   /** Initial playback mode override (defaults to controller mode). */
   readonly initialMode?: CinematicPlaybackMode;
   /** Optional callback fired once when cutscene completes naturally. */
-  readonly onComplete?: () => void;
+  readonly onComplete?: (reason?: CutsceneCompletionReason) => void;
   /** Optional callback fired once when cutscene is cancelled/skipped. */
-  readonly onCancel?: () => void;
+  readonly onCancel?: (reason?: CutsceneCompletionReason) => void;
+  /** Optional unified callback fired once for ANY completion reason. */
+  readonly onFinalize?: (reason: CutsceneCompletionReason) => void;
 }
 
 export interface ActiveSkillCutsceneState {
@@ -2799,10 +2874,27 @@ export interface UseSkillCutsceneControllerOptions {
   readonly externalSpeed?: BattleSpeedMode;
   /** External preferred playback mode ('normal' | 'quick'). Applies to next animation sequence. */
   readonly externalMode?: CinematicPlaybackMode;
+  /**
+   * When true (production combat), normal completion clears `active` to `null`
+   * so overlays close and combat HUD resumes automatically without pressing SKIP.
+   * When false (default, used by Sprite Lab / Details previews), holds final frame for Replay.
+   */
+  readonly autoCloseOnComplete?: boolean;
   /** Called once when ANY active cutscene completes naturally. */
-  readonly onCutsceneComplete?: (state: ActiveSkillCutsceneState) => void;
+  readonly onCutsceneComplete?: (
+    state: ActiveSkillCutsceneState,
+    reason?: CutsceneCompletionReason
+  ) => void;
   /** Called once when ANY active cutscene is cancelled or skipped. */
-  readonly onCutsceneCancel?: (state: ActiveSkillCutsceneState) => void;
+  readonly onCutsceneCancel?: (
+    state: ActiveSkillCutsceneState,
+    reason?: CutsceneCompletionReason
+  ) => void;
+  /** Called once for ANY finalization reason (natural, skip, error, timeout, disposal). */
+  readonly onCutsceneFinalize?: (
+    state: ActiveSkillCutsceneState | null,
+    reason: CutsceneCompletionReason
+  ) => void;
   /** Optional observer invoked for every zero-skip critical timeline event crossed on the clock. */
   readonly onCriticalEvent?: (events: readonly CriticalTimelineEvent[], state: ActiveSkillCutsceneState) => void;
 }
@@ -2944,8 +3036,10 @@ export function useSkillCutsceneController(
     externalPaused = false,
     externalSpeed,
     externalMode,
+    autoCloseOnComplete = false,
     onCutsceneComplete,
     onCutsceneCancel,
+    onCutsceneFinalize,
     onCriticalEvent,
   } = options;
 
@@ -2955,26 +3049,39 @@ export function useSkillCutsceneController(
   );
   const pendingModeRef = useRef<CinematicPlaybackMode>(externalMode ?? 'normal');
   const rafRef = useRef<number | null>(null);
+  const watchdogRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
   const elapsedRef = useRef<number>(0);
   const completedRef = useRef<boolean>(false);
   const hiddenRef = useRef<boolean>(false);
+  const externalPausedRef = useRef<boolean>(externalPaused);
+  const autoCloseOnCompleteRef = useRef<boolean>(autoCloseOnComplete);
   const sessionTokenRef = useRef<number>(0);
+  const finalizedTokenRef = useRef<number>(-1);
   const activeRef = useRef<ActiveSkillCutsceneState | null>(null);
   const lastRequestRef = useRef<SkillCutsceneRequest | null>(null);
   const requestCallbacksRef = useRef<{
     token: number;
-    onComplete?: () => void;
-    onCancel?: () => void;
-  }>({ token: 0 });
+    onComplete?: (reason?: CutsceneCompletionReason) => void;
+    onCancel?: (reason?: CutsceneCompletionReason) => void;
+    onFinalize?: (reason: CutsceneCompletionReason) => void;
+  }>({ token: -1 });
   const globalCallbacksRef = useRef({
     onCutsceneComplete,
     onCutsceneCancel,
+    onCutsceneFinalize,
     onCriticalEvent,
   });
 
   activeRef.current = active;
-  globalCallbacksRef.current = { onCutsceneComplete, onCutsceneCancel, onCriticalEvent };
+  externalPausedRef.current = externalPaused;
+  autoCloseOnCompleteRef.current = autoCloseOnComplete;
+  globalCallbacksRef.current = {
+    onCutsceneComplete,
+    onCutsceneCancel,
+    onCutsceneFinalize,
+    onCriticalEvent,
+  };
 
   const stopRaf = useCallback(() => {
     if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -2983,6 +3090,106 @@ export function useSkillCutsceneController(
     }
     lastTsRef.current = null;
   }, []);
+
+  const stopWatchdog = useCallback(() => {
+    if (watchdogRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Unified single finalization pathway for every completion reason.
+   * Guarantees idempotent, exactly-once presentation cleanup and callbacks.
+   */
+  const finalizeCutscene = useCallback(
+    (
+      token: number,
+      reason: CutsceneCompletionReason,
+      options?: { silent?: boolean; skipStateUpdate?: boolean }
+    ) => {
+      if (token < 0 || finalizedTokenRef.current === token) {
+        return;
+      }
+      finalizedTokenRef.current = token;
+      completedRef.current = true;
+      stopRaf();
+      stopWatchdog();
+      sharedAdaptiveVfxMonitor.resetClock();
+
+      const cur = activeRef.current;
+      const shouldClearActive =
+        autoCloseOnCompleteRef.current || reason !== 'NORMAL_COMPLETION';
+
+      let finalSnapshot: ActiveSkillCutsceneState | null = cur;
+      if (cur && reason === 'NORMAL_COMPLETION') {
+        const totalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
+        const effectiveSpeed = resolveEffectiveAnimationSpeed(cur.mode, cur.speed);
+        elapsedRef.current = totalMs;
+        finalSnapshot = {
+          ...cur,
+          elapsedMs: totalMs,
+          effectiveSpeed,
+          isSpeedLimited: cur.mode === 'quick' && cur.speed === 2,
+          isPlaying: false,
+          isPaused: false,
+        };
+      } else {
+        elapsedRef.current = 0;
+      }
+
+      if (reason !== 'NORMAL_COMPLETION') {
+        sessionTokenRef.current += 1;
+        lastRequestRef.current = null;
+      }
+
+      const cb = requestCallbacksRef.current;
+      const matchesToken = cb.token === token;
+      if (matchesToken) {
+        requestCallbacksRef.current = { token: -1 };
+      }
+
+      if (!options?.skipStateUpdate) {
+        if (shouldClearActive) {
+          activeRef.current = null;
+          setActive(null);
+        } else if (finalSnapshot) {
+          activeRef.current = finalSnapshot;
+          setActive(finalSnapshot);
+        }
+      }
+
+      if (options?.silent || !matchesToken) {
+        return;
+      }
+
+      if (reason === 'TIMEOUT_FALLBACK' && typeof console !== 'undefined') {
+        console.warn('[CutsceneWatchdog] Safe fallback finalized stalled presentation', {
+          actionId: finalSnapshot?.actionId ?? null,
+          sequenceId: finalSnapshot?.sequence.id ?? null,
+          mode: finalSnapshot?.mode ?? null,
+          speed: finalSnapshot?.speed ?? null,
+        });
+      }
+
+      if (reason === 'NORMAL_COMPLETION') {
+        cb.onComplete?.(reason);
+        cb.onFinalize?.(reason);
+        if (finalSnapshot) {
+          globalCallbacksRef.current.onCutsceneComplete?.(finalSnapshot, reason);
+        }
+        globalCallbacksRef.current.onCutsceneFinalize?.(finalSnapshot, reason);
+      } else {
+        cb.onCancel?.(reason);
+        cb.onFinalize?.(reason);
+        if (finalSnapshot) {
+          globalCallbacksRef.current.onCutsceneCancel?.(finalSnapshot, reason);
+        }
+        globalCallbacksRef.current.onCutsceneFinalize?.(finalSnapshot, reason);
+      }
+    },
+    [stopRaf, stopWatchdog]
+  );
 
   // Keep external speed synced seamlessly WITHOUT restarting the animation
   useEffect(() => {
@@ -3006,134 +3213,201 @@ export function useSkillCutsceneController(
     setPendingMode((prev) => (prev === externalMode ? prev : externalMode));
   }, [externalMode]);
 
-  // Visibility suspension so switching browser tabs pauses cleanly
+  // Pause-aware, speed-aware fallback watchdog (excludes explicit player pause & hidden tab time).
+  const scheduleWatchdog = useCallback(
+    (token: number, candidate: ActiveSkillCutsceneState | null) => {
+      stopWatchdog();
+      if (typeof window === 'undefined') return;
+      if (
+        !candidate ||
+        !candidate.isPlaying ||
+        candidate.isPaused ||
+        externalPausedRef.current ||
+        hiddenRef.current ||
+        completedRef.current ||
+        finalizedTokenRef.current === token
+      ) {
+        return;
+      }
+      const totalMs = getSequencePlaybackDurationMs(candidate.sequence, candidate.mode);
+      const remainingMs = Math.max(0, totalMs - elapsedRef.current);
+      const effectiveSpeed = resolveEffectiveAnimationSpeed(candidate.mode, candidate.speed);
+      const timeoutMs = computeCutsceneWatchdogMs(remainingMs, effectiveSpeed);
+
+      watchdogRef.current = window.setTimeout(() => {
+        watchdogRef.current = null;
+        if (
+          token !== sessionTokenRef.current ||
+          finalizedTokenRef.current === token ||
+          completedRef.current
+        ) {
+          return;
+        }
+        const cur = activeRef.current;
+        if (!cur || !cur.isPlaying || cur.isPaused || externalPausedRef.current || hiddenRef.current) {
+          return;
+        }
+        const curTotalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
+        if (elapsedRef.current >= curTotalMs) {
+          finalizeCutscene(token, 'NORMAL_COMPLETION');
+          return;
+        }
+        finalizeCutscene(token, 'TIMEOUT_FALLBACK');
+      }, timeoutMs);
+    },
+    [finalizeCutscene, stopWatchdog]
+  );
+
+  // Visibility suspension so switching browser tabs pauses cleanly (and suspends watchdog)
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const handleVisibility = () => {
       hiddenRef.current = document.hidden;
       lastTsRef.current = null;
+      if (document.hidden) {
+        stopWatchdog();
+      } else {
+        scheduleWatchdog(sessionTokenRef.current, activeRef.current);
+      }
     };
     hiddenRef.current = document.hidden;
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [scheduleWatchdog, stopWatchdog]);
 
   // Shared Presentation Clock rAF loop (applies effectiveSpeed EXACTLY ONCE)
   useEffect(() => {
     if (!active || !active.isPlaying || active.isPaused || externalPaused) {
       stopRaf();
+      stopWatchdog();
       return;
     }
 
     const token = sessionTokenRef.current;
+    scheduleWatchdog(token, active);
 
     const tick = (ts: number) => {
       if (token !== sessionTokenRef.current || completedRef.current) return;
-      if (hiddenRef.current) {
-        lastTsRef.current = null;
-        sharedAdaptiveVfxMonitor.resetClock();
-        rafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-      if (lastTsRef.current === null) {
-        lastTsRef.current = ts;
-      }
-      const rawDeltaMs = Math.max(0, ts - lastTsRef.current);
-      if (rawDeltaMs > 0) {
-        sharedAdaptiveVfxMonitor.recordFrame(rawDeltaMs, ts);
-      }
-      const deltaMs = Math.min(80, rawDeltaMs);
-      lastTsRef.current = ts;
-
-      const cur = activeRef.current;
-      if (!cur || !cur.isPlaying || cur.isPaused) {
-        stopRaf();
-        return;
-      }
-
-      const prevMs = elapsedRef.current;
-      const totalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
-      const effectiveSpeed = resolveEffectiveAnimationSpeed(cur.mode, cur.speed);
-      const proposedNextMs = prevMs + deltaMs * effectiveSpeed;
-      const nextMs = clampNextMsForCriticalEvents(
-        cur.sequence,
-        prevMs,
-        proposedNextMs,
-        cur.mode
-      );
-
-      const triggered = collectTriggeredTimelineEvents(
-        cur.sequence,
-        prevMs,
-        Math.min(totalMs, nextMs),
-        cur.mode
-      );
-      if (triggered.length > 0) {
-        globalCallbacksRef.current.onCriticalEvent?.(triggered, cur);
-      }
-
-      if (nextMs >= totalMs) {
-        completedRef.current = true;
-        elapsedRef.current = totalMs;
-        stopRaf();
-        const doneSnapshot: ActiveSkillCutsceneState = {
-          ...cur,
-          elapsedMs: totalMs,
-          effectiveSpeed,
-          isSpeedLimited: cur.mode === 'quick' && cur.speed === 2,
-          isPlaying: false,
-          isPaused: false,
-        };
-        setActive(doneSnapshot);
-        const cb = requestCallbacksRef.current;
-        if (cb.token === token) {
-          requestCallbacksRef.current = { token: -1 };
-          cb.onComplete?.();
-          globalCallbacksRef.current.onCutsceneComplete?.(doneSnapshot);
+      try {
+        if (hiddenRef.current) {
+          lastTsRef.current = null;
+          sharedAdaptiveVfxMonitor.resetClock();
+          rafRef.current = requestAnimationFrame(tick);
+          return;
         }
-        return;
-      }
+        if (lastTsRef.current === null) {
+          lastTsRef.current = ts;
+        }
+        const rawDeltaMs = Math.max(0, ts - lastTsRef.current);
+        if (rawDeltaMs > 0) {
+          sharedAdaptiveVfxMonitor.recordFrame(rawDeltaMs, ts);
+        }
+        const deltaMs = Math.min(80, rawDeltaMs);
+        lastTsRef.current = ts;
 
-      elapsedRef.current = nextMs;
-      setActive((prev) => (prev ? { ...prev, elapsedMs: nextMs } : prev));
-      rafRef.current = requestAnimationFrame(tick);
+        const cur = activeRef.current;
+        if (!cur || !cur.isPlaying || cur.isPaused) {
+          stopRaf();
+          stopWatchdog();
+          return;
+        }
+
+        const prevMs = elapsedRef.current;
+        const totalMs = getSequencePlaybackDurationMs(cur.sequence, cur.mode);
+        const effectiveSpeed = resolveEffectiveAnimationSpeed(cur.mode, cur.speed);
+        const proposedNextMs = prevMs + deltaMs * effectiveSpeed;
+        const nextMs = clampNextMsForCriticalEvents(
+          cur.sequence,
+          prevMs,
+          proposedNextMs,
+          cur.mode
+        );
+
+        const triggered = collectTriggeredTimelineEvents(
+          cur.sequence,
+          prevMs,
+          Math.min(totalMs, nextMs),
+          cur.mode
+        );
+        if (triggered.length > 0) {
+          globalCallbacksRef.current.onCriticalEvent?.(triggered, cur);
+        }
+
+        if (nextMs >= totalMs) {
+          finalizeCutscene(token, 'NORMAL_COMPLETION');
+          return;
+        }
+
+        elapsedRef.current = nextMs;
+        setActive((prev) => (prev ? { ...prev, elapsedMs: nextMs } : prev));
+        rafRef.current = requestAnimationFrame(tick);
+      } catch (err) {
+        if (typeof console !== 'undefined') {
+          console.warn('[CutsceneController] Presentation error caught; finalizing safely.', err);
+        }
+        finalizeCutscene(token, 'PRESENTATION_ERROR');
+      }
     };
 
     rafRef.current = requestAnimationFrame(tick);
-    return stopRaf;
-  }, [active?.isPlaying, active?.isPaused, active?.sequence.id, active?.actionId, active?.mode, externalPaused, stopRaf]);
+    return () => {
+      stopRaf();
+      stopWatchdog();
+    };
+  }, [
+    active?.isPlaying,
+    active?.isPaused,
+    active?.sequence.id,
+    active?.actionId,
+    active?.mode,
+    active?.speed,
+    externalPaused,
+    finalizeCutscene,
+    scheduleWatchdog,
+    stopRaf,
+    stopWatchdog,
+  ]);
 
   // Guaranteed cleanup on unmount
   useEffect(() => {
     return () => {
-      sessionTokenRef.current += 1;
-      stopRaf();
-      requestCallbacksRef.current = { token: -1 };
+      const token = requestCallbacksRef.current.token;
+      if (token >= 0 && activeRef.current && finalizedTokenRef.current !== token) {
+        finalizeCutscene(token, 'SESSION_DISPOSAL', { skipStateUpdate: true });
+      } else {
+        sessionTokenRef.current += 1;
+        stopRaf();
+        stopWatchdog();
+        requestCallbacksRef.current = { token: -1 };
+      }
     };
-  }, [stopRaf]);
+  }, [finalizeCutscene, stopRaf, stopWatchdog]);
 
   const start = useCallback(
     (req: SkillCutsceneRequest) => {
       sessionTokenRef.current += 1;
       const token = sessionTokenRef.current;
       stopRaf();
+      stopWatchdog();
       sharedAdaptiveVfxMonitor.resetClock();
       elapsedRef.current = 0;
       completedRef.current = false;
+      finalizedTokenRef.current = -1;
       lastRequestRef.current = req;
       requestCallbacksRef.current = {
         token,
         onComplete: req.onComplete,
         onCancel: req.onCancel,
+        onFinalize: req.onFinalize,
       };
       const initialSpeed = req.initialSpeed ?? externalSpeed ?? 1;
       const initialMode = req.initialMode ?? pendingModeRef.current ?? externalMode ?? 'normal';
       pendingModeRef.current = initialMode;
       setPendingMode(initialMode);
       const profile = resolveAnimationPlaybackProfile(initialMode, initialSpeed);
-      setActive({
+      const nextState: ActiveSkillCutsceneState = {
         sequence: req.sequence,
         actionId: req.actionId ?? `preview_${token}`,
         targetLabel: req.targetLabel ?? 'Enemy',
@@ -3146,9 +3420,11 @@ export function useSkillCutsceneController(
         mode: initialMode,
         effectiveSpeed: profile.effectiveSpeed,
         isSpeedLimited: profile.isSpeedLimited,
-      });
+      };
+      activeRef.current = nextState;
+      setActive(nextState);
     },
-    [externalMode, externalSpeed, stopRaf]
+    [externalMode, externalSpeed, stopRaf, stopWatchdog]
   );
 
   const replay = useCallback(() => {
@@ -3158,9 +3434,11 @@ export function useSkillCutsceneController(
     sessionTokenRef.current += 1;
     const token = sessionTokenRef.current;
     stopRaf();
+    stopWatchdog();
     sharedAdaptiveVfxMonitor.resetClock();
     elapsedRef.current = 0;
     completedRef.current = false;
+    finalizedTokenRef.current = -1;
     const currentSpeed = prev?.speed ?? req?.initialSpeed ?? externalSpeed ?? 1;
     // R9: Replay is a new animation sequence, so it adopts any pending Normal/Quick change
     const nextMode = pendingModeRef.current ?? prev?.mode ?? req?.initialMode ?? externalMode ?? 'normal';
@@ -3170,8 +3448,9 @@ export function useSkillCutsceneController(
       token,
       onComplete: req?.onComplete,
       onCancel: req?.onCancel,
+      onFinalize: req?.onFinalize,
     };
-    setActive({
+    const nextState: ActiveSkillCutsceneState = {
       sequence: seq,
       actionId: `replay_${token}`,
       targetLabel: prev?.targetLabel ?? req?.targetLabel ?? 'Enemy',
@@ -3184,14 +3463,22 @@ export function useSkillCutsceneController(
       mode: nextMode,
       effectiveSpeed: profile.effectiveSpeed,
       isSpeedLimited: profile.isSpeedLimited,
-    });
-  }, [externalMode, externalSpeed, stopRaf]);
+    };
+    activeRef.current = nextState;
+    setActive(nextState);
+  }, [externalMode, externalSpeed, stopRaf, stopWatchdog]);
 
-  const setPaused = useCallback((paused: boolean) => {
-    lastTsRef.current = null;
-    if (paused) sharedAdaptiveVfxMonitor.resetClock();
-    setActive((prev) => (prev ? { ...prev, isPaused: paused } : prev));
-  }, []);
+  const setPaused = useCallback(
+    (paused: boolean) => {
+      lastTsRef.current = null;
+      if (paused) {
+        sharedAdaptiveVfxMonitor.resetClock();
+        stopWatchdog();
+      }
+      setActive((prev) => (prev ? { ...prev, isPaused: paused } : prev));
+    },
+    [stopWatchdog]
+  );
 
   const togglePause = useCallback(() => {
     lastTsRef.current = null;
@@ -3202,9 +3489,11 @@ export function useSkillCutsceneController(
       if (!prev.isPlaying && prev.elapsedMs >= totalMs) {
         return prev;
       }
-      return { ...prev, isPaused: !prev.isPaused };
+      const nextPaused = !prev.isPaused;
+      if (nextPaused) stopWatchdog();
+      return { ...prev, isPaused: nextPaused };
     });
-  }, []);
+  }, [stopWatchdog]);
 
   // R9: Speed changes apply live without restarting the animation
   const setSpeed = useCallback((speed: BattleSpeedMode) => {
@@ -3226,47 +3515,63 @@ export function useSkillCutsceneController(
     setPendingMode((prev) => (prev === mode ? prev : mode));
   }, []);
 
-  const seek = useCallback((ms: number) => {
-    sessionTokenRef.current += 1;
-    stopRaf();
-    completedRef.current = false;
-    setActive((prev) => {
-      if (!prev) return prev;
-      const totalMs = getSequencePlaybackDurationMs(prev.sequence, prev.mode);
-      const clamped = Math.max(0, Math.min(totalMs, ms));
-      elapsedRef.current = clamped;
-      return { ...prev, elapsedMs: clamped, isPlaying: false };
-    });
-  }, [stopRaf]);
+  const seek = useCallback(
+    (ms: number) => {
+      sessionTokenRef.current += 1;
+      stopRaf();
+      stopWatchdog();
+      completedRef.current = false;
+      finalizedTokenRef.current = -1;
+      setActive((prev) => {
+        if (!prev) return prev;
+        const totalMs = getSequencePlaybackDurationMs(prev.sequence, prev.mode);
+        const clamped = Math.max(0, Math.min(totalMs, ms));
+        elapsedRef.current = clamped;
+        return { ...prev, elapsedMs: clamped, isPlaying: false };
+      });
+    },
+    [stopRaf, stopWatchdog]
+  );
 
-  const cancel = useCallback(() => {
-    sessionTokenRef.current += 1;
-    const prevToken = requestCallbacksRef.current.token;
-    stopRaf();
-    sharedAdaptiveVfxMonitor.resetClock();
-    completedRef.current = true;
-    elapsedRef.current = 0;
-    const prev = activeRef.current;
-    const reqCb = requestCallbacksRef.current.onCancel;
-    requestCallbacksRef.current = { token: -1 };
-    lastRequestRef.current = null;
-    setActive(null);
-    if (prev && prevToken >= 0) {
-      reqCb?.();
-      globalCallbacksRef.current.onCutsceneCancel?.(prev);
-    }
-  }, [stopRaf]);
+  const cancel = useCallback(
+    (reason: CutsceneCompletionReason = 'PLAYER_SKIP') => {
+      const token = requestCallbacksRef.current.token;
+      if (token >= 0 && finalizedTokenRef.current !== token) {
+        finalizeCutscene(token, reason);
+        return;
+      }
+      sessionTokenRef.current += 1;
+      stopRaf();
+      stopWatchdog();
+      sharedAdaptiveVfxMonitor.resetClock();
+      completedRef.current = true;
+      elapsedRef.current = 0;
+      requestCallbacksRef.current = { token: -1 };
+      lastRequestRef.current = null;
+      activeRef.current = null;
+      setActive(null);
+    },
+    [finalizeCutscene, stopRaf, stopWatchdog]
+  );
 
   const clear = useCallback(() => {
+    const token = requestCallbacksRef.current.token;
+    if (token >= 0 && activeRef.current && finalizedTokenRef.current !== token) {
+      finalizeCutscene(token, 'SESSION_DISPOSAL', { silent: true });
+      return;
+    }
     sessionTokenRef.current += 1;
     stopRaf();
+    stopWatchdog();
     sharedAdaptiveVfxMonitor.resetClock();
     completedRef.current = false;
+    finalizedTokenRef.current = -1;
     elapsedRef.current = 0;
     requestCallbacksRef.current = { token: -1 };
     lastRequestRef.current = null;
+    activeRef.current = null;
     setActive(null);
-  }, [stopRaf]);
+  }, [finalizeCutscene, stopRaf, stopWatchdog]);
 
   return {
     active,
@@ -3481,6 +3786,10 @@ export function buildTemplateSkillAnimationSequence(
   const s2End = Math.round(normalMs * 0.72);
   const q1 = Math.round(quickMs * 0.46);
   const q2 = Math.round(quickMs * 0.28);
+  const movementProfile = classifyAttackMovementProfile(SKILL_BY_ID[req.skillId]);
+  const shouldMove = movementProfile === 'MELEE_APPROACH';
+  const approachMid = shouldMove ? (isUltimate || isActive ? 0.14 : 0.08) : 0;
+  const approachPeak = shouldMove ? (isUltimate || isActive ? 0.18 : 0.1) : 0;
 
   return {
     id: `tpl_${riderId}_${req.skillId}`,
@@ -3524,11 +3833,11 @@ export function buildTemplateSkillAnimationSequence(
         endMs: s1End,
         quickDurationMs: q1,
         dxStart: 0,
-        dxEnd: isUltimate || isActive ? 0.14 : 0.08,
+        dxEnd: approachMid,
         dyStart: 0,
         dyEnd: 0,
         easing: 'easeOutCubic',
-        phaseLabel: 'APPROACH',
+        phaseLabel: shouldMove ? 'APPROACH' : 'CHANNEL',
         camZoomStart: 1.0,
         camZoomEnd: cutsceneMode === 'fullscreen' ? 1.18 : cutsceneMode === 'mini' ? 1.1 : 1.0,
         aura: 'none',
@@ -3539,8 +3848,8 @@ export function buildTemplateSkillAnimationSequence(
         startMs: s1End,
         endMs: s2End,
         quickDurationMs: q2,
-        dxStart: isUltimate || isActive ? 0.14 : 0.08,
-        dxEnd: isUltimate || isActive ? 0.18 : 0.1,
+        dxStart: approachMid,
+        dxEnd: approachPeak,
         dyStart: 0,
         dyEnd: 0,
         easing: 'easeOutExpo',
@@ -3557,7 +3866,7 @@ export function buildTemplateSkillAnimationSequence(
         startMs: s2End,
         endMs: normalMs,
         quickDurationMs: quickMs - q1 - q2,
-        dxStart: isUltimate || isActive ? 0.18 : 0.1,
+        dxStart: approachPeak,
         dxEnd: 0,
         dyStart: 0,
         dyEnd: 0,
@@ -3844,5 +4153,437 @@ export function buildCinematicCoverageReport(
     entries,
   };
 }
+
+// =============================================================================
+// PHASE 05.8-F — AUTHORITATIVE MONSTER ASSET & ANIMATION REGISTRY
+// =============================================================================
+
+/** Universal 1-based 4×4 sprite sheet pose identifiers (row-major 01..16). */
+export const MONSTER_POSE_FRAMES = Object.freeze({
+  NEUTRAL_IDLE: 1,
+  ALT_IDLE: 2,
+  RUN_A: 3,
+  RUN_B: 4,
+  BASIC_ANTICIPATION: 5,
+  BASIC_IMPACT: 6,
+  BASIC_FOLLOW_THROUGH: 7,
+  BASIC_RECOVERY: 8,
+  ACTIVE_CHARGE: 9,
+  ACTIVE_RELEASE: 10,
+  ACTIVE_RECOVERY: 11,
+  HIT_REACTION: 12,
+  ULTIMATE_ANTICIPATION: 13,
+  ULTIMATE_RELEASE: 14,
+  ULTIMATE_RECOVERY: 15,
+  DEFEAT: 16,
+} as const);
+
+export type MonsterThemeId = 'sonic' | 'web' | 'none';
+
+export interface MonsterAnimationConfig {
+  readonly monsterId: string;
+  readonly displayName: string;
+  /** Role badge for campaign documentation (mini-boss / chapter boss). */
+  readonly role: 'mini_boss' | 'chapter_boss' | 'enemy';
+  /** Target visual body height relative to Standard Rider (1.0 = 100%). */
+  readonly targetHeightRatio: number;
+  /** Approved 4×4 RGBA master sprite sheet config (reuses SpriteSheetGridConfig). */
+  readonly sheet: SpriteSheetGridConfig;
+  /** Optional static master portrait artwork (RGBA PNG). */
+  readonly portraitAsset: string;
+  /** Default enemy orientation ('left' for enemies). */
+  readonly facing: 'left' | 'right';
+  /** Natural idle toggle period in ms (independent of battle speed). */
+  readonly idleFramePeriodMs: number;
+  /** Separate VFX theme layered independently from the character sprite. */
+  readonly vfxTheme: MonsterThemeId;
+  /** True when pose 14 (Ultimate Release) features airborne elevation. */
+  readonly airborneUltimate: boolean;
+  /** Measured airborne vertical lift ratio relative to canvasPx during Ultimate Release. */
+  readonly ultimateLiftRatio: number;
+  /** Authoritative Chapter enemy IDs mapped to this monster sprite sheet. */
+  readonly matchEnemyIds: readonly string[];
+}
+
+export const MONSTER_ASSET_PATHS = Object.freeze({
+  batSheet: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
+  batPortrait: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
+  spiderSheet: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
+  spiderPortrait: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
+} as const);
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Bat Monster (1024×1024 RGBA, 256×256 cells).
+ * Frame #01 visible body height = 0.883. To match 115% of Standard Rider (0.787):
+ * renderScale = (0.7871 * 1.15) / 0.883 ≈ 1.025.
+ */
+export const BAT_MONSTER_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.batSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 248,
+  anchorX: 0.502,
+  renderScale: 1.025,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 248,
+    2: 248,
+    3: 239,
+    4: 242,
+    5: 247,
+    6: 246,
+    7: 247,
+    8: 249,
+    9: 247,
+    10: 247,
+    11: 247,
+    12: 248,
+    13: 245,
+    14: 239,
+    15: 243,
+    16: 239,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.502,
+    2: 0.51,
+    3: 0.54,
+    4: 0.46,
+    5: 0.52,
+    6: 0.54,
+    7: 0.56,
+    8: 0.504,
+    9: 0.514,
+    10: 0.51,
+    11: 0.512,
+    12: 0.45,
+    13: 0.52,
+    14: 0.54,
+    15: 0.46,
+    16: 0.502,
+  }),
+});
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Spider Boss (1024×1024 RGBA, 256×256 cells).
+ * Frame #01 visible body height = 0.895. To match 135% of Standard Rider (0.787):
+ * renderScale = (0.7871 * 1.35) / 0.895 ≈ 1.187.
+ */
+export const SPIDER_BOSS_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.spiderSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 247,
+  anchorX: 0.502,
+  renderScale: 1.187,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 247,
+    2: 248,
+    3: 246,
+    4: 245,
+    5: 247,
+    6: 245,
+    7: 246,
+    8: 248,
+    9: 248,
+    10: 247,
+    11: 248,
+    12: 249,
+    13: 247,
+    14: 245,
+    15: 247,
+    16: 245,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.502,
+    2: 0.498,
+    3: 0.46,
+    4: 0.46,
+    5: 0.514,
+    6: 0.56,
+    7: 0.57,
+    8: 0.5,
+    9: 0.506,
+    10: 0.54,
+    11: 0.5,
+    12: 0.529,
+    13: 0.504,
+    14: 0.56,
+    15: 0.48,
+    16: 0.53,
+  }),
+});
+
+export const BAT_MONSTER_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_bat_man',
+  displayName: 'Bat Monster',
+  role: 'mini_boss',
+  targetHeightRatio: 1.15,
+  sheet: BAT_MONSTER_SHEET_CONFIG,
+  portraitAsset: MONSTER_ASSET_PATHS.batPortrait,
+  facing: 'left',
+  idleFramePeriodMs: 650,
+  vfxTheme: 'sonic',
+  airborneUltimate: true,
+  ultimateLiftRatio: 0.14,
+  matchEnemyIds: Object.freeze(['ch01_02_w2_shield']),
+});
+
+export const SPIDER_BOSS_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_spider_boss',
+  displayName: 'Spider Boss',
+  role: 'chapter_boss',
+  targetHeightRatio: 1.35,
+  sheet: SPIDER_BOSS_SHEET_CONFIG,
+  portraitAsset: MONSTER_ASSET_PATHS.spiderPortrait,
+  facing: 'left',
+  idleFramePeriodMs: 850,
+  vfxTheme: 'web',
+  airborneUltimate: false,
+  ultimateLiftRatio: 0,
+  matchEnemyIds: Object.freeze(['ch01_03_boss_sanctum_warden']),
+});
+
+export const MONSTER_ANIMATION_REGISTRY: Readonly<Record<string, MonsterAnimationConfig>> =
+  Object.freeze({
+    [BAT_MONSTER_ANIMATION_CONFIG.monsterId]: BAT_MONSTER_ANIMATION_CONFIG,
+    [SPIDER_BOSS_ANIMATION_CONFIG.monsterId]: SPIDER_BOSS_ANIMATION_CONFIG,
+  });
+
+export function getMonsterAnimationConfigByEnemyId(
+  enemyId: string | null | undefined,
+  spriteAsset?: string | null
+): MonsterAnimationConfig | null {
+  if (!enemyId && !spriteAsset) return null;
+  for (const cfg of Object.values(MONSTER_ANIMATION_REGISTRY)) {
+    if (enemyId && cfg.matchEnemyIds.includes(enemyId)) {
+      return cfg;
+    }
+    if (spriteAsset && cfg.sheet.assetPath === spriteAsset) {
+      return cfg;
+    }
+  }
+  return null;
+}
+
+export interface MonsterAnimationValidationResult {
+  readonly valid: boolean;
+  readonly errors: readonly string[];
+}
+
+export function validateMonsterSpriteSheetConfig(
+  cfg: MonsterAnimationConfig
+): MonsterAnimationValidationResult {
+  const errors: string[] = [];
+  const { sheet } = cfg;
+  if (!sheet.assetPath) errors.push(`${cfg.monsterId}: missing assetPath`);
+  if (sheet.columns !== 4 || sheet.rows !== 4) {
+    errors.push(`${cfg.monsterId}: expected 4x4 grid, got ${sheet.columns}x${sheet.rows}`);
+  }
+  if (
+    (sheet.sheetWidth !== 1024 && sheet.sheetWidth !== 2048) ||
+    sheet.sheetWidth !== sheet.sheetHeight
+  ) {
+    errors.push(
+      `${cfg.monsterId}: unsupported sheet dimensions ${sheet.sheetWidth}x${sheet.sheetHeight}`
+    );
+  }
+  if (
+    sheet.frameWidth * sheet.columns !== sheet.sheetWidth ||
+    sheet.frameHeight * sheet.rows !== sheet.sheetHeight
+  ) {
+    errors.push(`${cfg.monsterId}: unequal cell boundaries`);
+  }
+  for (let frame = 1; frame <= 16; frame += 1) {
+    if (typeof sheet.frameBaselines?.[frame] !== 'number') {
+      errors.push(`${cfg.monsterId}: missing baseline for frame ${frame}`);
+    }
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+export type MonsterVisualState =
+  | 'IDLE'
+  | 'RUN'
+  | 'BASIC_ATTACK'
+  | 'ACTIVE_SKILL'
+  | 'ULTIMATE'
+  | 'HIT'
+  | 'DEFEAT';
+
+export interface MonsterFrameSample {
+  readonly state: MonsterVisualState;
+  readonly frameIndex: number;
+  readonly airborneOffsetRatio: number;
+  readonly showVfx: boolean;
+}
+
+/**
+ * Resolves the authoritative 1-based monster frame strictly from combat runtime
+ * state without altering combat timers, damage, or outcomes.
+ */
+export function resolveMonsterAnimationFrame(
+  cfg: MonsterAnimationConfig,
+  params: {
+    readonly lifeState: 'alive' | 'defeated';
+    readonly isAttacker: boolean;
+    readonly isTargetHit: boolean;
+    readonly actionType?: 'basic' | 'active' | 'ultimate' | null;
+    readonly actionPhase?: 'windup' | 'hit' | 'recovery' | null;
+    /** Alternating 0/1 tick from natural idle clock (never scaled by battle speed). */
+    readonly idleTick: number;
+    /** Alternating 0/1 tick for multi-frame run / follow-through pacing. */
+    readonly subTick: number;
+  }
+): MonsterFrameSample {
+  // Defeated monsters ALWAYS lock on pose 16 and NEVER return to idle.
+  if (params.lifeState === 'defeated') {
+    return {
+      state: 'DEFEAT',
+      frameIndex: MONSTER_POSE_FRAMES.DEFEAT,
+      airborneOffsetRatio: 0,
+      showVfx: false,
+    };
+  }
+
+  if (params.isTargetHit) {
+    return {
+      state: 'HIT',
+      frameIndex: MONSTER_POSE_FRAMES.HIT_REACTION,
+      airborneOffsetRatio: 0,
+      showVfx: false,
+    };
+  }
+
+  if (params.isAttacker && params.actionPhase) {
+    const kind = params.actionType ?? 'basic';
+    if (kind === 'ultimate') {
+      if (params.actionPhase === 'windup') {
+        return {
+          state: 'ULTIMATE',
+          frameIndex: MONSTER_POSE_FRAMES.ULTIMATE_ANTICIPATION,
+          airborneOffsetRatio: 0,
+          showVfx: true,
+        };
+      }
+      if (params.actionPhase === 'hit') {
+        return {
+          state: 'ULTIMATE',
+          frameIndex: MONSTER_POSE_FRAMES.ULTIMATE_RELEASE,
+          airborneOffsetRatio: cfg.airborneUltimate ? cfg.ultimateLiftRatio : 0,
+          showVfx: true,
+        };
+      }
+      return {
+        state: 'ULTIMATE',
+        frameIndex: MONSTER_POSE_FRAMES.ULTIMATE_RECOVERY,
+        airborneOffsetRatio: 0,
+        showVfx: false,
+      };
+    }
+
+    if (kind === 'active') {
+      if (params.actionPhase === 'windup') {
+        return {
+          state: 'ACTIVE_SKILL',
+          frameIndex: MONSTER_POSE_FRAMES.ACTIVE_CHARGE,
+          airborneOffsetRatio: 0,
+          showVfx: true,
+        };
+      }
+      if (params.actionPhase === 'hit') {
+        return {
+          state: 'ACTIVE_SKILL',
+          frameIndex: MONSTER_POSE_FRAMES.ACTIVE_RELEASE,
+          airborneOffsetRatio: 0,
+          showVfx: true,
+        };
+      }
+      return {
+        state: 'ACTIVE_SKILL',
+        frameIndex: MONSTER_POSE_FRAMES.ACTIVE_RECOVERY,
+        airborneOffsetRatio: 0,
+        showVfx: false,
+      };
+    }
+
+    // Basic Attack lifecycle: Run A/B approach during windup -> Anticipation -> Impact/Follow-through -> Recovery
+    if (params.actionPhase === 'windup') {
+      return params.subTick % 2 === 0
+        ? {
+            state: 'RUN',
+            frameIndex: MONSTER_POSE_FRAMES.RUN_A,
+            airborneOffsetRatio: 0,
+            showVfx: false,
+          }
+        : {
+            state: 'BASIC_ATTACK',
+            frameIndex: MONSTER_POSE_FRAMES.BASIC_ANTICIPATION,
+            airborneOffsetRatio: 0,
+            showVfx: false,
+          };
+    }
+    if (params.actionPhase === 'hit') {
+      return {
+        state: 'BASIC_ATTACK',
+        frameIndex:
+          params.subTick % 2 === 0
+            ? MONSTER_POSE_FRAMES.BASIC_IMPACT
+            : MONSTER_POSE_FRAMES.BASIC_FOLLOW_THROUGH,
+        airborneOffsetRatio: 0,
+        showVfx: false,
+      };
+    }
+    return {
+      state: 'BASIC_ATTACK',
+      frameIndex: MONSTER_POSE_FRAMES.BASIC_RECOVERY,
+      airborneOffsetRatio: 0,
+      showVfx: false,
+    };
+  }
+
+  return {
+    state: 'IDLE',
+    frameIndex:
+      params.idleTick % 2 === 0
+        ? MONSTER_POSE_FRAMES.NEUTRAL_IDLE
+        : MONSTER_POSE_FRAMES.ALT_IDLE,
+    airborneOffsetRatio: 0,
+    showVfx: false,
+  };
+}
+
+const preloadedMonsterAssetUrls = new Set<string>();
+
+/** Deduplicated image preloader for stage monster sprite sheets and portraits. */
+export function preloadMonsterAssets(paths: readonly (string | null | undefined)[]): void {
+  if (typeof Image === 'undefined') return;
+  for (const raw of paths) {
+    if (!raw || preloadedMonsterAssetUrls.has(raw)) continue;
+    preloadedMonsterAssetUrls.add(raw);
+    const img = new Image();
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.src = raw;
+  }
+}
+
+export function preloadAllChapter01MonsterAssets(): void {
+  preloadMonsterAssets([
+    MONSTER_ASSET_PATHS.batSheet,
+    MONSTER_ASSET_PATHS.batPortrait,
+    MONSTER_ASSET_PATHS.spiderSheet,
+    MONSTER_ASSET_PATHS.spiderPortrait,
+  ]);
+}
+
 
 

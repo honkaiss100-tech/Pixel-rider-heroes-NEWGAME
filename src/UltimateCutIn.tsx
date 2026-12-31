@@ -1192,10 +1192,12 @@ export const CinematicImpactBurst = memo(function CinematicImpactBurst({
 export const AncientWarriorAura = memo(function AncientWarriorAura({
   progress,
   mode = 'aura',
+  durationMs,
   paused = false,
 }: {
   progress?: number;
   mode?: 'aura' | 'absorption';
+  durationMs?: number;
   paused?: boolean;
 }) {
   return (
@@ -1203,7 +1205,7 @@ export const AncientWarriorAura = memo(function AncientWarriorAura({
       <PixelVfxCanvas
         kind={mode === 'absorption' ? 'ancient_absorption' : 'golden_aura'}
         progress={progress}
-        durationMs={mode === 'absorption' ? 920 : 520}
+        durationMs={durationMs ?? (mode === 'absorption' ? 920 : 520)}
         loop={mode !== 'absorption'}
         paused={paused}
         tone="gold"

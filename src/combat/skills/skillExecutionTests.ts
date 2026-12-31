@@ -348,7 +348,6 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
 
     // Must explicitly reject deferred / resource / conditional / cooldown / passive skills with zero partial execution:
     const mustRejectIds: Array<{ id: string; riderId: string; slot: SkillSlotKey; label: string }> = [
-      { id: 'skill_heisei_01_kuuga_mighty_ultimate', riderId: 'heisei_01_kuuga', slot: 'ultimateSkill', label: 'Kuuga Ult (CONDITIONAL_EFFECT)' },
       { id: 'skill_heisei_05_blade_base_ultimate', riderId: 'heisei_05_blade', slot: 'ultimateSkill', label: 'Blade Ult (Rouse Stack)' },
       { id: 'skill_heisei_09_kiva_base_ultimate', riderId: 'heisei_09_kiva', slot: 'ultimateSkill', label: 'Kiva Ult (conditional BLEED)' },
       { id: 'skill_heisei_10_decade_base_active', riderId: 'heisei_10_decade', slot: 'activeSkill', label: 'Decade Active (RESOURCE_GAIN)' },
@@ -381,11 +380,11 @@ export function runAllSkillExecutionTests(): SkillExecutionTestSuiteReport {
 
     assert(allSkills.length === 80, `Expected 80 total skills, found ${allSkills.length}`);
     assert(
-      eligibleSkillIds.length === 49,
-      `Expected 49 eligible skills (22 offensive + 5 Phase 04.4-C + 22 Phase 04.4-D), found ${eligibleSkillIds.length}`
+      eligibleSkillIds.length === 50,
+      `Expected 50 eligible skills (49 prior + Kuuga Mighty Kick in Phase 04.10-H), found ${eligibleSkillIds.length}`
     );
 
-    return `80/80 audited: 49 eligible (22 offensive + 5 Phase 04.4-C + 22 Phase 04.4-D), 31 rejected honestly; 14/14 sentinel deferred/unsupported/passive skills blocked with 0 HP loss.`;
+    return `80/80 audited: 50 eligible (49 prior + Kuuga Mighty Kick), 30 rejected honestly; 13/13 sentinel deferred/unsupported/passive skills blocked with 0 HP loss.`;
   });
 
   // 5. Duplicate Execution Prevention
