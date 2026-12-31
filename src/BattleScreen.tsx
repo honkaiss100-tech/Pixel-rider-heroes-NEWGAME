@@ -4,6 +4,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RIDER_BY_ID } from './riderDatabase';
+import { SKILL_DATABASE } from './skillDatabase';
 import type { SkillDefinition } from './skillDatabase';
 import { selectBattleHudSnapshot, selectSkillReservations } from './combat/skills';
 import type { BattleHudSnapshot } from './combat/skills';
@@ -16,11 +18,15 @@ import {
 import type { PlayerRosterSaveData } from './riderDatabase';
 import type { BattleEntrySnapshot } from './teamFormation';
 import {
+  DEFAULT_SAVE_SLOT_ID,
+  createBattleAttemptId,
   createDevPrototypeSnapshot,
+  createImmutableBattleResultSnapshot,
   initializeCombatSessionFromSnapshot,
   isUnitEligibleForAction,
 } from './combatState';
-import type { CombatSession } from './combatState';
+import type { BattleResultSnapshot, CombatSession } from './combatState';
+import type { BattleSettlementOutcome } from './progression/equipmentFarming';
 import { CombatSimulationDriver } from './combat/simulation';
 import {
   BattleBackground,
@@ -43,24 +49,34 @@ import { CombatStateInspector } from './CombatStateInspector';
 import ActionOrderPanel from './ActionOrderPanel';
 import { SkillCutsceneStage } from './UltimateCutIn';
 import {
+  DEFAULT_READY_ASSET_VALIDATION,
+  KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE,
   KUUGA_SKILL_ANIMATION_CONFIG,
+  getRiderSkillAnimationConfig,
   getSkillAnimationSequenceBySkillId,
   resolveBattleFrameForPhase,
+  resolveCinematicRoute,
+  resolveEffectiveAnimationSpeed,
   useSkillCutsceneController,
 } from './skillAnimation';
-import type { CameraShakeStrength } from './skillAnimation';
+import type {
+  CameraShakeStrength,
+  CinematicActionKind,
+  SkillPreviewAssetValidation,
+} from './skillAnimation';
+
+const SKILL_BY_ID_MAP = new Map(SKILL_DATABASE.map((s) => [s.skillId, s]));
 
 export interface BattleScreenProps {
   battleSnapshot?: BattleEntrySnapshot | null;
   /** Authoritative player roster (read-only) for Combat Session validation. */
   roster?: PlayerRosterSaveData;
+  settlementState?: BattleSettlementOutcome | null;
   onExit: () => void;
   onReturnToLobby?: () => void;
-  onBattleOutcome?: (result: {
-    outcome: 'victory' | 'defeat' | 'draw';
-    sessionId: string;
-    stageId: string;
-  }) => string | null;
+  onBattleOutcome?: (snapshot: BattleResultSnapshot) => BattleSettlementOutcome | string | null | void;
+  onRetrySave?: () => void;
+  onNextStage?: () => void;
 }
 
 const FLOATING_TEXT_LIFETIME_SIM_MS = 900;
@@ -107,8 +123,9 @@ function computeMediumBaseCanvasSize(viewport: ViewportSize): number {
 
 function createFreshCombatBundle(
   battleSnapshot: BattleEntrySnapshot | null,
-  roster?: PlayerRosterSaveData
-): { session: CombatSession; effectiveSnapshot: BattleEntrySnapshot } {
+  roster: PlayerRosterSaveData | undefined,
+  attemptNonce: number
+): { session: CombatSession; effectiveSnapshot: BattleEntrySnapshot; attemptId: string } {
   const isDevFixture = !battleSnapshot;
   const effectiveSnapshot = battleSnapshot ?? createDevPrototypeSnapshot();
   const session = initializeCombatSessionFromSnapshot(effectiveSnapshot, {
@@ -119,7 +136,12 @@ function createFreshCombatBundle(
     waveCurrent: BURNING_CHURCH_STAGE.waveCurrent,
     waveTotal: BURNING_CHURCH_STAGE.waveTotal,
   });
-  return { session, effectiveSnapshot };
+  const attemptId = createBattleAttemptId(
+    session.sessionId,
+    session.createdAt + attemptNonce,
+    DEFAULT_SAVE_SLOT_ID
+  );
+  return { session, effectiveSnapshot, attemptId };
 }
 
 /**
@@ -135,28 +157,33 @@ function createFreshCombatBundle(
 export default function BattleScreen({
   battleSnapshot = null,
   roster,
+  settlementState = null,
   onExit,
   onReturnToLobby,
   onBattleOutcome,
+  onRetrySave,
+  onNextStage,
 }: BattleScreenProps) {
   const sessionKey = battleSnapshot
     ? `${battleSnapshot.presetId}:${battleSnapshot.createdAt}`
     : 'dev_prototype';
 
   const [restartToken, setRestartToken] = useState(0);
+  const attemptNonceRef = useRef(0);
 
-  const initialBundle = useMemo(
-    () => createFreshCombatBundle(battleSnapshot, roster),
+  const initialBundle = useMemo(() => {
+    attemptNonceRef.current += 1;
+    return createFreshCombatBundle(battleSnapshot, roster, attemptNonceRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionKey, restartToken]
-  );
+  }, [sessionKey, restartToken]);
 
   const [combatSession, setCombatSession] = useState<CombatSession>(initialBundle.session);
+  const [resultSnapshot, setResultSnapshot] = useState<BattleResultSnapshot | null>(null);
+  const [localSettlement, setLocalSettlement] = useState<BattleSettlementOutcome | null>(null);
   const effectiveSnapshot = initialBundle.effectiveSnapshot;
   const deployedTeamSlots = effectiveSnapshot.teamSlots;
 
   const [viewport, setViewport] = useState<ViewportSize>(readViewportSize);
-  const [autoBattle, setAutoBattle] = useState(false);
   const [selectedSkillKey, setSelectedSkillKey] = useState<string | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<SkillDefinition | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -183,8 +210,6 @@ export default function BattleScreen({
   const seenDamageEventIdsRef = useRef<Set<string>>(new Set());
   const seenCutsceneActionIdsRef = useRef<Set<string>>(new Set());
   const settledSessionIdsRef = useRef<Set<string>>(new Set());
-  const autoBattleRef = useRef<boolean>(autoBattle);
-  autoBattleRef.current = autoBattle;
   const onBattleOutcomeRef = useRef(onBattleOutcome);
   onBattleOutcomeRef.current = onBattleOutcome;
   const kuugaProtoEnabledRef = useRef<boolean>(kuugaProtoEnabled);
@@ -194,14 +219,29 @@ export default function BattleScreen({
   const passiveAuraTimersRef = useRef<Map<string, number>>(new Map());
 
   const cutsceneHoldOwnerRef = useRef<string | null>(null);
+  const holdTimeoutRef = useRef<number | null>(null);
+  const cutsceneFacingRef = useRef<'left' | 'right'>('right');
+  const [resultCardDeferred, setResultCardDeferred] = useState(false);
 
-  const releaseCutsceneHold = useCallback((token?: string) => {
-    const activeToken = token ?? cutsceneHoldOwnerRef.current ?? undefined;
-    if (!token || cutsceneHoldOwnerRef.current === token) {
-      cutsceneHoldOwnerRef.current = null;
+  const clearHoldTimeout = useCallback(() => {
+    if (holdTimeoutRef.current !== null) {
+      window.clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
     }
-    driverRef.current?.setPresentationHold(false, activeToken);
   }, []);
+
+  const releaseCutsceneHold = useCallback(
+    (token?: string) => {
+      const activeToken = token ?? cutsceneHoldOwnerRef.current ?? undefined;
+      if (!token || cutsceneHoldOwnerRef.current === token) {
+        cutsceneHoldOwnerRef.current = null;
+        clearHoldTimeout();
+      }
+      driverRef.current?.setPresentationHold(false, activeToken);
+      setResultCardDeferred(false);
+    },
+    [clearHoldTimeout]
+  );
 
   const cutsceneCtrl = useSkillCutsceneController({
     externalPaused: combatSession.isPaused,
@@ -233,6 +273,10 @@ export default function BattleScreen({
     hudSignatureRef.current = initialHud.hudSignature;
     setBattleHud(initialHud);
     setStageResultNotice(null);
+    setResultSnapshot(null);
+    setLocalSettlement(null);
+    setResultCardDeferred(false);
+    clearHoldTimeout();
     cutsceneCtrlRef.current.clear();
     seenDamageEventIdsRef.current = new Set();
     seenCutsceneActionIdsRef.current = new Set();
@@ -251,7 +295,6 @@ export default function BattleScreen({
     }
 
     const driver = new CombatSimulationDriver(freshSession);
-    driver.setAutoBattle(autoBattleRef.current);
     cutsceneHoldOwnerRef.current = null;
     driverRef.current = driver;
     setActiveDriver(driver);
@@ -280,21 +323,37 @@ export default function BattleScreen({
       if (
         nextSession.phase === 'finished' &&
         nextSession.battleOutcome &&
-        !settledSessionIdsRef.current.has(nextSession.sessionId)
+        !settledSessionIdsRef.current.has(initialBundle.attemptId)
       ) {
-        settledSessionIdsRef.current.add(nextSession.sessionId);
-        const msg = onBattleOutcomeRef.current?.({
-          outcome: nextSession.battleOutcome,
-          sessionId: nextSession.sessionId,
-          stageId: nextSession.stageId,
+        const snapshot = createImmutableBattleResultSnapshot(nextSession, {
+          attemptId: initialBundle.attemptId,
+          saveSlotId: DEFAULT_SAVE_SLOT_ID,
         });
-        setStageResultNotice(msg ?? null);
+        if (snapshot) {
+          settledSessionIdsRef.current.add(snapshot.attemptId);
+          setResultSnapshot(snapshot);
+          // Defer ONLY the visual result card while a finishing cinematic plays
+          // (e.g., Mighty Kick landing/zoom-out/delayed explosion). Settlement always runs once now.
+          if (cutsceneCtrlRef.current.active) {
+            setResultCardDeferred(true);
+          } else {
+            setResultCardDeferred(false);
+          }
+          const outcomeRes = onBattleOutcomeRef.current?.(snapshot);
+          if (typeof outcomeRes === 'string') {
+            setStageResultNotice(outcomeRes);
+          } else if (outcomeRes && typeof outcomeRes === 'object') {
+            setLocalSettlement(outcomeRes);
+            setStageResultNotice(outcomeRes.message);
+          } else {
+            setStageResultNotice(null);
+          }
+        }
       }
 
-      // Trigger Kuuga mini/fullscreen cutscene on authorized Active/Ultimate execution
-      // while holding presentation clock safely (active in production and dev builds).
+      // Phase 04.9-A/B: Authoritative Cinematic Router for ALL live production combat actions
+      // (Manual, Auto Battle, Enemy AI) using S-Tier signatures, A-Tier templates, and B-Tier fallbacks.
       if (
-        kuugaProtoEnabledRef.current &&
         reason === 'meaningful' &&
         nextSession.phase === 'running' &&
         nextSession.activeAction &&
@@ -303,27 +362,74 @@ export default function BattleScreen({
       ) {
         const act = nextSession.activeAction;
         if (!seenCutsceneActionIdsRef.current.has(act.actionId)) {
-          const actor = nextSession.playerUnits.find(
-            (u) => u.battleUnitId === act.actorBattleUnitId
-          );
-          if (actor && actor.riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId) {
-            const seq = getSkillAnimationSequenceBySkillId(actor.riderId, act.skillId);
-            if (seq && (seq.cutsceneMode === 'mini' || seq.cutsceneMode === 'fullscreen')) {
+          const allUnits = [...nextSession.playerUnits, ...nextSession.enemyUnits];
+          const actor = allUnits.find((u) => u.battleUnitId === act.actorBattleUnitId);
+          if (actor) {
+            const skillDef = SKILL_BY_ID_MAP.get(act.skillId);
+            const rawType = skillDef?.skillType ?? 'BASIC_ATTACK';
+            const skillType: CinematicActionKind =
+              rawType === 'ACTIVE_SKILL' ||
+              rawType === 'ULTIMATE_SKILL' ||
+              rawType === 'PASSIVE_SKILL'
+                ? rawType
+                : 'BASIC_ATTACK';
+            const riderDef = actor.riderId ? RIDER_BY_ID[actor.riderId] : undefined;
+            const isKuugaDisabledByDevToggle =
+              actor.riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId &&
+              !kuugaProtoEnabledRef.current;
+
+            const route = resolveCinematicRoute({
+              sessionId: driver.getSessionId(),
+              actionId: act.actionId,
+              battleUnitId: actor.battleUnitId,
+              side: actor.side,
+              riderId: actor.riderId,
+              formId: actor.formId ?? null,
+              skillId: act.skillId,
+              skillName: skillDef?.skillName ?? act.skillId,
+              skillType,
+              targetBattleUnitId: act.targetBattleUnitId,
+              mode: cutsceneCtrlRef.current.pendingMode,
+              requestedSpeed: nextSession.battleSpeed,
+              assetsMissing: isKuugaDisabledByDevToggle,
+              unitContext: {
+                riderId: actor.riderId,
+                displayName: actor.displayName,
+                attribute: riderDef?.attribute ?? null,
+                accentColor: actor.assets?.accentColor ?? null,
+                fullArtAsset: riderDef?.assets?.fullArt ?? null,
+                portraitAsset: riderDef?.assets?.portrait ?? null,
+                hasSkillSheet: Boolean(getRiderSkillAnimationConfig(actor.riderId)),
+              },
+            });
+
+            if (
+              route.sequence &&
+              (route.cutsceneMode === 'mini' || route.cutsceneMode === 'fullscreen')
+            ) {
               seenCutsceneActionIdsRef.current.add(act.actionId);
-              const target = nextSession.enemyUnits.find(
-                (u) => u.battleUnitId === act.targetBattleUnitId
-              );
+              const target = allUnits.find((u) => u.battleUnitId === act.targetBattleUnitId);
               const enemyMeta = target
                 ? PROTOTYPE_ENEMY_PLACEHOLDERS.find((e) => e.slotId === target.slotId)
                 : undefined;
               const holdToken = `${driver.getSessionId()}:${act.actionId}`;
+              cutsceneFacingRef.current = actor.side === 'enemy' ? 'left' : 'right';
               cutsceneHoldOwnerRef.current = holdToken;
               driver.setPresentationHold(true, holdToken);
+              // Deadlock prevention: bounded fail-safe hold release
+              clearHoldTimeout();
+              const safeHoldTimeoutMs = Math.max(3000, route.effectiveDurationMs + 2000);
+              holdTimeoutRef.current = window.setTimeout(() => {
+                if (cutsceneHoldOwnerRef.current === holdToken) {
+                  cutsceneCtrlRef.current.cancel();
+                  releaseCutsceneHold(holdToken);
+                }
+              }, safeHoldTimeoutMs);
               try {
                 cutsceneCtrlRef.current.start({
-                  sequence: seq,
+                  sequence: route.sequence,
                   actionId: act.actionId,
-                  targetLabel: target?.displayName ?? enemyMeta?.displayLabel ?? 'Enemy',
+                  targetLabel: target?.displayName ?? enemyMeta?.displayLabel ?? 'Target',
                   targetAccentColor:
                     target?.assets.accentColor ?? enemyMeta?.accentColor ?? '#D74444',
                   targetVariant:
@@ -627,10 +733,16 @@ export default function BattleScreen({
                     maxStacks,
                   },
                 }));
-                const clearMs = Math.round(
-                  KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs /
-                    Math.max(1, nextSession.battleSpeed)
+                const activeMode = cutsceneCtrlRef.current.pendingMode;
+                const passiveBaseMs =
+                  activeMode === 'quick'
+                    ? (KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE.quickDurationMs ?? 800)
+                    : KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs;
+                const effectiveSpeed = resolveEffectiveAnimationSpeed(
+                  activeMode,
+                  nextSession.battleSpeed
                 );
+                const clearMs = Math.max(200, Math.round(passiveBaseMs / effectiveSpeed));
                 const timerId = window.setTimeout(() => {
                   passiveAuraTimersRef.current.delete(targetId);
                   if (driverRef.current !== driver) return;
@@ -784,6 +896,7 @@ export default function BattleScreen({
       }
       passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       passiveAuraTimersRef.current.clear();
+      clearHoldTimeout();
       cutsceneCtrlRef.current.clear();
       cutsceneHoldOwnerRef.current = null;
       driver.setPresentationHold(false);
@@ -792,17 +905,13 @@ export default function BattleScreen({
       }
       driver.dispose();
     };
-  }, [initialBundle, releaseCutsceneHold]);
+  }, [initialBundle, releaseCutsceneHold, clearHoldTimeout]);
 
   // Authoritative read-only reservation queue derived directly from CombatSession
   const reservations = useMemo(
     () => selectSkillReservations(combatSession),
     [combatSession]
   );
-
-  useEffect(() => {
-    driverRef.current?.setAutoBattle(autoBattle);
-  }, [autoBattle]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -936,8 +1045,7 @@ export default function BattleScreen({
   }, []);
 
   const handleToggleAuto = useCallback(() => {
-    // AUTO only toggles future special-skill selection; Basic Attacks never pause.
-    setAutoBattle((prev) => !prev);
+    driverRef.current?.toggleAutoBattle();
   }, []);
 
   const handleToggleSpeed = useCallback(() => {
@@ -996,6 +1104,8 @@ export default function BattleScreen({
     }
     passiveAuraTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
     passiveAuraTimersRef.current.clear();
+    clearHoldTimeout();
+    setResultCardDeferred(false);
     cutsceneCtrlRef.current.clear();
     cutsceneHoldOwnerRef.current = null;
     const driver = driverRef.current;
@@ -1012,7 +1122,7 @@ export default function BattleScreen({
     setInspectedSkill(null);
     setNotice(null);
     onExit();
-  }, [onExit]);
+  }, [onExit, clearHoldTimeout]);
 
   // Safe error boundary view for failed Combat Session initialization
   if (combatSession.status === 'ERROR') {
@@ -1075,7 +1185,8 @@ export default function BattleScreen({
       data-session-id={combatSession.sessionId}
       data-battle-status={combatSession.status}
       data-session-phase={combatSession.phase}
-      data-auto-ui={autoBattle ? 'ON' : 'OFF'}
+      data-auto-ui={battleHud.isAutoBattleEnabled ? 'ON' : 'OFF'}
+      data-control-mode={battleHud.battleControlMode}
       data-speed-ui={combatSession.battleSpeed}
       data-paused={combatSession.isPaused ? 'true' : 'false'}
       data-debug-mode={debugMode ? 'ON' : 'OFF'}
@@ -1120,21 +1231,69 @@ export default function BattleScreen({
       {showOpeningBanner && !hideHudForCutscene && <BattleOpeningBanner />}
 
       {/* Terminal Outcome & Results Card (Victory / Defeat / Draw) */}
-      {combatSession.phase === 'finished' && combatSession.battleOutcome && !hideHudForCutscene && (
-        <BattleOutcomeIndicator
-          outcome={combatSession.battleOutcome}
-          stageCode={combatSession.stageCode}
-          stageName={combatSession.stageName}
-          durationSeconds={combatSession.simulationTimeMs / 1000}
-          actionsCount={combatSession.actionSequence}
-          survivingAllies={combatSession.playerUnits.filter((u) => u.currentHp > 0).length}
-          totalAllies={combatSession.playerUnits.length}
-          resultNotice={stageResultNotice}
-          onRestart={handleReinitializeSession}
-          onExit={handleExitBattle}
-          onReturnToLobby={onReturnToLobby}
-        />
-      )}
+      {combatSession.phase === 'finished' &&
+        combatSession.battleOutcome &&
+        !hideHudForCutscene &&
+        !resultCardDeferred &&
+        (() => {
+          const matchesAttempt = (s: BattleSettlementOutcome | null): boolean => {
+            if (!s || !resultSnapshot) return false;
+            if (s.receipt?.attemptId === resultSnapshot.attemptId) return true;
+            if (s.inventory?.pendingBattleSettlement?.attemptId === resultSnapshot.attemptId) {
+              return true;
+            }
+            return false;
+          };
+          const activeSettlement = matchesAttempt(settlementState)
+            ? settlementState
+            : matchesAttempt(localSettlement)
+              ? localSettlement
+              : localSettlement ?? settlementState;
+          const receipt = activeSettlement?.receipt ?? null;
+          const resolvedOutcome = resultSnapshot?.outcome ?? combatSession.battleOutcome;
+          const resolvedDurationSec = resultSnapshot
+            ? resultSnapshot.simulationDurationMs / 1000
+            : combatSession.simulationTimeMs / 1000;
+          const resolvedActions = resultSnapshot?.actionCount ?? combatSession.actionSequence;
+          const resolvedSurviving =
+            resultSnapshot?.statistics.survivingAllies ??
+            combatSession.playerUnits.filter((u) => u.currentHp > 0).length;
+          const resolvedTotalAllies =
+            resultSnapshot?.statistics.totalAllies ?? combatSession.playerUnits.length;
+
+          return (
+            <BattleOutcomeIndicator
+              outcome={resolvedOutcome}
+              stageCode={resultSnapshot?.stageCode ?? combatSession.stageCode}
+              stageName={resultSnapshot?.stageName ?? combatSession.stageName}
+              durationSeconds={resolvedDurationSec}
+              actionsCount={resolvedActions}
+              survivingAllies={resolvedSurviving}
+              totalAllies={resolvedTotalAllies}
+              resultNotice={activeSettlement?.message ?? stageResultNotice}
+              settlementStatus={
+                activeSettlement?.settlementStatus ??
+                (resultSnapshot ? 'PENDING' : 'PROCESSING')
+              }
+              settlementError={activeSettlement?.error ?? null}
+              isFirstClear={receipt?.isFirstClear ?? null}
+              rewardConfigStatus={receipt?.rewardConfigStatus ?? null}
+              goldGranted={receipt?.goldGranted ?? 0}
+              expGranted={receipt?.expGranted ?? 0}
+              itemsGranted={receipt?.itemsGranted ?? []}
+              dungeonUnlocksCount={receipt?.dungeonUnlocksGranted.length ?? 0}
+              characterProgressions={receipt?.characterProgressions ?? []}
+              controlModeLabel={resultSnapshot?.controlMode}
+              nextDestinationLabel={activeSettlement?.nextDestination?.label ?? null}
+              battleDetails={resultSnapshot?.statistics ?? null}
+              onRetrySave={onRetrySave}
+              onNextStage={activeSettlement?.nextDestination ? onNextStage : undefined}
+              onRestart={handleReinitializeSession}
+              onExit={handleExitBattle}
+              onReturnToLobby={onReturnToLobby}
+            />
+          );
+        })()}
 
       {/* Top Floating Battle HUD (hidden visually during cinematics) */}
       {!hideHudForCutscene && (
@@ -1167,7 +1326,16 @@ export default function BattleScreen({
       {/* Bottom-Left Compact Utility Controls (hidden during cinematics) */}
       {!hideHudForCutscene && (
         <div className="battle-bottom-left" aria-label="Battle utility toggles">
-          <AutoBattleControl enabled={autoBattle} onToggle={handleToggleAuto} />
+          <AutoBattleControl
+            enabled={battleHud.isAutoBattleEnabled}
+            disabled={
+              combatSession.phase === 'finished' ||
+              combatSession.phase === 'disposed' ||
+              combatSession.status === 'ABORTED' ||
+              combatSession.battleOutcome !== null
+            }
+            onToggle={handleToggleAuto}
+          />
           <BattleSpeedControl
             speed={combatSession.battleSpeed}
             quickModeActive={cutsceneCtrl.pendingMode === 'quick'}
@@ -1214,23 +1382,34 @@ export default function BattleScreen({
       )}
 
       {/* Shared Immersive Skill Cutscene Stage (Mini for Active, Fullscreen for Ultimate) */}
-      {activeCutscene && (
-        <SkillCutsceneStage
-          cutscene={activeCutscene}
-          backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
-          canvasPx={Math.round(baseCanvasSize * (activeCutscene.sequence.cutsceneMode === 'fullscreen' ? 1.18 : 1.04))}
-          externalPaused={combatSession.isPaused}
-          showMinimalControls={true}
-          layout="overlay"
-          pendingMode={cutsceneCtrl.pendingMode}
-          onTogglePause={() => cutsceneCtrl.togglePause()}
-          onToggleMode={() =>
-            cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')
-          }
-          onToggleSpeed={handleToggleSpeed}
-          onCancel={() => cutsceneCtrl.cancel()}
-        />
-      )}
+      {activeCutscene && (() => {
+        const hasSheet = Boolean(getRiderSkillAnimationConfig(activeCutscene.sequence.riderId));
+        const activeRider = RIDER_BY_ID[activeCutscene.sequence.riderId];
+        const validation: SkillPreviewAssetValidation = {
+          ...DEFAULT_READY_ASSET_VALIDATION,
+          hasSkillSheet: hasSheet,
+          hasFullArt: hasSheet || Boolean(activeRider?.assets?.fullArt),
+        };
+        return (
+          <SkillCutsceneStage
+            cutscene={activeCutscene}
+            backgroundAsset={BURNING_CHURCH_STAGE.backgroundAsset}
+            canvasPx={Math.round(baseCanvasSize * (activeCutscene.sequence.cutsceneMode === 'fullscreen' ? 1.18 : 1.04))}
+            facing={cutsceneFacingRef.current}
+            externalPaused={combatSession.isPaused}
+            showMinimalControls={true}
+            layout="overlay"
+            assetValidation={validation}
+            pendingMode={cutsceneCtrl.pendingMode}
+            onTogglePause={() => cutsceneCtrl.togglePause()}
+            onToggleMode={() =>
+              cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')
+            }
+            onToggleSpeed={handleToggleSpeed}
+            onCancel={() => cutsceneCtrl.cancel()}
+          />
+        );
+      })()}
 
       {/* Skill Information Overlay (long-press / right-click / i button) */}
       {inspectedSkill && !hideHudForCutscene && (

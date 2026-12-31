@@ -206,6 +206,9 @@ export type CombatSessionPhase =
 
 export type BattleOutcome = 'victory' | 'defeat' | 'draw';
 
+/** Phase 04.7-A authoritative battle control mode owned by CombatSession. */
+export type BattleControlMode = 'MANUAL' | 'AUTO';
+
 export type ActionState = 'waiting' | 'ready' | 'executing' | 'inactive';
 
 export type ActiveActionPhase =
@@ -715,6 +718,7 @@ export type CombatEventType =
   | 'BATTLE_PAUSED'
   | 'BATTLE_RESUMED'
   | 'BATTLE_SPEED_CHANGED'
+  | 'BATTLE_CONTROL_MODE_CHANGED'
   | 'BATTLE_FINISHED'
   | 'PASSIVE_TRIGGERED'
   | 'PASSIVE_STACK_CHANGED'
@@ -914,6 +918,8 @@ export interface CombatSession {
   readonly terminalAtMs: number | null;
   readonly battleSpeed: BattleSpeedMode;
   readonly isPaused: boolean;
+  /** Phase 04.7-A authoritative player battle control mode ('MANUAL' | 'AUTO'). */
+  readonly battleControlMode?: BattleControlMode;
   readonly actionController: CombatActionControllerState;
   readonly activeAction: ActiveCombatAction | null;
   readonly actionSequence: number;
@@ -1755,6 +1761,20 @@ export function setSessionPaused(
   };
 }
 
+/**
+ * Pure read-only selector returning the authoritative battle control mode ('MANUAL' | 'AUTO').
+ */
+export function selectBattleControlMode(session: CombatSession): BattleControlMode {
+  return session?.battleControlMode === 'AUTO' ? 'AUTO' : 'MANUAL';
+}
+
+/**
+ * Pure read-only selector returning true when authoritative Auto Battle is active.
+ */
+export function selectIsAutoBattleEnabled(session: CombatSession): boolean {
+  return selectBattleControlMode(session) === 'AUTO';
+}
+
 export function abortCombatSession(session: CombatSession): CombatSession {
   if (session.status === 'ABORTED' && session.phase === 'disposed') return session;
   return {
@@ -1762,6 +1782,7 @@ export function abortCombatSession(session: CombatSession): CombatSession {
     status: session.battleOutcome ? session.status : 'ABORTED',
     phase: 'disposed',
     isPaused: true,
+    battleControlMode: 'MANUAL',
     activeAction: null,
     skillCooldowns: {},
     skillReservations: [],
@@ -2024,6 +2045,7 @@ function buildErrorSession(
     terminalAtMs: null,
     battleSpeed: 1,
     isPaused: true,
+    battleControlMode: 'MANUAL',
     actionController: {
       currentAction: null,
       isActionLocked: false,
@@ -2658,6 +2680,7 @@ export function initializeCombatSessionFromSnapshot(
     terminalAtMs: null,
     battleSpeed: 1,
     isPaused: false,
+    battleControlMode: 'MANUAL',
     actionController: {
       currentAction: null,
       isActionLocked: false,
@@ -2747,4 +2770,348 @@ export function createDevPrototypeSnapshot(): BattleEntrySnapshot {
     members,
     teamSlots: PROTOTYPE_PLAYER_TEAM.map((s) => ({ ...s })),
   };
+}
+
+// =============================================================================
+// PHASE 04.8-A: AUTHORITATIVE IMMUTABLE BATTLE RESULT SNAPSHOT & STATISTICS
+// =============================================================================
+
+export type BattleResultOutcome = 'victory' | 'defeat' | 'draw' | 'abandoned';
+
+export const DEFAULT_SAVE_SLOT_ID = 'slot_1';
+
+export interface BattleResultParticipantSnapshot {
+  readonly battleUnitId: string;
+  readonly slotId: BattleSlotId;
+  readonly riderId: string;
+  readonly formId: string | null;
+  readonly displayName: string;
+  readonly side: 'player' | 'enemy';
+  readonly level: number;
+  readonly finalHp: number;
+  readonly maxHp: number;
+  readonly lifeState: CombatUnit['lifeState'];
+  readonly survived: boolean;
+}
+
+export interface BattleUnitStatistics {
+  readonly battleUnitId: string;
+  readonly displayName: string;
+  readonly side: 'player' | 'enemy';
+  readonly damageDealt: number;
+  readonly actualHpLossDealt: number;
+  readonly damageTaken: number;
+  readonly actualHpLossTaken: number;
+  readonly healingPerformed: number;
+  readonly shieldsApplied: number;
+  readonly shieldsAbsorbed: number;
+  readonly skillsCommitted: number;
+  readonly criticalHits: number;
+}
+
+export interface BattleCombatStatistics {
+  readonly totalDamageDealt: number;
+  readonly totalActualHpLossDealt: number;
+  readonly totalDamageTaken: number;
+  readonly totalActualHpLossTaken: number;
+  readonly totalHealingPerformed: number;
+  readonly totalShieldApplied: number;
+  readonly totalShieldAbsorbed: number;
+  readonly skillsCommitted: number;
+  readonly criticalHits: number;
+  readonly enemiesDefeated: number;
+  readonly totalEnemies: number;
+  readonly survivingAllies: number;
+  readonly totalAllies: number;
+  readonly simulationDurationMs: number;
+  readonly perUnit: readonly BattleUnitStatistics[];
+}
+
+export interface BattleResultSnapshot {
+  readonly attemptId: string;
+  readonly sessionId: string;
+  readonly saveSlotId: string;
+  readonly stageId: string;
+  readonly stageCode: string;
+  readonly stageName: string;
+  readonly outcome: BattleResultOutcome;
+  readonly controlMode: BattleControlMode;
+  readonly battleSpeed: BattleSpeedMode;
+  readonly isDevFixtureSession: boolean;
+  readonly isRewardEligible: boolean;
+  readonly completedAtMs: number;
+  readonly simulationDurationMs: number;
+  readonly actionCount: number;
+  readonly participants: readonly BattleResultParticipantSnapshot[];
+  readonly statistics: BattleCombatStatistics;
+}
+
+/**
+ * Generates a unique, stable battle attempt identity tied to the combat session
+ * and monotonic attempt counter/timestamp. Retrying a stage creates a new ID.
+ */
+export function createBattleAttemptId(
+  sessionId: string,
+  attemptNonce: number = Date.now(),
+  saveSlotId: string = DEFAULT_SAVE_SLOT_ID
+): string {
+  const safeSession = (sessionId || 'session').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeSlot = (saveSlotId || DEFAULT_SAVE_SLOT_ID).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeNonce = Number.isFinite(attemptNonce) ? Math.floor(Math.abs(attemptNonce)) : 0;
+  return `attempt_${safeSlot}_${safeSession}_${safeNonce}`;
+}
+
+/**
+ * Aggregates real, deduplicated battle statistics strictly from authoritative
+ * CombatEventRecord entries and unit states.
+ *  - Deduplicates strictly by `eventId`.
+ *  - Never fabricates missing statistics or counts presentation-only explosions.
+ *  - Cleanly separates resolved damage (`displayDamage`) from actual HP loss (`actualHpLoss`).
+ *  - Uses authoritative simulation time (`terminalAtMs ?? simulationTimeMs`).
+ */
+export function computeBattleCombatStatistics(
+  session: CombatSession
+): BattleCombatStatistics {
+  const allUnits = [...session.playerUnits, ...session.enemyUnits];
+  const unitMap = new Map<string, CombatUnit>();
+  const mutStats = new Map<
+    string,
+    {
+      battleUnitId: string;
+      displayName: string;
+      side: 'player' | 'enemy';
+      damageDealt: number;
+      actualHpLossDealt: number;
+      damageTaken: number;
+      actualHpLossTaken: number;
+      healingPerformed: number;
+      shieldsApplied: number;
+      shieldsAbsorbed: number;
+      skillsCommitted: number;
+      criticalHits: number;
+    }
+  >();
+
+  for (const unit of allUnits) {
+    unitMap.set(unit.battleUnitId, unit);
+    mutStats.set(unit.battleUnitId, {
+      battleUnitId: unit.battleUnitId,
+      displayName: unit.displayName,
+      side: unit.side,
+      damageDealt: 0,
+      actualHpLossDealt: 0,
+      damageTaken: 0,
+      actualHpLossTaken: 0,
+      healingPerformed: 0,
+      shieldsApplied: 0,
+      shieldsAbsorbed: 0,
+      skillsCommitted: 0,
+      criticalHits: 0,
+    });
+  }
+
+  let totalDamageDealt = 0;
+  let totalActualHpLossDealt = 0;
+  let totalDamageTaken = 0;
+  let totalActualHpLossTaken = 0;
+  let totalHealingPerformed = 0;
+  let totalShieldApplied = 0;
+  let totalShieldAbsorbed = 0;
+  let skillsCommitted = 0;
+  let criticalHits = 0;
+
+  const seenEventIds = new Set<string>();
+  const seenSkillExecutionIds = new Set<string>();
+
+  for (const evt of session.events) {
+    if (!evt || !evt.eventId || seenEventIds.has(evt.eventId)) {
+      continue;
+    }
+    seenEventIds.add(evt.eventId);
+
+    if (evt.type === 'DAMAGE_APPLIED' && evt.damageResult) {
+      const dmg = evt.damageResult;
+      const dispDmg = Math.max(0, Math.floor(dmg.displayDamage || 0));
+      const hpLoss = Math.max(0, Math.floor(dmg.actualHpLoss || 0));
+      const shieldAbs = Math.max(0, Math.floor(dmg.shieldAbsorbed || 0));
+      const attackerStats = mutStats.get(dmg.attackerBattleUnitId);
+      const targetStats = mutStats.get(dmg.targetBattleUnitId);
+
+      if (attackerStats) {
+        attackerStats.damageDealt += dispDmg;
+        attackerStats.actualHpLossDealt += hpLoss;
+        if (dmg.isCritical) {
+          attackerStats.criticalHits += 1;
+        }
+        if (attackerStats.side === 'player') {
+          totalDamageDealt += dispDmg;
+          totalActualHpLossDealt += hpLoss;
+          if (dmg.isCritical) {
+            criticalHits += 1;
+          }
+        }
+      }
+
+      if (targetStats) {
+        targetStats.damageTaken += dispDmg;
+        targetStats.actualHpLossTaken += hpLoss;
+        targetStats.shieldsAbsorbed += shieldAbs;
+        if (targetStats.side === 'player') {
+          totalDamageTaken += dispDmg;
+          totalActualHpLossTaken += hpLoss;
+          totalShieldAbsorbed += shieldAbs;
+        }
+      }
+    } else if (evt.type === 'HEAL_APPLIED' && evt.healResult) {
+      const heal = evt.healResult;
+      const restored = Math.max(0, Math.floor(heal.actualHpRestored || 0));
+      const casterStats = mutStats.get(heal.casterBattleUnitId);
+      if (casterStats) {
+        casterStats.healingPerformed += restored;
+        if (casterStats.side === 'player') {
+          totalHealingPerformed += restored;
+        }
+      }
+    } else if (evt.type === 'SHIELD_APPLIED' && evt.shieldResult) {
+      const sh = evt.shieldResult;
+      const applied = Math.max(0, Math.floor(sh.amountApplied || 0));
+      const sourceId = sh.sourceBattleUnitId ?? sh.targetBattleUnitId;
+      const sourceStats = sourceId ? mutStats.get(sourceId) : undefined;
+      if (sourceStats) {
+        sourceStats.shieldsApplied += applied;
+        if (sourceStats.side === 'player') {
+          totalShieldApplied += applied;
+        }
+      }
+    } else if (evt.type === 'SKILL_EXECUTION_COMPLETED') {
+      const dedupeKey = evt.actionId ?? evt.eventId;
+      if (!seenSkillExecutionIds.has(dedupeKey)) {
+        seenSkillExecutionIds.add(dedupeKey);
+        const actor = evt.actorBattleUnitId ? unitMap.get(evt.actorBattleUnitId) : undefined;
+        const actorStats = evt.actorBattleUnitId ? mutStats.get(evt.actorBattleUnitId) : undefined;
+        if (actorStats) {
+          actorStats.skillsCommitted += 1;
+        }
+        if (actor?.side === 'player') {
+          skillsCommitted += 1;
+        }
+      }
+    }
+  }
+
+  const enemiesDefeated = session.enemyUnits.filter(
+    (u) => u.lifeState === 'defeated' || u.currentHp <= 0
+  ).length;
+  const survivingAllies = session.playerUnits.filter(
+    (u) => u.lifeState !== 'defeated' && u.currentHp > 0
+  ).length;
+  const simulationDurationMs = Math.max(
+    0,
+    session.terminalAtMs !== null ? session.terminalAtMs : session.simulationTimeMs
+  );
+
+  const perUnit: BattleUnitStatistics[] = Array.from(mutStats.values()).map((entry) =>
+    Object.freeze({ ...entry })
+  );
+
+  return Object.freeze({
+    totalDamageDealt,
+    totalActualHpLossDealt,
+    totalDamageTaken,
+    totalActualHpLossTaken,
+    totalHealingPerformed,
+    totalShieldApplied,
+    totalShieldAbsorbed,
+    skillsCommitted,
+    criticalHits,
+    enemiesDefeated,
+    totalEnemies: session.enemyUnits.length,
+    survivingAllies,
+    totalAllies: session.playerUnits.length,
+    simulationDurationMs,
+    perUnit: Object.freeze(perUnit),
+  });
+}
+
+export interface CreateBattleResultSnapshotOptions {
+  readonly attemptId?: string;
+  readonly saveSlotId?: string;
+  readonly outcomeOverride?: BattleResultOutcome;
+  readonly completedAtMs?: number;
+}
+
+/**
+ * Constructs an immutable, deeply frozen BattleResultSnapshot strictly from
+ * an authoritative terminal or aborted CombatSession.
+ * Never determines victory from UI state, animations, or displayed HP alone.
+ */
+export function createImmutableBattleResultSnapshot(
+  session: CombatSession,
+  options?: CreateBattleResultSnapshotOptions
+): BattleResultSnapshot | null {
+  if (!session || session.status === 'ERROR') {
+    return null;
+  }
+
+  let outcome: BattleResultOutcome | null = null;
+  if (session.battleOutcome !== null) {
+    outcome = session.battleOutcome;
+  } else if (options?.outcomeOverride === 'abandoned' || session.status === 'ABORTED') {
+    outcome = 'abandoned';
+  }
+
+  if (!outcome) {
+    return null;
+  }
+
+  const saveSlotId = options?.saveSlotId ?? DEFAULT_SAVE_SLOT_ID;
+  const attemptId =
+    options?.attemptId && options.attemptId.trim().length > 0
+      ? options.attemptId.trim()
+      : createBattleAttemptId(session.sessionId, session.createdAt, saveSlotId);
+
+  const participants: BattleResultParticipantSnapshot[] = [
+    ...session.playerUnits,
+    ...session.enemyUnits,
+  ].map((u) =>
+    Object.freeze({
+      battleUnitId: u.battleUnitId,
+      slotId: u.slotId,
+      riderId: u.riderId,
+      formId: u.formId ?? null,
+      displayName: u.displayName,
+      side: u.side,
+      level: u.level,
+      finalHp: Math.max(0, Math.floor(u.currentHp)),
+      maxHp: Math.max(1, Math.floor(u.maxHp)),
+      lifeState: u.lifeState,
+      survived: u.lifeState !== 'defeated' && u.currentHp > 0,
+    })
+  );
+
+  const statistics = computeBattleCombatStatistics(session);
+  const isDevFixtureSession = Boolean(session.isDevFixtureSession);
+  const isRewardEligible = !isDevFixtureSession && outcome !== 'abandoned';
+
+  return Object.freeze({
+    attemptId,
+    sessionId: session.sessionId,
+    saveSlotId,
+    stageId: session.stageId,
+    stageCode: session.stageCode,
+    stageName: session.stageName,
+    outcome,
+    controlMode: selectBattleControlMode(session),
+    battleSpeed: session.battleSpeed,
+    isDevFixtureSession,
+    isRewardEligible,
+    completedAtMs:
+      typeof options?.completedAtMs === 'number' && Number.isFinite(options.completedAtMs)
+        ? options.completedAtMs
+        : Date.now(),
+    simulationDurationMs: statistics.simulationDurationMs,
+    actionCount: session.actionSequence,
+    participants: Object.freeze(participants),
+    statistics,
+  });
 }

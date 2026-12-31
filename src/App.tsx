@@ -18,9 +18,12 @@ import DungeonSelectScreen from './modes/DungeonSelectScreen';
 import DungeonDetailScreen from './modes/DungeonDetailScreen';
 import type { ResourceDungeonId } from './progression/equipmentDatabase';
 import {
-  RESOURCE_DUNGEON_ORDER,
-  unlockDungeonEasyFromAdventure,
+  retryPendingBattleSettlement,
+  settleAuthorizedBattleResult,
 } from './progression/equipmentFarming';
+import type { BattleSettlementOutcome } from './progression/equipmentFarming';
+import { DEFAULT_SAVE_SLOT_ID } from './combatState';
+import type { BattleResultSnapshot } from './combatState';
 import { BURNING_CHURCH_STAGE } from './battleData';
 import {
   RIDER_SAVE_STORAGE_KEY,
@@ -1450,6 +1453,8 @@ export default function App() {
       if (transitionLockRef.current || screen === 'battle') {
         return;
       }
+      lastBattleResultSnapshotRef.current = null;
+      setLastBattleSettlement(null);
       setActiveBattleSnapshot(snapshot);
       setPreviousScreen('team');
       hasNavigatedRef.current = true;
@@ -1462,19 +1467,25 @@ export default function App() {
     if (transitionLockRef.current || screen === 'battle') {
       return;
     }
+    lastBattleResultSnapshotRef.current = null;
+    setLastBattleSettlement(null);
     setActiveBattleSnapshot(null);
     setPreviousScreen(screen);
     setScreen('battle');
   }, [screen]);
 
-  const settledBattleSessionIdsRef = useRef<Set<string>>(new Set());
   const inventoryRef = useRef<PlayerInventoryState>(inventory);
   inventoryRef.current = inventory;
+  const lastBattleResultSnapshotRef = useRef<BattleResultSnapshot | null>(null);
+  const [lastBattleSettlement, setLastBattleSettlement] =
+    useState<BattleSettlementOutcome | null>(null);
 
   const handleCloseBattlePreview = useCallback(() => {
     if (transitionLockRef.current) {
       return;
     }
+    lastBattleResultSnapshotRef.current = null;
+    setLastBattleSettlement(null);
     setActiveBattleSnapshot(null);
     setScreen(previousScreen === 'battle' ? 'home' : previousScreen);
   }, [previousScreen]);
@@ -1483,65 +1494,90 @@ export default function App() {
     if (transitionLockRef.current) {
       return;
     }
+    lastBattleResultSnapshotRef.current = null;
+    setLastBattleSettlement(null);
     setActiveBattleSnapshot(null);
     setScreen('home');
   }, []);
 
   const handleBattleOutcome = useCallback(
-    (result: {
-      outcome: 'victory' | 'defeat' | 'draw';
-      sessionId: string;
-      stageId: string;
-    }): string | null => {
-      if (settledBattleSessionIdsRef.current.has(result.sessionId)) {
-        return null;
-      }
-      settledBattleSessionIdsRef.current.add(result.sessionId);
+    (resultSnapshot: BattleResultSnapshot): BattleSettlementOutcome => {
+      lastBattleResultSnapshotRef.current = resultSnapshot;
+      const baseRoster = persistedRosterRef.current ?? roster;
+      const settlement = settleAuthorizedBattleResult({
+        resultSnapshot,
+        inventory: inventoryRef.current,
+        roster: baseRoster,
+        saveSlotId: DEFAULT_SAVE_SLOT_ID,
+      });
 
-      if (result.outcome !== 'victory') {
-        return null;
-      }
-
-      if (!activeBattleSnapshot) {
-        return 'Prototype battle complete (no rewards applied)';
-      }
-
-      if (result.stageId === BURNING_CHURCH_STAGE.stageId) {
-        let curInv = inventoryRef.current;
-        let newlyUnlockedCount = 0;
-
-        for (const dungeonId of RESOURCE_DUNGEON_ORDER) {
-          const prevUnlocked =
-            curInv.equipmentFarmingState?.progressByDungeon?.[dungeonId]?.unlockedDifficulties ??
-            [];
-          const alreadyUnlocked = prevUnlocked.includes('EASY');
-          const res = unlockDungeonEasyFromAdventure(curInv, dungeonId);
-          if (!res.ok) {
-            if (newlyUnlockedCount > 0) {
-              inventoryRef.current = curInv;
-              setInventory(curInv);
-            }
-            return 'Stage cleared, but failed to save Resource Dungeon unlock progress.';
-          }
-          if (!alreadyUnlocked) {
-            newlyUnlockedCount += 1;
-          }
-          curInv = res.inventory;
+      if (settlement.ok) {
+        if (settlement.inventory !== inventoryRef.current) {
+          inventoryRef.current = settlement.inventory;
+          setInventory(settlement.inventory);
         }
-
-        if (newlyUnlockedCount > 0) {
-          inventoryRef.current = curInv;
-          setInventory(curInv);
-          return `Resource Dungeons (EASY) Unlocked (${newlyUnlockedCount}) · Stage 1-1 Gold/EXP drop table not yet configured.`;
+        if (settlement.roster !== baseRoster) {
+          persistedRosterRef.current = settlement.roster;
+          setRoster(settlement.roster);
         }
-
-        return 'Stage 1-1 Cleared · Resource Dungeons (EASY) already unlocked (Gold/EXP drop table not yet configured).';
       }
 
-      return null;
+      setLastBattleSettlement(settlement);
+      return settlement;
     },
-    [activeBattleSnapshot]
+    [roster]
   );
+
+  const handleRetryBattleSettlement = useCallback(() => {
+    const snapshot = lastBattleResultSnapshotRef.current;
+    if (!snapshot) {
+      return;
+    }
+    const baseRoster = persistedRosterRef.current ?? roster;
+    const settlement = retryPendingBattleSettlement({
+      resultSnapshot: snapshot,
+      inventory: inventoryRef.current,
+      roster: baseRoster,
+      saveSlotId: DEFAULT_SAVE_SLOT_ID,
+    });
+
+    if (settlement.ok) {
+      if (settlement.inventory !== inventoryRef.current) {
+        inventoryRef.current = settlement.inventory;
+        setInventory(settlement.inventory);
+      }
+      if (settlement.roster !== baseRoster) {
+        persistedRosterRef.current = settlement.roster;
+        setRoster(settlement.roster);
+      }
+    }
+
+    setLastBattleSettlement(settlement);
+  }, [roster]);
+
+  const handleNextStageFromBattle = useCallback(() => {
+    if (transitionLockRef.current) {
+      return;
+    }
+    const dest = lastBattleSettlement?.nextDestination;
+    if (!dest || !lastBattleSettlement?.ok) {
+      return;
+    }
+    lastBattleResultSnapshotRef.current = null;
+    setLastBattleSettlement(null);
+    setActiveBattleSnapshot(null);
+    if (dest.kind === 'dungeons') {
+      setPreviousScreen('home');
+      hasNavigatedRef.current = true;
+      setScreen('dungeons');
+    } else if (dest.kind === 'team') {
+      teamReturnScreenRef.current = 'home';
+      setTeamMode('prebattle');
+      setPreviousScreen('home');
+      hasNavigatedRef.current = true;
+      setScreen('team');
+    }
+  }, [lastBattleSettlement]);
 
   const handleReturnToTitle = useCallback(() => {
     if (transitionLockRef.current || screen === 'title') {
@@ -2279,9 +2315,12 @@ export default function App() {
         <BattleScreen
           battleSnapshot={activeBattleSnapshot}
           roster={roster}
+          settlementState={lastBattleSettlement}
           onExit={handleCloseBattlePreview}
           onReturnToLobby={handleReturnToLobbyFromBattle}
           onBattleOutcome={handleBattleOutcome}
+          onRetrySave={handleRetryBattleSettlement}
+          onNextStage={handleNextStageFromBattle}
         />
       ) : screen === 'modes' ? (
         <GameModeScreen

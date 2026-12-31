@@ -21,8 +21,13 @@
  * within one tab/origin, and do NOT prevent external manipulation or multi-tab races.
  */
 
-import { RIDER_BY_ID } from '../riderDatabase';
-import type { PlayerRosterSaveData } from '../riderDatabase';
+import { RIDER_BY_ID, savePlayerRoster } from '../riderDatabase';
+import type { PlayerRosterSaveData, RosterSaveResult } from '../riderDatabase';
+import type { BattleResultSnapshot } from '../combatState';
+import { getStageRewardTable, resolveNextStageDestination } from '../battleData';
+import type { BattleStageNextDestination, BattleStageRewardTable } from '../battleData';
+import { PROGRESSION_CONFIG } from './progressionConfig';
+import { getRiderProgressionSnapshot, grantBattleExp } from './progressionEngine';
 import {
   STANDARD_EQUIPMENT_SLOTS,
   generateInitialSubStats,
@@ -50,11 +55,20 @@ import type {
 import { canAcquireStandardEquipment } from './equipmentManagement';
 import {
   ENHANCEMENT_FORGE_DUNGEON_ID,
+  MAX_BATTLE_REWARD_RECEIPTS,
   MAX_DUNGEON_REWARD_RECEIPTS,
   getInventoryItemCount,
   savePlayerInventory,
 } from './itemDatabase';
-import type { InventorySaveResult, PlayerInventoryState } from './itemDatabase';
+import type {
+  BattleCharacterProgressionReceipt,
+  BattleItemGrantRecord,
+  BattleRewardReceipt,
+  BattleSettlementStatus,
+  InventorySaveResult,
+  PendingBattleRewardSettlement,
+  PlayerInventoryState,
+} from './itemDatabase';
 
 // =============================================================================
 // 1. CENTRALIZED IMMUTABLE DUNGEON & DIFFICULTY REGISTRIES
@@ -1318,4 +1332,606 @@ export function getDungeonCatalogMetadata(
       masterPityThreshold: MASTER_PITY_THRESHOLD,
     };
   });
+}
+
+// =============================================================================
+// 9. PHASE 04.8-B / 04.8-C / 04.8-E: AUTHORITATIVE BATTLE RESULT SETTLEMENT
+// =============================================================================
+
+export interface BattleSettlementOutcome {
+  readonly ok: boolean;
+  readonly settlementStatus: BattleSettlementStatus;
+  readonly replayed: boolean;
+  readonly rewardEligible: boolean;
+  readonly receipt: BattleRewardReceipt | null;
+  readonly inventory: PlayerInventoryState;
+  readonly roster: PlayerRosterSaveData;
+  readonly nextDestination: BattleStageNextDestination | null;
+  readonly message: string;
+  readonly error?: string;
+}
+
+export interface SettleBattleResultParams {
+  readonly resultSnapshot: BattleResultSnapshot;
+  readonly inventory: PlayerInventoryState;
+  readonly roster: PlayerRosterSaveData;
+  readonly saveSlotId?: string;
+  readonly stageTableOverride?: BattleStageRewardTable | null;
+  readonly now?: number;
+  readonly persistInventoryFn?: (next: PlayerInventoryState) => InventorySaveResult;
+  readonly persistRosterFn?: (next: PlayerRosterSaveData) => RosterSaveResult;
+}
+
+function boundedBattleReceipts(
+  existing: Readonly<Record<string, BattleRewardReceipt>> | undefined,
+  receipt: BattleRewardReceipt
+): Record<string, BattleRewardReceipt> {
+  const next: Record<string, BattleRewardReceipt> = {
+    ...(existing ?? {}),
+    [receipt.attemptId]: receipt,
+  };
+  const entries = Object.entries(next);
+  if (entries.length <= MAX_BATTLE_REWARD_RECEIPTS) {
+    return next;
+  }
+  const trimmed: Record<string, BattleRewardReceipt> = {};
+  for (const [k, v] of entries.slice(-MAX_BATTLE_REWARD_RECEIPTS)) {
+    trimmed[k] = v;
+  }
+  return trimmed;
+}
+
+export function countUnlockedResourceDungeonsEasy(
+  inventory: Pick<PlayerInventoryState, 'equipmentFarmingState'>
+): number {
+  const state = getFarmingState(inventory);
+  let count = 0;
+  for (const dungeonId of RESOURCE_DUNGEON_ORDER) {
+    if (state.progressByDungeon[dungeonId]?.unlockedDifficulties.includes('EASY')) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function buildSettlementSummaryMessage(
+  receipt: BattleRewardReceipt,
+  replayed: boolean
+): string {
+  if (receipt.outcome === 'defeat') {
+    return receipt.goldGranted > 0 || receipt.expGranted > 0
+      ? 'Defeat rewards settled.'
+      : 'No player progress or currency was deducted.';
+  }
+  if (receipt.outcome === 'draw') {
+    return receipt.goldGranted > 0 || receipt.expGranted > 0
+      ? 'Draw rewards settled.'
+      : 'Draw — no player progress or currency was deducted.';
+  }
+  if (receipt.outcome === 'abandoned') {
+    return 'Battle abandoned — no rewards granted.';
+  }
+
+  const parts: string[] = [];
+  if (receipt.dungeonUnlocksGranted.length > 0) {
+    parts.push(`Resource Dungeons (EASY) Unlocked (${receipt.dungeonUnlocksGranted.length})`);
+  }
+  if (receipt.goldGranted > 0) {
+    parts.push(`+${receipt.goldGranted.toLocaleString()} Gold`);
+  }
+  if (receipt.expGranted > 0) {
+    parts.push(`+${receipt.expGranted.toLocaleString()} EXP`);
+  }
+  if (receipt.itemsGranted.length > 0) {
+    const totalQty = receipt.itemsGranted.reduce((sum, i) => sum + i.quantity, 0);
+    parts.push(`+${totalQty} Item${totalQty === 1 ? '' : 's'}`);
+  }
+  if (receipt.rewardConfigStatus === 'unconfigured') {
+    parts.push(
+      receipt.isFirstClear
+        ? 'Stage 1-1 Gold/EXP drop table not yet configured.'
+        : 'Repeat clear saved (Gold/EXP drop table not yet configured).'
+    );
+  } else if (parts.length === 0) {
+    parts.push(replayed ? 'Settlement already saved.' : 'Stage cleared and saved.');
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Single authoritative, idempotent Adventure battle reward settlement pathway.
+ *
+ * Exact lifecycle:
+ *   FINAL RESULT -> VALIDATE ATTEMPT -> CHECK EXISTING RECEIPT ->
+ *   CALCULATE REWARD PAYLOAD -> VALIDATE SAVE MUTATIONS ->
+ *   COMMIT -> STORE RECEIPT -> PUBLISH SETTLEMENT RESULT
+ *
+ * Persistence note: Client-side `localStorage` is atomic per single key within
+ * one tab/origin. All Adventure unlocks, cleared stages, currencies, items, and
+ * receipts commit inside ONE single `prh_inventory_v1` write; when EXP also
+ * modifies `prh_roster_v1`, we attempt rollback of `roster` if `inventory` save
+ * fails, though cross-key crash atomicity is not natively supported by localStorage.
+ */
+export function settleAuthorizedBattleResult(
+  params: SettleBattleResultParams
+): BattleSettlementOutcome {
+  const { resultSnapshot, inventory, roster } = params;
+  const persistInventoryFn = params.persistInventoryFn ?? savePlayerInventory;
+  const persistRosterFn = params.persistRosterFn ?? savePlayerRoster;
+  const now =
+    typeof params.now === 'number' && Number.isFinite(params.now) ? params.now : Date.now();
+  const expectedSlotId = params.saveSlotId ?? resultSnapshot?.saveSlotId ?? 'slot_1';
+
+  // 1. Validate snapshot & attempt identity
+  if (!resultSnapshot || typeof resultSnapshot.attemptId !== 'string' || !resultSnapshot.attemptId.trim()) {
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: 'Invalid battle result snapshot — settlement rejected.',
+      error: 'INVALID_ATTEMPT_ID',
+    };
+  }
+
+  if (resultSnapshot.saveSlotId !== expectedSlotId) {
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: 'Battle result save slot mismatch — settlement rejected.',
+      error: 'SAVE_SLOT_MISMATCH',
+    };
+  }
+
+  // Prototype / dev fixture battles never grant production rewards or receipts
+  if (resultSnapshot.isDevFixtureSession) {
+    return {
+      ok: true,
+      settlementStatus: 'SAVED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: 'Prototype battle complete (no rewards applied).',
+    };
+  }
+
+  const attemptId = resultSnapshot.attemptId.trim();
+
+  // 2. Check existing persistent receipt BEFORE calculating any mutations
+  const existingReceipt = inventory.battleRewardReceipts?.[attemptId];
+  if (existingReceipt) {
+    return {
+      ok: true,
+      settlementStatus: 'SAVED',
+      replayed: true,
+      rewardEligible: existingReceipt.outcome === 'victory',
+      receipt: existingReceipt,
+      inventory,
+      roster,
+      nextDestination: resolveNextStageDestination(
+        existingReceipt.stageId,
+        countUnlockedResourceDungeonsEasy(inventory)
+      ),
+      message: buildSettlementSummaryMessage(existingReceipt, true),
+    };
+  }
+
+  // 3. Abandoned battles never grant rewards or overwrite progression
+  if (resultSnapshot.outcome === 'abandoned') {
+    return {
+      ok: true,
+      settlementStatus: 'SAVED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: 'Battle abandoned — no rewards or progression deducted.',
+    };
+  }
+
+  // 4. Resolve stage reward table strictly from existing definitions
+  const table =
+    params.stageTableOverride !== undefined
+      ? params.stageTableOverride
+      : getStageRewardTable(resultSnapshot.stageId);
+
+  if (!table) {
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: `Stage reward rules for "${resultSnapshot.stageId}" are not configured.`,
+      error: 'MISSING_STAGE_REWARD_TABLE',
+    };
+  }
+
+  // 5. Outcome-based reward eligibility
+  const grantTableRewards =
+    resultSnapshot.outcome === 'victory'
+      ? true
+      : resultSnapshot.outcome === 'defeat'
+        ? table.defeatRewardsAllowed
+        : table.drawRewardsAllowed;
+
+  if (resultSnapshot.outcome !== 'victory' && !grantTableRewards) {
+    return {
+      ok: true,
+      settlementStatus: 'SAVED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message:
+        resultSnapshot.outcome === 'defeat'
+          ? 'No player progress or currency was deducted.'
+          : 'Draw — no player progress or currency was deducted.',
+    };
+  }
+
+  // Validate reward values before building mutations (reject negative or non-integer config)
+  if (
+    !Number.isSafeInteger(table.goldReward) ||
+    table.goldReward < 0 ||
+    !Number.isSafeInteger(table.characterExpReward) ||
+    table.characterExpReward < 0
+  ) {
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: false,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: null,
+      message: 'Stage reward definition contains invalid values — settlement aborted.',
+      error: 'INVALID_REWARD_DEFINITION',
+    };
+  }
+  for (const itemEntry of table.items) {
+    if (!itemEntry.itemId || !Number.isSafeInteger(itemEntry.quantity) || itemEntry.quantity < 0) {
+      return {
+        ok: false,
+        settlementStatus: 'SAVE_FAILED',
+        replayed: false,
+        rewardEligible: false,
+        receipt: null,
+        inventory,
+        roster,
+        nextDestination: null,
+        message: 'Stage item reward definition is invalid — settlement aborted.',
+        error: 'INVALID_ITEM_REWARD_DEFINITION',
+      };
+    }
+  }
+
+  const prevClearedStages = Array.isArray(inventory.clearedStageIds)
+    ? inventory.clearedStageIds
+    : [];
+  const isVictory = resultSnapshot.outcome === 'victory';
+  const isFirstClear = isVictory && !prevClearedStages.includes(resultSnapshot.stageId);
+
+  // 6. Compute single atomic inventory mutation (unlocks + gold + items + clearedStageIds)
+  let nextInventory: PlayerInventoryState = inventory;
+  let nextRoster: PlayerRosterSaveData = roster;
+  const dungeonUnlocksGranted: string[] = [];
+
+  if (isVictory && table.firstClearUnlocksResourceDungeonsEasy) {
+    const farming = getFarmingState(nextInventory);
+    const nextProgress = { ...farming.progressByDungeon };
+    for (const dungeonId of RESOURCE_DUNGEON_ORDER) {
+      const cur = nextProgress[dungeonId] ?? {
+        unlockedDifficulties: [],
+        clearedDifficulties: [],
+      };
+      if (!cur.unlockedDifficulties.includes('EASY')) {
+        nextProgress[dungeonId] = {
+          unlockedDifficulties: ['EASY', ...cur.unlockedDifficulties],
+          clearedDifficulties: [...cur.clearedDifficulties],
+        };
+        dungeonUnlocksGranted.push(dungeonId);
+      }
+    }
+    if (dungeonUnlocksGranted.length > 0) {
+      nextInventory = {
+        ...nextInventory,
+        equipmentFarmingState: {
+          ...farming,
+          progressByDungeon: nextProgress,
+        },
+      };
+    }
+  }
+
+  // Apply Gold & explicitly defined items
+  const goldGranted = grantTableRewards ? table.goldReward : 0;
+  const itemsGranted: BattleItemGrantRecord[] = [];
+  if (grantTableRewards && table.items.length > 0) {
+    const nextItems = { ...nextInventory.items };
+    for (const itemEntry of table.items) {
+      if (itemEntry.quantity > 0) {
+        nextItems[itemEntry.itemId] =
+          getInventoryItemCount(nextInventory, itemEntry.itemId) + itemEntry.quantity;
+        itemsGranted.push({ itemId: itemEntry.itemId, quantity: itemEntry.quantity });
+      }
+    }
+    nextInventory = {
+      ...nextInventory,
+      items: nextItems,
+    };
+  }
+  if (goldGranted > 0) {
+    nextInventory = {
+      ...nextInventory,
+      gold: nextInventory.gold + goldGranted,
+    };
+  }
+
+  // 7. Apply Character EXP via EXISTING grantBattleExp (no replacement formula!)
+  let expGranted = 0;
+  const characterProgressions: BattleCharacterProgressionReceipt[] = [];
+  let rosterModified = false;
+
+  if (grantTableRewards && table.characterExpReward > 0) {
+    const playerParticipants = resultSnapshot.participants.filter((p) => p.side === 'player');
+    const participantRiderIds = playerParticipants.map((p) => p.riderId);
+
+    // Snapshot pre-grant progression values per participant
+    const preSnapByRider = new Map<
+      string,
+      { level: number; currentExp: number; displayName: string }
+    >();
+    for (const p of playerParticipants) {
+      const rec = roster.ownedRiders[p.riderId];
+      if (rec && rec.ownershipStatus === 'OWNED') {
+        const snap = getRiderProgressionSnapshot(rec);
+        preSnapByRider.set(p.riderId, {
+          level: snap.level,
+          currentExp: snap.currentExp,
+          displayName: p.displayName,
+        });
+      }
+    }
+
+    const expRes = grantBattleExp(nextRoster, nextInventory, {
+      battleSessionId: attemptId,
+      isDebugSession: resultSnapshot.isDevFixtureSession,
+      participantRiderIds,
+      expAmount: table.characterExpReward,
+    });
+
+    if (!expRes.ok) {
+      return {
+        ok: false,
+        settlementStatus: 'SAVE_FAILED',
+        replayed: false,
+        rewardEligible: true,
+        receipt: null,
+        inventory,
+        roster,
+        nextDestination: resolveNextStageDestination(
+          resultSnapshot.stageId,
+          countUnlockedResourceDungeonsEasy(inventory)
+        ),
+        message: expRes.error ?? 'Failed to calculate Battle EXP progression.',
+        error: expRes.error ?? 'BATTLE_EXP_FAILED',
+      };
+    }
+
+    nextRoster = expRes.nextRoster;
+    nextInventory = expRes.nextInventory;
+    expGranted = table.characterExpReward;
+    rosterModified = true;
+
+    for (const outcome of expRes.outcomes) {
+      if (outcome.skippedUnowned) continue;
+      const pre = preSnapByRider.get(outcome.riderId);
+      const afterRec = nextRoster.ownedRiders[outcome.riderId];
+      const afterSnap = afterRec ? getRiderProgressionSnapshot(afterRec) : null;
+      const newLevel = afterSnap?.level ?? outcome.endLevel;
+      characterProgressions.push({
+        riderId: outcome.riderId,
+        displayName: pre?.displayName ?? RIDER_BY_ID[outcome.riderId]?.name ?? outcome.riderId,
+        previousLevel: outcome.startLevel,
+        previousExp: pre?.currentExp ?? 0,
+        grantedExp: outcome.appliedExp,
+        newLevel,
+        remainingExp: afterSnap?.currentExp ?? 0,
+        addedPendingBattleExp: outcome.addedPendingBattleExp,
+        discardedAtMaxLevel: outcome.discardedAtMaxLevel,
+        atMaxLevel: newLevel >= PROGRESSION_CONFIG.maxLevel,
+        leveledUp: newLevel > outcome.startLevel,
+      });
+    }
+  }
+
+  // Record stage completion for authoritative first-clear tracking
+  const nextClearedStages =
+    isVictory && !prevClearedStages.includes(resultSnapshot.stageId)
+      ? [...prevClearedStages, resultSnapshot.stageId]
+      : [...prevClearedStages];
+
+  const receipt: BattleRewardReceipt = {
+    attemptId,
+    sessionId: resultSnapshot.sessionId,
+    saveSlotId: expectedSlotId,
+    stageId: resultSnapshot.stageId,
+    stageCode: resultSnapshot.stageCode,
+    stageName: resultSnapshot.stageName,
+    outcome: resultSnapshot.outcome,
+    isFirstClear,
+    rewardConfigStatus: table.rewardsConfigured ? 'configured' : 'unconfigured',
+    goldGranted,
+    expGranted,
+    itemsGranted,
+    dungeonUnlocksGranted,
+    characterProgressions,
+    clearedStageRecorded: isVictory,
+    settlementStatus: 'SAVED',
+    settledAt: now,
+  };
+
+  nextInventory = {
+    ...nextInventory,
+    clearedStageIds: nextClearedStages,
+    battleRewardReceipts: boundedBattleReceipts(inventory.battleRewardReceipts, receipt),
+    pendingBattleSettlement:
+      inventory.pendingBattleSettlement?.attemptId === attemptId
+        ? null
+        : (inventory.pendingBattleSettlement ?? null),
+  };
+
+  // 8. Commit safely with rollback on failure
+  if (rosterModified) {
+    let rosterSave: RosterSaveResult;
+    try {
+      rosterSave = persistRosterFn(nextRoster);
+    } catch (err) {
+      return {
+        ok: false,
+        settlementStatus: 'SAVE_FAILED',
+        replayed: false,
+        rewardEligible: true,
+        receipt: null,
+        inventory,
+        roster,
+        nextDestination: resolveNextStageDestination(
+          resultSnapshot.stageId,
+          countUnlockedResourceDungeonsEasy(inventory)
+        ),
+        message: 'Failed to save Rider EXP progression. Tap Retry Save to try again.',
+        error: err instanceof Error ? err.message : 'ROSTER_SAVE_FAILED',
+      };
+    }
+    if (!rosterSave.ok) {
+      return {
+        ok: false,
+        settlementStatus: 'SAVE_FAILED',
+        replayed: false,
+        rewardEligible: true,
+        receipt: null,
+        inventory,
+        roster,
+        nextDestination: resolveNextStageDestination(
+          resultSnapshot.stageId,
+          countUnlockedResourceDungeonsEasy(inventory)
+        ),
+        message: rosterSave.error ?? 'Failed to save Rider EXP progression.',
+        error: rosterSave.error ?? 'ROSTER_SAVE_FAILED',
+      };
+    }
+  }
+
+  let invSave: InventorySaveResult;
+  try {
+    invSave = persistInventoryFn(nextInventory);
+  } catch (err) {
+    if (rosterModified) {
+      try {
+        persistRosterFn(roster);
+      } catch {
+        // Best-effort rollback only; localStorage cannot guarantee multi-key crash atomicity.
+      }
+    }
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: true,
+      receipt: null,
+      inventory,
+      roster,
+      nextDestination: resolveNextStageDestination(
+        resultSnapshot.stageId,
+        countUnlockedResourceDungeonsEasy(inventory)
+      ),
+      message: 'Failed to save battle rewards. No success recorded — please Retry Save.',
+      error: err instanceof Error ? err.message : 'INVENTORY_SAVE_FAILED',
+    };
+  }
+
+  if (!invSave.ok) {
+    if (rosterModified) {
+      try {
+        persistRosterFn(roster);
+      } catch {
+        // Best-effort rollback only; localStorage cannot guarantee multi-key crash atomicity.
+      }
+    }
+    const pendingMarker: PendingBattleRewardSettlement = {
+      attemptId,
+      sessionId: resultSnapshot.sessionId,
+      saveSlotId: expectedSlotId,
+      stageId: resultSnapshot.stageId,
+      outcome: resultSnapshot.outcome,
+      createdAt: now,
+      lastError: invSave.error ?? 'Failed to save battle rewards.',
+    };
+    return {
+      ok: false,
+      settlementStatus: 'SAVE_FAILED',
+      replayed: false,
+      rewardEligible: true,
+      receipt: null,
+      inventory: {
+        ...inventory,
+        pendingBattleSettlement: pendingMarker,
+      },
+      roster,
+      nextDestination: resolveNextStageDestination(
+        resultSnapshot.stageId,
+        countUnlockedResourceDungeonsEasy(inventory)
+      ),
+      message: invSave.error ?? 'Failed to save battle rewards. Please Retry Save.',
+      error: invSave.error ?? 'INVENTORY_SAVE_FAILED',
+    };
+  }
+
+  // 9. Publish confirmed saved result
+  return {
+    ok: true,
+    settlementStatus: 'SAVED',
+    replayed: false,
+    rewardEligible: true,
+    receipt,
+    inventory: nextInventory,
+    roster: nextRoster,
+    nextDestination: resolveNextStageDestination(
+      resultSnapshot.stageId,
+      countUnlockedResourceDungeonsEasy(nextInventory)
+    ),
+    message: buildSettlementSummaryMessage(receipt, false),
+  };
+}
+
+/**
+ * Safely retries a failed battle settlement after rechecking existing receipts
+ * and persisted state. Never double-grants rewards or skips receipt validation.
+ */
+export function retryPendingBattleSettlement(
+  params: SettleBattleResultParams
+): BattleSettlementOutcome {
+  return settleAuthorizedBattleResult(params);
 }

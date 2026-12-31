@@ -40,6 +40,7 @@ import {
 import type {
   ActiveCombatAction,
   ActiveSkillHitStep,
+  BattleControlMode,
   CombatEventRecord,
   CombatEventType,
   CombatSession,
@@ -1550,6 +1551,9 @@ export interface BattleHudSnapshot {
   readonly isInteractionEnabled: boolean;
   readonly isPaused: boolean;
   readonly battleSpeed: 1 | 2;
+  /** Phase 04.7-D authoritative control mode from CombatSession. */
+  readonly battleControlMode: BattleControlMode;
+  readonly isAutoBattleEnabled: boolean;
   readonly livingAlliesCount: number;
   readonly totalAlliesCount: number;
   readonly livingEnemiesCount: number;
@@ -1794,11 +1798,16 @@ export function selectBattleHudSnapshot(session: CombatSession): BattleHudSnapsh
     ? getCombatUnitById(session, session.activeAction.actorBattleUnitId)
     : null;
 
+  const battleControlMode: BattleControlMode =
+    session.battleControlMode === 'AUTO' ? 'AUTO' : 'MANUAL';
+  const isAutoBattleEnabled = battleControlMode === 'AUTO';
+
   const skillStatesByUnitSlot: Record<string, LiveSkillSlotHudSnapshot> = {};
   const sigParts: string[] = [
     session.sessionId,
     battleStateLabel,
     String(session.battleSpeed),
+    battleControlMode,
     `${livingAlliesCount}/${session.playerUnits.length}`,
     `${livingEnemiesCount}/${session.enemyUnits.length}`,
     session.activeAction?.actionId ?? '',
@@ -1828,6 +1837,8 @@ export function selectBattleHudSnapshot(session: CombatSession): BattleHudSnapsh
     isInteractionEnabled,
     isPaused: session.isPaused,
     battleSpeed: session.battleSpeed,
+    battleControlMode,
+    isAutoBattleEnabled,
     livingAlliesCount,
     totalAlliesCount: session.playerUnits.length,
     livingEnemiesCount,

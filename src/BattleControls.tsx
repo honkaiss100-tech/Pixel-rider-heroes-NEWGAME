@@ -181,26 +181,41 @@ export const BattleTopHUD = memo(function BattleTopHUD({
 });
 
 // =============================================================================
-// BOTTOM-LEFT UTILITY CONTROLS (AUTO ON/OFF & SPEED x1/x2 — UI STATE ONLY)
+// BOTTOM-LEFT UTILITY CONTROLS (AUTHORITATIVE AUTO ON/OFF & SPEED x1/x2)
 // =============================================================================
 
 export interface AutoBattleControlProps {
   enabled: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }
 
 export const AutoBattleControl = memo(function AutoBattleControl({
   enabled,
+  disabled = false,
   onToggle,
-}: BattleControlToggleCompat) {
+}: AutoBattleControlProps) {
+  const mode = enabled ? 'AUTO' : 'MANUAL';
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onToggle}
       aria-pressed={enabled}
-      aria-label={`Auto battle ${enabled ? 'ON' : 'OFF'} (Basic Attacks are always automatic)`}
-      title="AUTO controls future special-skill selection. Basic Attacks are always automatic."
-      className={`battle-util-btn ${enabled ? 'battle-util-btn-active' : ''}`}
+      aria-label={
+        enabled
+          ? 'Auto battle ON — Intelligent automated control active (manual reservations take priority)'
+          : 'Auto battle OFF — Manual control mode (basic attacks remain automatic)'
+      }
+      title={
+        disabled
+          ? 'Auto battle unavailable after battle end'
+          : enabled
+            ? 'AUTO ON: Intelligent skill selection active. Manual reservations always take priority.'
+            : 'AUTO OFF: Manual control mode. Reserve Active/Ultimate skills manually; Basic Attacks are automatic.'
+      }
+      data-control-mode={mode}
+      className={`battle-util-btn battle-auto-btn ${enabled ? 'battle-util-btn-active' : ''}`}
     >
       <span className="battle-util-dot" aria-hidden="true" />
       <span className="font-pixel battle-util-label">
@@ -209,11 +224,6 @@ export const AutoBattleControl = memo(function AutoBattleControl({
     </button>
   );
 });
-
-interface BattleControlToggleCompat {
-  enabled: boolean;
-  onToggle: () => void;
-}
 
 export interface BattleSpeedControlProps {
   speed: BattleSpeedMode;
@@ -1159,11 +1169,48 @@ export const BattleOpeningBanner = memo(function BattleOpeningBanner() {
 });
 
 // =============================================================================
-// PHASE 04.3.3 — MINIMAL TERMINAL OUTCOME INDICATOR (NO RESULT SCREEN / REWARDS)
+// PHASE 04.8-D — PREMIUM PIXEL BATTLE RESULT SCREEN (VICTORY / DEFEAT / DRAW / ABANDONED)
 // =============================================================================
 
+export interface BattleResultDetailsData {
+  readonly totalDamageDealt: number;
+  readonly totalActualHpLossDealt: number;
+  readonly totalDamageTaken: number;
+  readonly totalHealingPerformed: number;
+  readonly totalShieldApplied: number;
+  readonly totalShieldAbsorbed: number;
+  readonly skillsCommitted: number;
+  readonly criticalHits: number;
+  readonly enemiesDefeated: number;
+  readonly totalEnemies: number;
+  readonly survivingAllies: number;
+  readonly totalAllies: number;
+  readonly perUnit: readonly {
+    readonly battleUnitId: string;
+    readonly displayName: string;
+    readonly side: 'player' | 'enemy';
+    readonly damageDealt: number;
+    readonly healingPerformed: number;
+    readonly shieldsApplied: number;
+    readonly criticalHits: number;
+    readonly skillsCommitted: number;
+  }[];
+}
+
+export interface BattleResultProgressionRow {
+  readonly riderId: string;
+  readonly displayName: string;
+  readonly previousLevel: number;
+  readonly newLevel: number;
+  readonly grantedExp: number;
+  readonly remainingExp: number;
+  readonly addedPendingBattleExp: number;
+  readonly atMaxLevel: boolean;
+  readonly leveledUp: boolean;
+}
+
 export interface BattleOutcomeIndicatorProps {
-  outcome: 'victory' | 'defeat' | 'draw';
+  outcome: 'victory' | 'defeat' | 'draw' | 'abandoned';
   stageCode?: string;
   stageName?: string;
   durationSeconds?: number;
@@ -1171,6 +1218,20 @@ export interface BattleOutcomeIndicatorProps {
   survivingAllies?: number;
   totalAllies?: number;
   resultNotice?: string | null;
+  settlementStatus?: 'PENDING' | 'PROCESSING' | 'SAVED' | 'SAVE_FAILED';
+  settlementError?: string | null;
+  isFirstClear?: boolean | null;
+  rewardConfigStatus?: 'configured' | 'unconfigured' | null;
+  goldGranted?: number;
+  expGranted?: number;
+  itemsGranted?: readonly { readonly itemId: string; readonly quantity: number }[];
+  dungeonUnlocksCount?: number;
+  characterProgressions?: readonly BattleResultProgressionRow[];
+  controlModeLabel?: 'MANUAL' | 'AUTO';
+  nextDestinationLabel?: string | null;
+  battleDetails?: BattleResultDetailsData | null;
+  onRetrySave?: () => void;
+  onNextStage?: () => void;
   onRestart: () => void;
   onExit: () => void;
   onReturnToLobby?: () => void;
@@ -1185,37 +1246,105 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
   survivingAllies,
   totalAllies,
   resultNotice,
+  settlementStatus = 'SAVED',
+  settlementError,
+  isFirstClear = null,
+  rewardConfigStatus = null,
+  goldGranted = 0,
+  expGranted = 0,
+  itemsGranted = [],
+  dungeonUnlocksCount = 0,
+  characterProgressions = [],
+  controlModeLabel,
+  nextDestinationLabel = null,
+  battleDetails = null,
+  onRetrySave,
+  onNextStage,
   onRestart,
   onExit,
   onReturnToLobby,
 }: BattleOutcomeIndicatorProps) {
+  const [activeTab, setActiveTab] = useState<'summary' | 'details'>('summary');
+
   const label =
     outcome === 'victory'
       ? 'VICTORY'
       : outcome === 'defeat'
         ? 'DEFEAT'
-        : 'DRAW';
+        : outcome === 'abandoned'
+          ? 'ABANDONED'
+          : 'DRAW';
+
+  const isSaveFailed = settlementStatus === 'SAVE_FAILED';
+  const isSettling = settlementStatus === 'PENDING' || settlementStatus === 'PROCESSING';
+  const navBlocked = isSaveFailed || isSettling;
+
+  const settlementBadgeText =
+    settlementStatus === 'SAVED'
+      ? 'SAVED'
+      : settlementStatus === 'PROCESSING'
+        ? 'SAVING...'
+        : settlementStatus === 'PENDING'
+          ? 'PENDING'
+          : 'SAVE FAILED';
+
+  const hasConcreteRewards =
+    goldGranted > 0 || expGranted > 0 || itemsGranted.length > 0 || dungeonUnlocksCount > 0;
 
   return (
     <div
-      className="battle-outcome-overlay"
+      className={`battle-outcome-overlay is-${outcome}`}
       style={{ zIndex: BATTLE_LAYER_Z_INDEX.floatingHud + 4 }}
-      role="status"
-      aria-live="polite"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${label} battle result`}
       data-battle-outcome={outcome}
+      data-settlement-status={settlementStatus}
     >
       <div className={`battle-outcome-card is-${outcome}`}>
-        {(stageCode || stageName) && (
-          <div className="mb-1 text-[10px] font-semibold tracking-wider text-[#9299A6]">
-            {[stageCode, stageName].filter(Boolean).join(' · ')}
+        {/* Restrained golden pixel particles on Victory only */}
+        {outcome === 'victory' && (
+          <div className="battle-outcome-particles" aria-hidden="true">
+            <span className="battle-outcome-spark s1" />
+            <span className="battle-outcome-spark s2" />
+            <span className="battle-outcome-spark s3" />
+            <span className="battle-outcome-spark s4" />
+            <span className="battle-outcome-spark s5" />
+            <span className="battle-outcome-spark s6" />
           </div>
         )}
-        <div className="font-pixel battle-outcome-title">{label}</div>
 
+        {/* Header Row */}
+        <div className="relative z-10 flex items-center justify-between gap-2 text-[9px] font-semibold tracking-wider text-[#9299A6]">
+          <span className="truncate">
+            {[stageCode, stageName].filter(Boolean).join(' · ') || 'BATTLE RESULT'}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {outcome === 'victory' && isFirstClear !== null && (
+              <span
+                className={`battle-result-tag ${isFirstClear ? 'is-gold' : 'is-slate'}`}
+                data-clear-type={isFirstClear ? 'FIRST_CLEAR' : 'REPEAT_CLEAR'}
+              >
+                {isFirstClear ? 'FIRST CLEAR' : 'REPEAT CLEAR'}
+              </span>
+            )}
+            <span
+              className={`battle-result-tag is-status-${settlementStatus.toLowerCase()}`}
+              data-testid="settlement-status-badge"
+            >
+              {settlementBadgeText}
+            </span>
+          </div>
+        </div>
+
+        {/* Title */}
+        <div className="relative z-10 mt-1.5 font-pixel battle-outcome-title">{label}</div>
+
+        {/* Key Metrics Bar */}
         {(typeof durationSeconds === 'number' ||
           typeof actionsCount === 'number' ||
           (typeof survivingAllies === 'number' && typeof totalAllies === 'number')) && (
-          <div className="mt-2.5 flex items-center justify-center gap-3 border-y border-[#303642]/80 py-2 text-[10px] text-[#C7D5E5] tabular-nums">
+          <div className="relative z-10 mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-y border-[#303642]/85 py-1.5 text-[10px] text-[#C7D5E5] tabular-nums">
             {typeof durationSeconds === 'number' && (
               <span>TIME {durationSeconds.toFixed(1)}s</span>
             )}
@@ -1227,26 +1356,248 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
                 ALLIES {survivingAllies}/{totalAllies}
               </span>
             )}
+            {controlModeLabel && <span>{controlModeLabel}</span>}
           </div>
         )}
 
-        <div className="mt-2 text-[10px] leading-snug text-[#D4B477]">
-          {resultNotice ??
-            (outcome === 'victory'
-              ? 'Stage cleared (Gold/EXP drop table not yet configured)'
-              : 'No player progress or currency was deducted.')}
-        </div>
+        {/* Tab Switcher when Battle Details are available */}
+        {battleDetails && (
+          <div className="relative z-10 mt-2 flex justify-center gap-1.5" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'summary'}
+              onClick={() => setActiveTab('summary')}
+              className={`battle-result-tab ${activeTab === 'summary' ? 'is-active' : ''}`}
+            >
+              SUMMARY
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'details'}
+              onClick={() => setActiveTab('details')}
+              className={`battle-result-tab ${activeTab === 'details' ? 'is-active' : ''}`}
+            >
+              BATTLE DETAILS
+            </button>
+          </div>
+        )}
 
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        {/* Main Content */}
+        {activeTab === 'summary' ? (
+          <div className="relative z-10 mt-2.5 space-y-2 text-left">
+            {/* SAVE FAILED recovery banner */}
+            {isSaveFailed && (
+              <div
+                className="border border-[#B84A4A] bg-[#241315]/95 px-2.5 py-2 text-[10px] text-[#FCA5A5]"
+                role="alert"
+              >
+                <div className="font-bold tracking-wider text-[#EF4444]">
+                  SETTLEMENT SAVE FAILED
+                </div>
+                <div className="mt-0.5 text-[#E5B8B8]">
+                  {settlementError ?? resultNotice ?? 'Unable to persist battle rewards safely.'}
+                </div>
+                {onRetrySave && (
+                  <button
+                    type="button"
+                    onClick={onRetrySave}
+                    className="battle-modal-primary-btn mt-2 px-3 py-1 text-[10px]"
+                  >
+                    RETRY SAVE
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Rewards & Unlocks Box */}
+            {!isSaveFailed && (
+              <div className="border border-[#303642]/90 bg-[#0C0E12]/75 px-2.5 py-2">
+                <div className="text-[9px] font-bold tracking-wider text-[#9299A6]">
+                  {outcome === 'victory' ? 'REWARDS & PROGRESSION' : 'SETTLEMENT'}
+                </div>
+
+                {hasConcreteRewards ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] tabular-nums">
+                    {dungeonUnlocksCount > 0 && (
+                      <span className="battle-reward-chip is-gold">
+                        +{dungeonUnlocksCount} RESOURCE DUNGEONS (EASY)
+                      </span>
+                    )}
+                    {goldGranted > 0 && (
+                      <span className="battle-reward-chip is-gold">
+                        +{goldGranted.toLocaleString()} GOLD
+                      </span>
+                    )}
+                    {expGranted > 0 && (
+                      <span className="battle-reward-chip is-slate">
+                        +{expGranted.toLocaleString()} EXP
+                      </span>
+                    )}
+                    {itemsGranted.map((item) => (
+                      <span key={item.itemId} className="battle-reward-chip is-slate">
+                        +{item.quantity} {item.itemId.replace(/_/g, ' ').toUpperCase()}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div
+                  className={`text-[10px] leading-snug ${
+                    hasConcreteRewards ? 'mt-1.5 text-[#C7D5E5]' : 'mt-1 text-[#D4B477]'
+                  }`}
+                >
+                  {resultNotice ??
+                    (outcome === 'victory'
+                      ? rewardConfigStatus === 'unconfigured'
+                        ? 'Stage 1-1 Gold/EXP drop table not yet configured.'
+                        : 'Stage cleared and saved.'
+                      : 'No player progress or currency was deducted.')}
+                </div>
+              </div>
+            )}
+
+            {/* Actual Character Progression Rows (only rendered when EXP was actually processed) */}
+            {characterProgressions.length > 0 && (
+              <div className="border border-[#303642]/90 bg-[#0C0E12]/75 px-2.5 py-2">
+                <div className="mb-1 text-[9px] font-bold tracking-wider text-[#9299A6]">
+                  RIDER EXP
+                </div>
+                <div className="space-y-1">
+                  {characterProgressions.map((row) => (
+                    <div
+                      key={row.riderId}
+                      className="flex items-center justify-between gap-2 text-[10px] tabular-nums"
+                    >
+                      <span className="truncate font-semibold text-[#E8E9ED]">
+                        {row.displayName.replace(/^Kamen Rider\s+/i, '')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="text-[#C7D5E5]">
+                          LV.{row.previousLevel}
+                          {row.leveledUp ? ` → ${row.newLevel}` : ''}
+                        </span>
+                        {row.leveledUp && (
+                          <span className="battle-result-tag is-gold">LEVEL UP</span>
+                        )}
+                        {row.atMaxLevel && (
+                          <span className="battle-result-tag is-slate">MAX</span>
+                        )}
+                        {!row.atMaxLevel && row.grantedExp > 0 && (
+                          <span className="text-[#D4B477]">+{row.grantedExp}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : battleDetails ? (
+          <div className="relative z-10 mt-2.5 space-y-2 text-left" data-testid="battle-details-panel">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 border border-[#303642]/90 bg-[#0C0E12]/75 px-2.5 py-2 text-[10px] tabular-nums sm:grid-cols-3">
+              <div>
+                <div className="text-[8px] text-[#9299A6]">DMG DEALT</div>
+                <div className="font-semibold text-[#E8E9ED]">
+                  {battleDetails.totalDamageDealt.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">HP LOSS INFLICTED</div>
+                <div className="font-semibold text-[#D4B477]">
+                  {battleDetails.totalActualHpLossDealt.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">DMG TAKEN</div>
+                <div className="font-semibold text-[#E5B8B8]">
+                  {battleDetails.totalDamageTaken.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">HEALING DONE</div>
+                <div className="font-semibold text-[#86EFAC]">
+                  {battleDetails.totalHealingPerformed.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">SHIELDS APPLIED</div>
+                <div className="font-semibold text-[#93C5FD]">
+                  {battleDetails.totalShieldApplied.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">SKILLS / CRITS</div>
+                <div className="font-semibold text-[#E8E9ED]">
+                  {battleDetails.skillsCommitted} / {battleDetails.criticalHits}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">DEFEATED</div>
+                <div className="font-semibold text-[#E8E9ED]">
+                  {battleDetails.enemiesDefeated}/{battleDetails.totalEnemies}
+                </div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">SHIELD ABSORBED</div>
+                <div className="font-semibold text-[#93C5FD]">
+                  {battleDetails.totalShieldAbsorbed.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            {battleDetails.perUnit.length > 0 && (
+              <div className="max-h-28 overflow-y-auto border border-[#303642]/90 bg-[#0C0E12]/75 px-2.5 py-1.5 text-[9px] tabular-nums">
+                {battleDetails.perUnit
+                  .filter((u) => u.side === 'player')
+                  .map((u) => (
+                    <div
+                      key={u.battleUnitId}
+                      className="flex items-center justify-between gap-2 border-b border-[#303642]/45 py-1 last:border-b-0"
+                    >
+                      <span className="truncate font-semibold text-[#E8E9ED]">
+                        {u.displayName.replace(/^Kamen Rider\s+/i, '')}
+                      </span>
+                      <span className="shrink-0 text-[#C7D5E5]">
+                        DMG {u.damageDealt.toLocaleString()}
+                        {u.healingPerformed > 0 ? ` · HEAL ${u.healingPerformed}` : ''}
+                        {u.shieldsApplied > 0 ? ` · SHD ${u.shieldsApplied}` : ''}
+                        {u.criticalHits > 0 ? ` · CRIT ${u.criticalHits}` : ''}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* Navigation Actions */}
+        <div className="relative z-10 mt-3 flex flex-wrap items-center justify-center gap-2">
+          {outcome === 'victory' && nextDestinationLabel && onNextStage && !navBlocked && (
+            <button
+              type="button"
+              onClick={onNextStage}
+              className="battle-modal-primary-btn px-3 py-1.5"
+            >
+              NEXT: {nextDestinationLabel}
+            </button>
+          )}
           <button
             type="button"
+            disabled={navBlocked}
             onClick={onRestart}
-            className="battle-modal-primary-btn px-3 py-1.5"
+            className={`${
+              outcome === 'victory' && nextDestinationLabel && onNextStage && !navBlocked
+                ? 'battle-modal-secondary-btn'
+                : 'battle-modal-primary-btn'
+            } px-3 py-1.5`}
           >
             RETRY
           </button>
           <button
             type="button"
+            disabled={isSettling}
             onClick={onExit}
             className="battle-modal-secondary-btn px-3 py-1.5"
           >
@@ -1255,6 +1606,7 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
           {onReturnToLobby && (
             <button
               type="button"
+              disabled={isSettling}
               onClick={onReturnToLobby}
               className="battle-modal-secondary-btn px-3 py-1.5"
             >

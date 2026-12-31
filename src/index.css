@@ -5548,6 +5548,12 @@
   color: #d4b477;
 }
 
+.battle-util-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-color: #303642;
+}
+
 .battle-util-btn:focus-visible {
   outline: 2px solid #d4b477;
   outline-offset: 2px;
@@ -7611,39 +7617,179 @@
   white-space: nowrap;
 }
 
-/* Phase 04.3.3 — Minimal Terminal Outcome Indicator (no rewards / final result screen) */
+/* Phase 04.8-D — Premium Pixel Battle Result Screen (Victory / Defeat / Draw / Abandoned) */
 .battle-outcome-overlay {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: rgba(8, 9, 13, 0.42);
+  padding: 16px;
+  background-color: rgba(8, 9, 13, 0.62);
   pointer-events: auto;
 }
 
+.battle-outcome-overlay.is-defeat {
+  background-color: rgba(16, 8, 10, 0.68);
+}
+
 .battle-outcome-card {
-  min-width: 240px;
-  padding: 16px 22px;
+  position: relative;
+  overflow: hidden;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  padding: 16px 20px;
   border: 2px solid #d4b477;
-  background-color: rgba(18, 21, 27, 0.94);
+  background-color: rgba(18, 21, 27, 0.96);
   text-align: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 213, 141, 0.25),
+    0 12px 32px rgba(0, 0, 0, 0.78);
 }
 
 .battle-outcome-card.is-defeat {
-  border-color: #ef4444;
+  border-color: #b84a4a;
+  background-color: rgba(22, 16, 18, 0.96);
+  box-shadow:
+    inset 0 1px 0 rgba(229, 135, 135, 0.16),
+    0 12px 32px rgba(0, 0, 0, 0.8);
+}
+
+.battle-outcome-card.is-draw,
+.battle-outcome-card.is-abandoned {
+  border-color: #64748b;
+  background-color: rgba(18, 21, 27, 0.96);
 }
 
 .battle-outcome-title {
-  font-size: 16px;
-  letter-spacing: 0.12em;
+  font-size: 20px;
+  letter-spacing: 0.16em;
   color: #f3d58d;
-  text-shadow: 0 2px 0 #08090d;
+  text-shadow:
+    0 2px 0 #08090d,
+    0 4px 0 #3a2a12;
 }
 
 .battle-outcome-card.is-defeat .battle-outcome-title {
-  color: #ef4444;
+  color: #e06c6c;
+  text-shadow: 0 2px 0 #08090d;
+}
+
+.battle-outcome-card.is-draw .battle-outcome-title,
+.battle-outcome-card.is-abandoned .battle-outcome-title {
+  color: #c7d5e5;
+  text-shadow: 0 2px 0 #08090d;
+}
+
+.battle-outcome-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.battle-outcome-spark {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  background-color: #f3d58d;
+  transform: rotate(45deg);
+  opacity: 0;
+  animation: battle-outcome-spark-drift 2.6s ease-in-out infinite;
+}
+
+.battle-outcome-spark.s1 { left: 10%; top: 18%; animation-delay: 0ms; }
+.battle-outcome-spark.s2 { left: 26%; top: 12%; animation-delay: 420ms; width: 4px; height: 4px; }
+.battle-outcome-spark.s3 { right: 14%; top: 16%; animation-delay: 240ms; }
+.battle-outcome-spark.s4 { right: 28%; top: 10%; animation-delay: 760ms; width: 4px; height: 4px; }
+.battle-outcome-spark.s5 { left: 14%; bottom: 26%; animation-delay: 1100ms; width: 4px; height: 4px; }
+.battle-outcome-spark.s6 { right: 12%; bottom: 22%; animation-delay: 1450ms; }
+
+@keyframes battle-outcome-spark-drift {
+  0%, 100% {
+    opacity: 0;
+    transform: translateY(4px) rotate(45deg) scale(0.75);
+  }
+  45% {
+    opacity: 0.72;
+    transform: translateY(-4px) rotate(45deg) scale(1);
+  }
+}
+
+.battle-result-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.battle-result-tag.is-gold,
+.battle-result-tag.is-status-saved {
+  border-color: #d4b477;
+  color: #f3d58d;
+}
+
+.battle-result-tag.is-slate,
+.battle-result-tag.is-status-pending,
+.battle-result-tag.is-status-processing {
+  border-color: #4b5563;
+  color: #c7d5e5;
+}
+
+.battle-result-tag.is-status-save_failed {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.battle-result-tab {
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid #303642;
+  background-color: #0c0e12;
+  color: #9299a6;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.battle-result-tab:hover {
+  border-color: #d4b477;
+  color: #e8e9ed;
+}
+
+.battle-result-tab.is-active {
+  border-color: #d4b477;
+  background-color: rgba(212, 180, 119, 0.16);
+  color: #f3d58d;
+}
+
+.battle-reward-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid #303642;
+  background-color: #141820;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.battle-reward-chip.is-gold {
+  border-color: #b89656;
+  color: #f3d58d;
+}
+
+.battle-reward-chip.is-slate {
+  border-color: #4b5563;
+  color: #c7d5e5;
 }
 
 /* =============================================================================

@@ -1537,17 +1537,18 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
     [sequence, elapsedMs, mode]
   );
 
-  const activeSheet = useMemo(
-    () => getRiderSkillAnimationConfig(sequence.riderId)?.sheet ?? KUUGA_SKILL_ANIMATION_CONFIG.sheet,
+  const riderSheetConfig = useMemo(
+    () => getRiderSkillAnimationConfig(sequence.riderId)?.sheet ?? null,
     [sequence.riderId]
   );
+  const effectiveCanUseSkillSheet = canUseSkillSheet && riderSheetConfig !== null;
 
   const kuugaOverride = useMemo(
     () =>
-      canUseSkillSheet
-        ? buildSpriteSheetFrameOverride(activeSheet, sampled.frameIndex)
+      effectiveCanUseSkillSheet && riderSheetConfig
+        ? buildSpriteSheetFrameOverride(riderSheetConfig, sampled.frameIndex)
         : undefined,
-    [canUseSkillSheet, activeSheet, sampled.frameIndex]
+    [effectiveCanUseSkillSheet, riderSheetConfig, sampled.frameIndex]
   );
 
   // Edge-safe shot-based camera transform (guaranteed zero blank edges under zoom + pan + shake)
@@ -1746,9 +1747,9 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
                     baseSize={canvasPx}
                     scale={1}
                     spriteSheetOverride={
-                      canUseSkillSheet
+                      effectiveCanUseSkillSheet && riderSheetConfig
                         ? buildSpriteSheetFrameOverride(
-                            activeSheet,
+                            riderSheetConfig,
                             ghost.frameIndex
                           )
                         : undefined

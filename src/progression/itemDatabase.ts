@@ -743,6 +743,59 @@ export const MAX_CLAIMED_BATTLE_SESSIONS = 200;
 export const MAX_EQUIPMENT_ENHANCEMENT_TX_RECORDS = 100;
 export const MAX_EQUIPMENT_MANAGEMENT_TX_RECORDS = 100;
 export const MAX_DUNGEON_REWARD_RECEIPTS = 100;
+export const MAX_BATTLE_REWARD_RECEIPTS = 100;
+
+export type BattleRewardOutcome = 'victory' | 'defeat' | 'draw' | 'abandoned';
+export type BattleSettlementStatus = 'PENDING' | 'PROCESSING' | 'SAVED' | 'SAVE_FAILED';
+
+export interface BattleCharacterProgressionReceipt {
+  readonly riderId: string;
+  readonly displayName: string;
+  readonly previousLevel: number;
+  readonly previousExp: number;
+  readonly grantedExp: number;
+  readonly newLevel: number;
+  readonly remainingExp: number;
+  readonly addedPendingBattleExp: number;
+  readonly discardedAtMaxLevel: number;
+  readonly atMaxLevel: boolean;
+  readonly leveledUp: boolean;
+}
+
+export interface BattleItemGrantRecord {
+  readonly itemId: string;
+  readonly quantity: number;
+}
+
+export interface BattleRewardReceipt {
+  readonly attemptId: string;
+  readonly sessionId: string;
+  readonly saveSlotId: string;
+  readonly stageId: string;
+  readonly stageCode: string;
+  readonly stageName: string;
+  readonly outcome: BattleRewardOutcome;
+  readonly isFirstClear: boolean;
+  readonly rewardConfigStatus: 'configured' | 'unconfigured';
+  readonly goldGranted: number;
+  readonly expGranted: number;
+  readonly itemsGranted: readonly BattleItemGrantRecord[];
+  readonly dungeonUnlocksGranted: readonly string[];
+  readonly characterProgressions: readonly BattleCharacterProgressionReceipt[];
+  readonly clearedStageRecorded: boolean;
+  readonly settlementStatus: 'SAVED';
+  readonly settledAt: number;
+}
+
+export interface PendingBattleRewardSettlement {
+  readonly attemptId: string;
+  readonly sessionId: string;
+  readonly saveSlotId: string;
+  readonly stageId: string;
+  readonly outcome: BattleRewardOutcome;
+  readonly createdAt: number;
+  readonly lastError: string | null;
+}
 
 export interface PlayerInventoryState {
   version: number;
@@ -763,6 +816,12 @@ export interface PlayerInventoryState {
   equipmentManagementTxRecords?: Record<string, CommittedEquipmentManagementTxRecord>;
   /** Persistent Equipment Farming progress, Master Pity (0..19), pending rewards, and receipts (Phase 03.5.5-G). */
   equipmentFarmingState?: EquipmentFarmingPersistenceState;
+  /** Persistent cleared Adventure stage IDs for authoritative first-clear vs repeat-clear checks (Phase 04.8-C). */
+  clearedStageIds?: string[];
+  /** Bounded persistent Battle Reward Receipts keyed by attemptId for exactly-once replay safety (Phase 04.8-B). */
+  battleRewardReceipts?: Record<string, BattleRewardReceipt>;
+  /** Recoverable failed/interrupted Adventure settlement marker (Phase 04.8-E). */
+  pendingBattleSettlement?: PendingBattleRewardSettlement | null;
 }
 
 export interface InventorySaveResult {
@@ -836,6 +895,9 @@ export function createEmptyInventory(): PlayerInventoryState {
       pendingRewards: {},
       committedReceipts: {},
     },
+    clearedStageIds: [],
+    battleRewardReceipts: {},
+    pendingBattleSettlement: null,
   };
 }
 
@@ -973,6 +1035,70 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
     committedReceipts: normalizedReceipts,
   };
 
+  const clearedStageSet = new Set<string>();
+  const clearedStageIds: string[] = [];
+  if (Array.isArray(src.clearedStageIds)) {
+    for (const id of src.clearedStageIds) {
+      if (typeof id === 'string' && id.trim().length > 0 && !clearedStageSet.has(id)) {
+        clearedStageSet.add(id);
+        clearedStageIds.push(id);
+      }
+    }
+  }
+
+  const battleRewardReceipts: Record<string, BattleRewardReceipt> = {};
+  if (
+    src.battleRewardReceipts &&
+    typeof src.battleRewardReceipts === 'object' &&
+    !Array.isArray(src.battleRewardReceipts)
+  ) {
+    const entries = Object.entries(src.battleRewardReceipts).filter(
+      ([k, v]) =>
+        k.length > 0 &&
+        v &&
+        typeof v === 'object' &&
+        typeof v.attemptId === 'string' &&
+        typeof v.sessionId === 'string' &&
+        typeof v.stageId === 'string' &&
+        v.settlementStatus === 'SAVED'
+    );
+    const trimmed =
+      entries.length > MAX_BATTLE_REWARD_RECEIPTS
+        ? entries.slice(-MAX_BATTLE_REWARD_RECEIPTS)
+        : entries;
+    for (const [k, v] of trimmed) {
+      battleRewardReceipts[k] = v;
+    }
+  }
+
+  const rawPendingBattle = src.pendingBattleSettlement;
+  const pendingBattleSettlement: PendingBattleRewardSettlement | null =
+    rawPendingBattle &&
+    typeof rawPendingBattle === 'object' &&
+    typeof rawPendingBattle.attemptId === 'string' &&
+    typeof rawPendingBattle.sessionId === 'string' &&
+    typeof rawPendingBattle.stageId === 'string'
+      ? {
+          attemptId: rawPendingBattle.attemptId,
+          sessionId: rawPendingBattle.sessionId,
+          saveSlotId:
+            typeof rawPendingBattle.saveSlotId === 'string'
+              ? rawPendingBattle.saveSlotId
+              : 'slot_1',
+          stageId: rawPendingBattle.stageId,
+          outcome: rawPendingBattle.outcome,
+          createdAt:
+            typeof rawPendingBattle.createdAt === 'number' &&
+            Number.isFinite(rawPendingBattle.createdAt)
+              ? rawPendingBattle.createdAt
+              : 0,
+          lastError:
+            typeof rawPendingBattle.lastError === 'string'
+              ? rawPendingBattle.lastError
+              : null,
+        }
+      : null;
+
   return {
     version: 2,
     gold: toSafeNonNegativeInt(src.gold),
@@ -984,6 +1110,9 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
     equipmentInventoryCapacity,
     equipmentManagementTxRecords,
     equipmentFarmingState,
+    clearedStageIds,
+    battleRewardReceipts,
+    pendingBattleSettlement,
   };
 }
 

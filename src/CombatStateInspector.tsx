@@ -622,6 +622,15 @@ export const CombatStateInspector = memo(function CombatStateInspector({
                           .reverse()
                           .map((t) => (
                             <li key={t.traceId} className="truncate font-mono">
+                              <span
+                                className={
+                                  t.controller === 'PLAYER_AUTO'
+                                    ? 'text-[#35B966]'
+                                    : 'text-[#EF9A9A]'
+                                }
+                              >
+                                {t.controller === 'PLAYER_AUTO' ? 'AUTO' : 'AI'}
+                              </span>{' '}
                               <span className="text-[#D4B477]">{t.enemyDisplayName}</span>{' '}
                               [{t.personality}] → {t.selectedSkillSlot ?? 'none'}
                               {t.selectedTargetId ? `(${t.selectedTargetId.slice(-2)})` : ''}{' '}

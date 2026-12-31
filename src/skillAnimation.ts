@@ -1739,7 +1739,7 @@ const KUUGA_ANCIENT_WARRIOR_PASSIVE: PassiveAuraAnimationConfig = {
  * Demonstrates golden energy absorption into the Arcle belt and escalating
  * Stack activation inside the read-only Skill Preview overlay.
  */
-const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
+export const KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE: SkillAnimationSequence = {
   id: 'kuuga_ancient_warrior_preview',
   riderId: 'heisei_01_kuuga',
   formId: 'form_heisei_01_kuuga_base',
@@ -3282,4 +3282,567 @@ export function useSkillCutsceneController(
     clear,
   };
 }
+
+// =============================================================================
+// PHASE 04.9-A / 04.9-D: AUTHORITATIVE CINEMATIC ROUTER & COVERAGE REPORT
+// =============================================================================
+
+export type CinematicTier = 'S_SIGNATURE' | 'A_TEMPLATE' | 'B_FALLBACK';
+
+export type CinematicActionKind =
+  | 'BASIC_ATTACK'
+  | 'ACTIVE_SKILL'
+  | 'ULTIMATE_SKILL'
+  | 'PASSIVE_SKILL'
+  | 'COUNTERATTACK';
+
+export interface CinematicUnitContext {
+  readonly riderId: string | null | undefined;
+  readonly displayName: string;
+  readonly attribute?: string | null;
+  readonly accentColor?: string | null;
+  readonly secondaryColor?: string | null;
+  readonly fullArtAsset?: string | null;
+  readonly portraitAsset?: string | null;
+  readonly hasSkillSheet?: boolean;
+}
+
+export interface CinematicRouteRequest {
+  readonly sessionId?: string;
+  readonly actionId?: string;
+  readonly battleUnitId?: string;
+  readonly side: 'player' | 'enemy';
+  readonly riderId: string | null | undefined;
+  readonly formId?: string | null;
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly skillType: CinematicActionKind;
+  readonly targetBattleUnitId?: string | null;
+  readonly mode: CinematicPlaybackMode;
+  readonly requestedSpeed: BattleSpeedMode;
+  readonly unitContext?: CinematicUnitContext | null;
+  /** Set true when optional artwork/assets failed to load at runtime. */
+  readonly assetsMissing?: boolean;
+}
+
+export interface CinematicRouteDecision {
+  readonly tier: CinematicTier;
+  readonly routeId: string;
+  readonly riderId: string | null;
+  readonly formId: string | null;
+  readonly skillId: string;
+  readonly skillType: CinematicActionKind;
+  readonly side: 'player' | 'enemy';
+  readonly cutsceneMode: SkillCutsceneMode;
+  readonly usesDedicatedSignature: boolean;
+  readonly usesGoldenFlame: boolean;
+  readonly hasFullArt: boolean;
+  readonly hasSkillSheet: boolean;
+  readonly profile: AnimationPlaybackProfile;
+  readonly baseDurationMs: number;
+  readonly effectiveDurationMs: number;
+  readonly palette: CutInPaletteConfig;
+  readonly sequence: SkillAnimationSequence | null;
+  readonly fallbackReason: string | null;
+}
+
+/** Element-authentic cut-in palettes (never leaks Kuuga crimson/gold onto other Riders). */
+const ELEMENT_CUTIN_PALETTES: Readonly<Record<string, CutInPaletteConfig>> = {
+  FIRE: {
+    crimson: '#B83333',
+    deepCrimson: '#5B1418',
+    antiqueGold: '#D4B477',
+    ivory: '#F5EFE0',
+    charcoal: '#12151C',
+  },
+  WATER: {
+    crimson: '#2B6CB0',
+    deepCrimson: '#12263A',
+    antiqueGold: '#7CC4FA',
+    ivory: '#EDF5FC',
+    charcoal: '#0E141D',
+  },
+  WIND: {
+    crimson: '#2F855A',
+    deepCrimson: '#122F27',
+    antiqueGold: '#7AE2B3',
+    ivory: '#EEFAF4',
+    charcoal: '#0E1714',
+  },
+  LIGHTNING: {
+    crimson: '#B7791F',
+    deepCrimson: '#2A2310',
+    antiqueGold: '#F6E05E',
+    ivory: '#FCF9EA',
+    charcoal: '#141418',
+  },
+  EARTH: {
+    crimson: '#8C6239',
+    deepCrimson: '#2A2118',
+    antiqueGold: '#D1A973',
+    ivory: '#F5EEE4',
+    charcoal: '#151312',
+  },
+  LIGHT: {
+    crimson: '#B89D5A',
+    deepCrimson: '#2B281B',
+    antiqueGold: '#F3E3AE',
+    ivory: '#FCF9F0',
+    charcoal: '#16171C',
+  },
+  DARK: {
+    crimson: '#6B46C1',
+    deepCrimson: '#201530',
+    antiqueGold: '#B794F4',
+    ivory: '#F3EEFC',
+    charcoal: '#100E16',
+  },
+  ICE: {
+    crimson: '#3B82A6',
+    deepCrimson: '#162A38',
+    antiqueGold: '#A5E3FA',
+    ivory: '#F0FAFE',
+    charcoal: '#10161B',
+  },
+};
+
+const NEUTRAL_TEMPLATE_PALETTE: CutInPaletteConfig = {
+  crimson: '#4A5D7A',
+  deepCrimson: '#1B2230',
+  antiqueGold: '#C7D5E5',
+  ivory: '#F2F4F8',
+  charcoal: '#101319',
+};
+
+export function resolveRiderCutInPalette(
+  riderId: string | null | undefined,
+  attribute?: string | null,
+  accentColor?: string | null
+): CutInPaletteConfig {
+  if (riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId) {
+    return DEFAULT_SIGNATURE_CUTIN_PALETTE;
+  }
+  const key = (attribute ?? '').toUpperCase().trim();
+  const base = ELEMENT_CUTIN_PALETTES[key] ?? NEUTRAL_TEMPLATE_PALETTE;
+  if (accentColor && /^#[0-9a-fA-F]{6}$/.test(accentColor)) {
+    return { ...base, crimson: accentColor };
+  }
+  return base;
+}
+
+/** Form-specific override registry slot (ready for alternate Rider forms without modifying base). */
+const FORM_SIGNATURE_SEQUENCE_OVERRIDES: Readonly<Record<string, SkillAnimationSequence>> = {};
+
+function findSignatureSequence(
+  riderId: string | null | undefined,
+  formId: string | null | undefined,
+  skillId: string | null | undefined,
+  skillType: CinematicActionKind
+): SkillAnimationSequence | null {
+  if (!riderId || !skillId) return null;
+  if (formId) {
+    const override = FORM_SIGNATURE_SEQUENCE_OVERRIDES[`${riderId}:${formId}:${skillId}`];
+    if (override) return override;
+  }
+  if (
+    skillType === 'PASSIVE_SKILL' &&
+    riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId &&
+    skillId === KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE.skillId
+  ) {
+    return KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE;
+  }
+  return getSkillAnimationSequenceBySkillId(riderId, skillId);
+}
+
+/**
+ * Builds an isolated A-TIER template SkillAnimationSequence for non-signature Riders.
+ * NEVER uses Kuuga's sprite sheet, Mighty Kick art, or golden flame effects.
+ */
+export function buildTemplateSkillAnimationSequence(
+  req: CinematicRouteRequest,
+  palette: CutInPaletteConfig,
+  cutsceneMode: SkillCutsceneMode
+): SkillAnimationSequence {
+  const isUltimate = req.skillType === 'ULTIMATE_SKILL';
+  const isActive = req.skillType === 'ACTIVE_SKILL';
+  const normalMs = isUltimate ? 2400 : isActive ? 1600 : req.skillType === 'PASSIVE_SKILL' ? 900 : 600;
+  const quickMs = isUltimate ? 1100 : isActive ? 800 : req.skillType === 'PASSIVE_SKILL' ? 500 : 350;
+  const cutInNormalMs = cutsceneMode === 'fullscreen' ? 760 : cutsceneMode === 'mini' ? 520 : 0;
+  const cutInQuickMs = cutsceneMode === 'fullscreen' ? 360 : cutsceneMode === 'mini' ? 280 : 0;
+  const riderId = req.riderId ?? 'generic';
+  const skillSlot: SkillSlotKey = isUltimate
+    ? 'ultimateSkill'
+    : isActive
+      ? 'activeSkill'
+      : req.skillType === 'PASSIVE_SKILL'
+        ? 'passiveSkill'
+        : 'basicAttack';
+  const s1End = Math.round(normalMs * 0.48);
+  const s2End = Math.round(normalMs * 0.72);
+  const q1 = Math.round(quickMs * 0.46);
+  const q2 = Math.round(quickMs * 0.28);
+
+  return {
+    id: `tpl_${riderId}_${req.skillId}`,
+    riderId,
+    formId: req.formId ?? `form_${riderId}_base`,
+    skillId: req.skillId,
+    skillSlot,
+    skillName: req.skillName,
+    cutsceneMode,
+    presentation: {
+      tier: isUltimate ? 'signature_cutin' : isActive ? 'compact_title' : req.skillType === 'PASSIVE_SKILL' ? 'passive_notice' : 'none',
+      showBanner: cutsceneMode !== 'inline',
+      bannerDurationMs: cutInNormalMs,
+      bannerStyle: isUltimate ? 'cutin' : isActive ? 'compact_title' : req.skillType === 'PASSIVE_SKILL' ? 'passive_notice' : 'none',
+      accentColor: palette.antiqueGold,
+      secondaryColor: palette.ivory,
+    },
+    previewDurationMs: normalMs,
+    quickDurationMs: quickMs,
+    frameOrder: [1],
+    cutIn:
+      cutsceneMode !== 'inline'
+        ? {
+            startMs: 0,
+            durationMs: cutInNormalMs,
+            quickDurationMs: cutInQuickMs,
+            skillName: req.skillName,
+            subtitle: req.unitContext?.displayName ?? req.riderId ?? '',
+            accentColor: palette.crimson,
+            secondaryColor: palette.antiqueGold,
+            palette,
+          }
+        : null,
+    impactStepIndex: 1,
+    fitsAuthoritativeCombatWindow: cutsceneMode === 'inline',
+    timingCompatibilityNote: `A-tier template presentation (${normalMs}ms Normal / ${quickMs}ms Quick). Combat damage remains authoritative in CombatSession.`,
+    steps: [
+      {
+        frame: 1,
+        startMs: 0,
+        endMs: s1End,
+        quickDurationMs: q1,
+        dxStart: 0,
+        dxEnd: isUltimate || isActive ? 0.14 : 0.08,
+        dyStart: 0,
+        dyEnd: 0,
+        easing: 'easeOutCubic',
+        phaseLabel: 'APPROACH',
+        camZoomStart: 1.0,
+        camZoomEnd: cutsceneMode === 'fullscreen' ? 1.18 : cutsceneMode === 'mini' ? 1.1 : 1.0,
+        aura: 'none',
+        impact: 'none',
+      },
+      {
+        frame: 1,
+        startMs: s1End,
+        endMs: s2End,
+        quickDurationMs: q2,
+        dxStart: isUltimate || isActive ? 0.14 : 0.08,
+        dxEnd: isUltimate || isActive ? 0.18 : 0.1,
+        dyStart: 0,
+        dyEnd: 0,
+        easing: 'easeOutExpo',
+        phaseLabel: 'IMPACT',
+        camZoomStart: cutsceneMode === 'fullscreen' ? 1.18 : cutsceneMode === 'mini' ? 1.1 : 1.0,
+        camZoomEnd: cutsceneMode === 'fullscreen' ? 1.24 : cutsceneMode === 'mini' ? 1.14 : 1.0,
+        aura: 'none',
+        impact: isUltimate ? 'kick_explosion' : isActive ? 'punch_flash' : 'none',
+        impactFlash: isUltimate || isActive,
+        cameraShake: isUltimate ? 'heavy' : isActive ? 'light' : 'micro',
+      },
+      {
+        frame: 1,
+        startMs: s2End,
+        endMs: normalMs,
+        quickDurationMs: quickMs - q1 - q2,
+        dxStart: isUltimate || isActive ? 0.18 : 0.1,
+        dxEnd: 0,
+        dyStart: 0,
+        dyEnd: 0,
+        easing: 'easeOutCubic',
+        phaseLabel: 'RECOVERY',
+        camZoomStart: cutsceneMode === 'fullscreen' ? 1.24 : cutsceneMode === 'mini' ? 1.14 : 1.0,
+        camZoomEnd: 1.0,
+        aura: 'none',
+        impact: 'none',
+      },
+    ],
+  };
+}
+
+/**
+ * Pure, deterministic Phase 04.9-A Cinematic Router.
+ *
+ * Guarantees every supported combat action resolves to a safe presentation route:
+ *  - S_SIGNATURE: Dedicated character-specific cinematic (e.g., Kuuga R1–R9).
+ *  - A_TEMPLATE: Compatible Rider template with own palette/art (zero Kuuga leak).
+ *  - B_FALLBACK: Safe generic inline presentation when assets/rider data are missing.
+ */
+export function resolveCinematicRoute(req: CinematicRouteRequest): CinematicRouteDecision {
+  const profile = resolveAnimationPlaybackProfile(req.mode, req.requestedSpeed);
+  const riderId = req.riderId ?? null;
+  const formId = req.formId ?? null;
+  const palette = resolveRiderCutInPalette(
+    riderId,
+    req.unitContext?.attribute,
+    req.unitContext?.accentColor
+  );
+
+  // 1. S-TIER: Dedicated signature sequence (player side only unless enemy shares same signature)
+  const signatureSeq = !req.assetsMissing
+    ? findSignatureSequence(riderId, formId, req.skillId, req.skillType)
+    : null;
+  if (signatureSeq && req.side === 'player') {
+    const baseDurationMs = getSequencePlaybackDurationMs(signatureSeq, req.mode);
+    const effectiveDurationMs = getSequenceEffectiveDurationMs(
+      signatureSeq,
+      req.mode,
+      req.requestedSpeed
+    );
+    const cutsceneMode: SkillCutsceneMode =
+      req.skillType === 'BASIC_ATTACK' ? 'inline' : signatureSeq.cutsceneMode;
+    return {
+      tier: 'S_SIGNATURE',
+      routeId: signatureSeq.id,
+      riderId,
+      formId: signatureSeq.formId ?? formId,
+      skillId: req.skillId,
+      skillType: req.skillType,
+      side: req.side,
+      cutsceneMode,
+      usesDedicatedSignature: true,
+      usesGoldenFlame: riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId,
+      hasFullArt: true,
+      hasSkillSheet: riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId,
+      profile,
+      baseDurationMs,
+      effectiveDurationMs,
+      palette: signatureSeq.cutIn?.palette ?? palette,
+      sequence: signatureSeq,
+      fallbackReason: null,
+    };
+  }
+
+  // 2. A-TIER: Compatible Rider with existing artwork/palette (no Kuuga sheet or golden flame)
+  const hasAnyArt =
+    !req.assetsMissing &&
+    Boolean(riderId) &&
+    Boolean(req.unitContext?.fullArtAsset || req.unitContext?.portraitAsset);
+  if (riderId && hasAnyArt) {
+    // Keep Basic, Passive, Counterattack, and standard Enemy actions inline for crisp tempo.
+    // Player Active -> mini cut-in; Player Ultimate -> fullscreen cut-in; Enemy Ultimate -> mini.
+    let cutsceneMode: SkillCutsceneMode = 'inline';
+    if (req.side === 'player') {
+      if (req.skillType === 'ULTIMATE_SKILL') cutsceneMode = 'fullscreen';
+      else if (req.skillType === 'ACTIVE_SKILL') cutsceneMode = 'mini';
+    } else if (req.skillType === 'ULTIMATE_SKILL') {
+      cutsceneMode = 'mini';
+    }
+
+    const templateSeq = buildTemplateSkillAnimationSequence(req, palette, cutsceneMode);
+    const baseDurationMs = getSequencePlaybackDurationMs(templateSeq, req.mode);
+    const effectiveDurationMs = getSequenceEffectiveDurationMs(
+      templateSeq,
+      req.mode,
+      req.requestedSpeed
+    );
+
+    return {
+      tier: 'A_TEMPLATE',
+      routeId: templateSeq.id,
+      riderId,
+      formId,
+      skillId: req.skillId,
+      skillType: req.skillType,
+      side: req.side,
+      cutsceneMode,
+      usesDedicatedSignature: false,
+      usesGoldenFlame: false,
+      hasFullArt: Boolean(req.unitContext?.fullArtAsset),
+      hasSkillSheet: false,
+      profile,
+      baseDurationMs,
+      effectiveDurationMs,
+      palette,
+      sequence: templateSeq,
+      fallbackReason: null,
+    };
+  }
+
+  // 3. B-TIER: Safe generic inline fallback (never stalls combat; never misclassified as signature)
+  const fallbackNormalMs =
+    req.skillType === 'ULTIMATE_SKILL' ? 900 : req.skillType === 'ACTIVE_SKILL' ? 600 : 500;
+  const fallbackQuickMs =
+    req.skillType === 'ULTIMATE_SKILL' ? 500 : req.skillType === 'ACTIVE_SKILL' ? 400 : 320;
+  const baseDurationMs = req.mode === 'quick' ? fallbackQuickMs : fallbackNormalMs;
+  const effectiveDurationMs = Math.max(1, Math.round(baseDurationMs / profile.effectiveSpeed));
+  const fallbackReason = req.assetsMissing
+    ? 'OPTIONAL_ASSETS_MISSING'
+    : !riderId
+      ? 'NO_RIDER_ID'
+      : 'NO_DEDICATED_ANIMATION_OR_ART';
+
+  return {
+    tier: 'B_FALLBACK',
+    routeId: `fallback_${req.skillType.toLowerCase()}`,
+    riderId,
+    formId,
+    skillId: req.skillId,
+    skillType: req.skillType,
+    side: req.side,
+    cutsceneMode: 'inline',
+    usesDedicatedSignature: false,
+    usesGoldenFlame: false,
+    hasFullArt: false,
+    hasSkillSheet: false,
+    profile,
+    baseDurationMs,
+    effectiveDurationMs,
+    palette,
+    sequence: null,
+    fallbackReason,
+  };
+}
+
+export interface CinematicCoverageEntry {
+  readonly riderId: string;
+  readonly riderName: string;
+  readonly formId: string | null;
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly skillType: CinematicActionKind;
+  readonly tier: CinematicTier;
+  readonly cutsceneMode: SkillCutsceneMode;
+  readonly usesGoldenFlame: boolean;
+  readonly normal1xMs: number;
+  readonly normal2xMs: number;
+  readonly quick1xMs: number;
+  readonly quick2xMs: number;
+  readonly quick2xEffectiveSpeed: number;
+  readonly quick2xSpeedLimited: boolean;
+  readonly fallbackReason: string | null;
+}
+
+export interface CinematicCoverageReport {
+  readonly totalRiders: number;
+  readonly totalSkills: number;
+  readonly totalConfigurations: number;
+  readonly signatureCount: number;
+  readonly templateCount: number;
+  readonly fallbackCount: number;
+  readonly entries: readonly CinematicCoverageEntry[];
+}
+
+export function buildCinematicCoverageReport(
+  riders: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly attribute?: string;
+    readonly assets?: { readonly fullArt?: string; readonly portrait?: string };
+  }>,
+  skills: ReadonlyArray<{
+    readonly skillId: string;
+    readonly riderId: string;
+    readonly formId?: string | null;
+    readonly skillName: string;
+    readonly skillType: CinematicActionKind;
+  }>
+): CinematicCoverageReport {
+  const riderMap = new Map(riders.map((r) => [r.id, r]));
+  let signatureCount = 0;
+  let templateCount = 0;
+  let fallbackCount = 0;
+
+  const entries: CinematicCoverageEntry[] = skills.map((skill) => {
+    const rider = riderMap.get(skill.riderId);
+    const unitContext: CinematicUnitContext = {
+      riderId: skill.riderId,
+      displayName: rider?.name ?? skill.riderId,
+      attribute: rider?.attribute ?? null,
+      fullArtAsset: rider?.assets?.fullArt ?? null,
+      portraitAsset: rider?.assets?.portrait ?? null,
+      hasSkillSheet: skill.riderId === KUUGA_SKILL_ANIMATION_CONFIG.riderId,
+    };
+    const n1 = resolveCinematicRoute({
+      side: 'player',
+      riderId: skill.riderId,
+      formId: skill.formId ?? null,
+      skillId: skill.skillId,
+      skillName: skill.skillName,
+      skillType: skill.skillType,
+      mode: 'normal',
+      requestedSpeed: 1,
+      unitContext,
+    });
+    const n2 = resolveCinematicRoute({
+      side: 'player',
+      riderId: skill.riderId,
+      formId: skill.formId ?? null,
+      skillId: skill.skillId,
+      skillName: skill.skillName,
+      skillType: skill.skillType,
+      mode: 'normal',
+      requestedSpeed: 2,
+      unitContext,
+    });
+    const q1 = resolveCinematicRoute({
+      side: 'player',
+      riderId: skill.riderId,
+      formId: skill.formId ?? null,
+      skillId: skill.skillId,
+      skillName: skill.skillName,
+      skillType: skill.skillType,
+      mode: 'quick',
+      requestedSpeed: 1,
+      unitContext,
+    });
+    const q2 = resolveCinematicRoute({
+      side: 'player',
+      riderId: skill.riderId,
+      formId: skill.formId ?? null,
+      skillId: skill.skillId,
+      skillName: skill.skillName,
+      skillType: skill.skillType,
+      mode: 'quick',
+      requestedSpeed: 2,
+      unitContext,
+    });
+
+    if (n1.tier === 'S_SIGNATURE') signatureCount += 1;
+    else if (n1.tier === 'A_TEMPLATE') templateCount += 1;
+    else fallbackCount += 1;
+
+    return {
+      riderId: skill.riderId,
+      riderName: rider?.name ?? skill.riderId,
+      formId: skill.formId ?? null,
+      skillId: skill.skillId,
+      skillName: skill.skillName,
+      skillType: skill.skillType,
+      tier: n1.tier,
+      cutsceneMode: n1.cutsceneMode,
+      usesGoldenFlame: n1.usesGoldenFlame,
+      normal1xMs: n1.effectiveDurationMs,
+      normal2xMs: n2.effectiveDurationMs,
+      quick1xMs: q1.effectiveDurationMs,
+      quick2xMs: q2.effectiveDurationMs,
+      quick2xEffectiveSpeed: q2.profile.effectiveSpeed,
+      quick2xSpeedLimited: q2.profile.isSpeedLimited,
+      fallbackReason: n1.fallbackReason,
+    };
+  });
+
+  return {
+    totalRiders: riders.length,
+    totalSkills: skills.length,
+    totalConfigurations: entries.length * 4,
+    signatureCount,
+    templateCount,
+    fallbackCount,
+    entries,
+  };
+}
+
 

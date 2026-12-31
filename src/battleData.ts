@@ -151,6 +151,71 @@ export const BURNING_CHURCH_STAGE: BattleStageConfig = {
 };
 
 /**
+ * Authoritative Adventure stage reward & progression rules (Phase 04.8-B / 04.8-C).
+ * Explicitly distinguishes configured drop tables from stages that currently only
+ * grant structural unlocks — never invents Gold, EXP, items, or currencies.
+ */
+export interface BattleStageRewardItemEntry {
+  readonly itemId: string;
+  readonly quantity: number;
+}
+
+export interface BattleStageNextDestination {
+  readonly kind: 'dungeons';
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface BattleStageRewardTable {
+  readonly stageId: string;
+  readonly rewardsConfigured: boolean;
+  readonly unconfiguredReason: string | null;
+  readonly goldReward: number;
+  readonly characterExpReward: number;
+  readonly items: readonly BattleStageRewardItemEntry[];
+  readonly firstClearUnlocksResourceDungeonsEasy: boolean;
+  readonly defeatRewardsAllowed: boolean;
+  readonly drawRewardsAllowed: boolean;
+  readonly nextDestination: BattleStageNextDestination | null;
+}
+
+export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable>> = Object.freeze({
+  [BURNING_CHURCH_STAGE.stageId]: Object.freeze({
+    stageId: BURNING_CHURCH_STAGE.stageId,
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-1 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: true,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'dungeons' as const,
+      label: 'RESOURCE DUNGEONS',
+      description: 'EASY Resource Dungeons unlocked by clearing Stage 1-1.',
+    }),
+  }),
+});
+
+export function getStageRewardTable(stageId: string): BattleStageRewardTable | null {
+  if (!stageId) return null;
+  return STAGE_REWARD_TABLES[stageId] ?? null;
+}
+
+export function resolveNextStageDestination(
+  stageId: string,
+  unlockedDungeonEasyCount: number
+): BattleStageNextDestination | null {
+  const table = getStageRewardTable(stageId);
+  if (!table?.nextDestination) return null;
+  if (table.nextDestination.kind === 'dungeons') {
+    return unlockedDungeonEasyCount > 0 ? table.nextDestination : null;
+  }
+  return null;
+}
+
+/**
  * Medium Battle Sprite standard:
  * Visible character body height targets ~30–33% of usable viewport height
  * at Front (100%) reference depth.

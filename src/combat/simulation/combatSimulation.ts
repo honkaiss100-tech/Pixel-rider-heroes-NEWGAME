@@ -46,6 +46,7 @@ import {
 import type {
   ActionState,
   ActiveCombatAction,
+  BattleControlMode,
   BattleLifecycleStatus,
   BattleOutcome,
   CombatDiagnostic,
@@ -716,6 +717,51 @@ export function setCombatSessionSpeed(
 }
 
 /**
+ * Phase 04.7-A: Authoritatively transitions battle control mode between 'MANUAL' and 'AUTO'.
+ * Never restarts the battle, resets cooldowns, restores HP, alters stats, interrupts an
+ * already committed action, or clears pending manual reservations.
+ */
+export function setCombatSessionControlMode(
+  session: CombatSession,
+  mode: BattleControlMode
+): CombatSimulationStepResult {
+  const safeMode: BattleControlMode = mode === 'AUTO' ? 'AUTO' : 'MANUAL';
+  const currentMode: BattleControlMode =
+    session.battleControlMode === 'AUTO' ? 'AUTO' : 'MANUAL';
+  if (
+    session.phase === 'finished' ||
+    session.phase === 'disposed' ||
+    session.status === 'ERROR' ||
+    session.status === 'ABORTED' ||
+    session.battleOutcome !== null ||
+    currentMode === safeMode
+  ) {
+    return { session, emittedEvents: [], meaningfulChange: false };
+  }
+
+  const emitted: CombatEventRecord[] = [];
+  let next: CombatSession = {
+    ...session,
+    battleControlMode: safeMode,
+  };
+  next = appendEvent(
+    next,
+    'BATTLE_CONTROL_MODE_CHANGED',
+    {
+      timestampMs: next.simulationTimeMs,
+      message: `Control mode changed to ${safeMode}`,
+      payload: {
+        battleControlMode: safeMode,
+        autoBattleEnabled: safeMode === 'AUTO',
+      },
+    },
+    emitted
+  );
+
+  return { session: next, emittedEvents: emitted, meaningfulChange: true };
+}
+
+/**
  * Disposes the active Combat Session, releasing the Action Lock and rejecting
  * all subsequent simulation steps and stale callbacks.
  */
@@ -729,6 +775,7 @@ export function disposeCombatSession(session: CombatSession): CombatSession {
     phase: 'disposed',
     status: cleaned.battleOutcome ? cleaned.status : 'ABORTED',
     isPaused: true,
+    battleControlMode: 'MANUAL',
     activeAction: null,
     skillCooldowns: {},
     skillReservations: [],

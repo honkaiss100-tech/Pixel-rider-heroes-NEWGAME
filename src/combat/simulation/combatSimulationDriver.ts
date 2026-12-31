@@ -17,11 +17,13 @@
  */
 
 import type { BattleSpeedMode } from '../../battleData';
-import type { CombatSession, CombatUnit } from '../../combatState';
+import type { BattleControlMode, CombatSession, CombatUnit } from '../../combatState';
 import {
   COMBAT_TIMING_CONFIG,
   getCombatUnitById,
   isUnitEligibleForAction,
+  selectBattleControlMode,
+  selectIsAutoBattleEnabled,
   setUnitHpRatio,
 } from '../../combatState';
 import type { SkillReservationEntry, SkillSlotKey } from '../../skillDatabase';
@@ -60,6 +62,7 @@ import {
   advanceOpeningPresentation,
   compareReadyUnits,
   disposeCombatSession,
+  setCombatSessionControlMode,
   setCombatSessionPaused,
   setCombatSessionSpeed,
   startCombatSession,
@@ -68,7 +71,9 @@ import {
 import type { CombatSimulationStepOptions } from './combatSimulation';
 import {
   buildAiDecisionTraceEntry,
-  evaluateUnitAiDecision,
+  DEFAULT_PLAYER_AUTO_PROFILE,
+  evaluateEnemyAiDecision,
+  evaluatePlayerAutoDecision,
   MAX_AI_COMMIT_ATTEMPTS,
   MAX_AI_TRACE_ENTRIES,
 } from './enemyAi';
@@ -76,6 +81,7 @@ import type {
   AiDecisionTraceEntry,
   AiDifficultyProfileId,
   AiPersonalityProfileId,
+  PlayerAutoProfileId,
 } from './enemyAi';
 
 export type SimulationNotificationReason = 'meaningful' | 'tick' | 'control' | 'lifecycle';
@@ -92,6 +98,8 @@ export interface CombatSimulationDriverOptions extends CombatSimulationStepOptio
   readonly enemyAiDifficulty?: AiDifficultyProfileId;
   /** Optional Phase 04.6 default enemy AI personality override. */
   readonly enemyAiPersonalityOverride?: AiPersonalityProfileId;
+  /** Optional Phase 04.7-B player Auto Battle profile (defaults strictly to BALANCED). */
+  readonly playerAutoProfile?: PlayerAutoProfileId;
   /** Enable bounded dev-only AI decision trace (default: true in DEV, false in prod). */
   readonly enableAiTrace?: boolean;
 }
@@ -119,7 +127,6 @@ export class CombatSimulationDriver {
   private suspendedByCutscene = false;
   private holdOwnerToken: string | null = null;
   private visibilityListenerAttached = false;
-  private autoBattleEnabled = false;
   private readonly enableAiTrace: boolean;
   private aiTraceSequence = 0;
   private aiDecisionTrace: AiDecisionTraceEntry[] = [];
@@ -322,8 +329,32 @@ export class CombatSimulationDriver {
     this.importPreBattleReservations(next);
   }
 
+  public getBattleControlMode(): BattleControlMode {
+    return selectBattleControlMode(this.session);
+  }
+
+  public isAutoBattleEnabled(): boolean {
+    return selectIsAutoBattleEnabled(this.session);
+  }
+
+  public setBattleControlMode(mode: BattleControlMode): void {
+    if (!this.isCurrentSessionValid()) return;
+    const res = setCombatSessionControlMode(this.session, mode);
+    if (res.session !== this.session) {
+      this.session = res.session;
+      this.emit('control');
+    }
+  }
+
   public setAutoBattle(enabled: boolean): void {
-    this.autoBattleEnabled = enabled;
+    this.setBattleControlMode(enabled ? 'AUTO' : 'MANUAL');
+  }
+
+  public toggleAutoBattle(): BattleControlMode {
+    const nextMode: BattleControlMode =
+      this.getBattleControlMode() === 'AUTO' ? 'MANUAL' : 'AUTO';
+    this.setBattleControlMode(nextMode);
+    return this.getBattleControlMode();
   }
 
   public executeSkill(
@@ -377,10 +408,12 @@ export class CombatSimulationDriver {
 
   /**
    * Attempts at most one legal Active/Ultimate action when the global Action Lock is free:
-   *   1) Ready player Auto Battle (Ultimate -> Active) when enabled
-   *   2) Lightweight Enemy AI (Ultimate -> Active when authored & legal)
-   * Note: Player FIFO queued reservations are evaluated authoritatively inside
-   * `stepCombatSimulation` BEFORE this hook is invoked.
+   *   1) Mandatory pending counterattacks (handled before this hook; guarded here too)
+   *   2) Manual player FIFO reservation queue (handled authoritatively before this hook;
+   *      when ANY valid manual reservation remains pending, Player Auto MUST NOT fire)
+   *   3) Player Auto Battle via shared Utility AI (only when session.battleControlMode === 'AUTO'
+   *      and the manual reservation queue is empty)
+   *   4) Independent Enemy AI via shared Utility AI (Phase 04.6)
    * Returns true if a skill started; otherwise caller runs Basic Attack fallback.
    */
   public tryDispatchReadySkillOrAI(targetSession?: CombatSession): boolean {
@@ -391,7 +424,8 @@ export class CombatSimulationDriver {
       activeSession.isPaused ||
       activeSession.battleOutcome !== null ||
       activeSession.actionController.isActionLocked ||
-      activeSession.activeAction !== null
+      activeSession.activeAction !== null ||
+      (activeSession.pendingCounterattacks?.length ?? 0) > 0
     ) {
       return false;
     }
@@ -427,35 +461,11 @@ export class CombatSimulationDriver {
       return false;
     }
 
-    // 2. Player Auto Battle (only when enabled; Phase 04.7 upgrades this further)
-    if (nextReady.side === 'player' && this.autoBattleEnabled) {
-      for (const slot of ['ultimateSkill', 'activeSkill'] as const) {
-        if (!nextReady.skills[slot].definition) continue;
-        if (
-          this.getSkillRemainingCooldownSeconds(
-            nextReady.battleUnitId,
-            slot,
-            activeSession.simulationTimeMs
-          ) > 0
-        ) {
-          continue;
-        }
-        const res = this.executeSkill(nextReady.battleUnitId, slot, false, activeSession);
-        if (res.ok) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    // 3. Authoritative Phase 04.6 Enemy Utility AI
-    if (nextReady.side === 'enemy') {
-      const decision = evaluateUnitAiDecision(activeSession, nextReady.battleUnitId, {
-        difficulty: this.options.enemyAiDifficulty,
-        personality: this.options.enemyAiPersonalityOverride,
-        executionOptions: this.options,
-      });
-
+    // Shared commit helper for both Player Auto and Enemy AI with bounded fallback attempts.
+    const commitAutomatedCandidates = (
+      controller: 'PLAYER_AUTO' | 'ENEMY_AI',
+      decision: ReturnType<typeof evaluateEnemyAiDecision>
+    ): boolean => {
       const candidates = decision.rankedCandidates;
       let fallbackReason: string | null = decision.fallbackReason;
       const attemptLimit = Math.min(MAX_AI_COMMIT_ATTEMPTS, candidates.length);
@@ -472,10 +482,52 @@ export class CombatSimulationDriver {
               this.aiTraceSequence,
               decision,
               null,
-              fallbackReason ?? 'BASIC_ATTACK_FALLBACK'
+              fallbackReason ?? 'BASIC_ATTACK_FALLBACK',
+              controller
             )
           );
           return false;
+        }
+
+        // Pre-commit revalidation guard to prevent stale Auto commitments or manual override races
+        if (!this.isCurrentSessionValid()) {
+          return false;
+        }
+        if (controller === 'PLAYER_AUTO') {
+          if (
+            selectBattleControlMode(this.session) !== 'AUTO' ||
+            selectBattleControlMode(activeSession) !== 'AUTO'
+          ) {
+            this.aiTraceSequence += 1;
+            this.recordAiTrace(
+              buildAiDecisionTraceEntry(
+                this.ownerSessionId,
+                this.aiTraceSequence,
+                decision,
+                null,
+                'AUTO_DISABLED_BEFORE_COMMIT',
+                controller
+              )
+            );
+            return false;
+          }
+          if (
+            selectSkillReservations(this.session).length > 0 ||
+            selectSkillReservations(activeSession).length > 0
+          ) {
+            this.aiTraceSequence += 1;
+            this.recordAiTrace(
+              buildAiDecisionTraceEntry(
+                this.ownerSessionId,
+                this.aiTraceSequence,
+                decision,
+                null,
+                'MANUAL_RESERVATION_OVERRIDE',
+                controller
+              )
+            );
+            return false;
+          }
         }
 
         const res = this.executeSkill(
@@ -494,7 +546,8 @@ export class CombatSimulationDriver {
               this.aiTraceSequence,
               { ...decision, selected: candidate },
               committedActionId,
-              i > 0 ? `FALLBACK_CANDIDATE_${i}` : null
+              i > 0 ? `FALLBACK_CANDIDATE_${i}` : null,
+              controller
             )
           );
           return true;
@@ -509,10 +562,42 @@ export class CombatSimulationDriver {
           this.aiTraceSequence,
           decision,
           null,
-          fallbackReason ?? 'FALLBACK_BASIC_ATTACK'
+          fallbackReason ?? 'FALLBACK_BASIC_ATTACK',
+          controller
         )
       );
       return false;
+    };
+
+    // 3. Authoritative Phase 04.7 Player Auto Battle (strictly honors MANUAL mode & pending queue)
+    if (nextReady.side === 'player') {
+      if (
+        selectBattleControlMode(this.session) !== 'AUTO' ||
+        selectBattleControlMode(activeSession) !== 'AUTO'
+      ) {
+        return false;
+      }
+      if (
+        selectSkillReservations(this.session).length > 0 ||
+        selectSkillReservations(activeSession).length > 0
+      ) {
+        return false;
+      }
+      const decision = evaluatePlayerAutoDecision(activeSession, nextReady.battleUnitId, {
+        profile: this.options.playerAutoProfile ?? DEFAULT_PLAYER_AUTO_PROFILE,
+        executionOptions: this.options,
+      });
+      return commitAutomatedCandidates('PLAYER_AUTO', decision);
+    }
+
+    // 4. Independent Authoritative Phase 04.6 Enemy Utility AI
+    if (nextReady.side === 'enemy') {
+      const decision = evaluateEnemyAiDecision(activeSession, nextReady.battleUnitId, {
+        difficulty: this.options.enemyAiDifficulty,
+        personality: this.options.enemyAiPersonalityOverride,
+        executionOptions: this.options,
+      });
+      return commitAutomatedCandidates('ENEMY_AI', decision);
     }
 
     return false;
@@ -985,7 +1070,6 @@ export class CombatSimulationDriver {
     this.stopLoop();
     this.simAccumulatorMs = 0;
     this.lastFrameTimeMs = null;
-    this.autoBattleEnabled = false;
     this.suspendedByCutscene = false;
     this.holdOwnerToken = null;
     this.aiDecisionTrace = [];

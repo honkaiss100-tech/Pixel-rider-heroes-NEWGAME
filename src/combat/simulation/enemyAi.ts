@@ -62,6 +62,33 @@ export type AiPersonalityProfileId =
 
 export type AiDifficultyProfileId = 'EASY' | 'NORMAL' | 'HARD';
 
+/**
+ * Phase 04.7-B Player Auto Battle profile architecture.
+ * Production defaults strictly to BALANCED (no speculative profile UI).
+ */
+export type PlayerAutoProfileId =
+  | 'BALANCED'
+  | 'AGGRESSIVE'
+  | 'SURVIVAL'
+  | 'RESOURCE_SAVER';
+
+export const DEFAULT_PLAYER_AUTO_PROFILE: PlayerAutoProfileId = 'BALANCED';
+
+export function resolvePlayerAutoPersonality(
+  profile?: PlayerAutoProfileId
+): AiPersonalityProfileId {
+  switch (profile) {
+    case 'AGGRESSIVE':
+      return 'AGGRESSIVE';
+    case 'SURVIVAL':
+      return 'DEFENSIVE';
+    case 'RESOURCE_SAVER':
+    case 'BALANCED':
+    default:
+      return 'BALANCED';
+  }
+}
+
 export type AiActionCategory =
   | 'basic_attack'
   | 'active_attack'
@@ -240,6 +267,9 @@ export interface AiDecisionTraceEntry {
   readonly timestampMs: number;
   readonly enemyBattleUnitId: string;
   readonly enemyDisplayName: string;
+  /** Optional Phase 04.7-B metadata identifying whether trace belongs to Enemy AI or Player Auto. */
+  readonly casterSide?: 'player' | 'enemy';
+  readonly controller?: 'ENEMY_AI' | 'PLAYER_AUTO';
   readonly personality: AiPersonalityProfileId;
   readonly difficulty: AiDifficultyProfileId;
   readonly candidates: readonly {
@@ -1281,6 +1311,91 @@ export function evaluateUnitAiDecision(
 }
 
 /**
+ * Phase 04.6 Enemy AI controller delegating directly to the shared Utility AI core.
+ * Preserves unit/encounter personality overrides and enemy difficulty settings.
+ */
+export function evaluateEnemyAiDecision(
+  session: CombatSession,
+  enemyBattleUnitId: string,
+  options?: AiDecisionOptions
+): AiDecisionResult {
+  const caster = getCombatUnitById(session, enemyBattleUnitId);
+  if (caster && caster.side !== 'enemy') {
+    return {
+      casterBattleUnitId: caster.battleUnitId,
+      casterDisplayName: caster.displayName,
+      casterSide: caster.side,
+      personality: resolveAiPersonalityForUnit(caster, options?.personality),
+      difficulty: options?.difficulty ?? 'NORMAL',
+      simulationTimeMs: session.simulationTimeMs,
+      selected: null,
+      rankedCandidates: [],
+      rejectedCandidates: [],
+      activeTauntTargetId: null,
+      fallbackReason: 'SIDE_MISMATCH',
+    };
+  }
+  return evaluateUnitAiDecision(session, enemyBattleUnitId, options);
+}
+
+export interface PlayerAutoDecisionOptions {
+  readonly profile?: PlayerAutoProfileId;
+  readonly executionOptions?: SkillExecutionOptions;
+}
+
+/**
+ * Phase 04.7-B Player Auto Battle controller delegating directly to the shared
+ * Phase 04.6 Utility AI core without duplicating scoring, eligibility, or targeting.
+ *
+ * Strict guardrails:
+ *  - Controls player-side units ONLY.
+ *  - Requires authoritative `session.battleControlMode === 'AUTO'`.
+ *  - Respects ALL pending manual reservations (never fires when queue is non-empty).
+ *  - Uses the BALANCED profile by default.
+ */
+export function evaluatePlayerAutoDecision(
+  session: CombatSession,
+  playerBattleUnitId: string,
+  options?: PlayerAutoDecisionOptions
+): AiDecisionResult {
+  const caster = getCombatUnitById(session, playerBattleUnitId);
+  const personality = resolvePlayerAutoPersonality(
+    options?.profile ?? DEFAULT_PLAYER_AUTO_PROFILE
+  );
+  const baseRejected = {
+    casterBattleUnitId: caster?.battleUnitId ?? playerBattleUnitId,
+    casterDisplayName: caster?.displayName ?? playerBattleUnitId,
+    casterSide: caster?.side ?? ('player' as const),
+    personality,
+    difficulty: 'NORMAL' as AiDifficultyProfileId,
+    simulationTimeMs: session.simulationTimeMs,
+    selected: null,
+    rankedCandidates: [] as readonly AiDecisionCandidate[],
+    rejectedCandidates: [] as readonly AiRejectedCandidate[],
+    activeTauntTargetId: null,
+  };
+
+  if (!caster) {
+    return { ...baseRejected, fallbackReason: 'CASTER_NOT_FOUND' };
+  }
+  if (caster.side !== 'player') {
+    return { ...baseRejected, fallbackReason: 'SIDE_MISMATCH' };
+  }
+  if (session.battleControlMode !== 'AUTO') {
+    return { ...baseRejected, fallbackReason: 'AUTO_DISABLED' };
+  }
+  if ((session.skillReservations?.length ?? 0) > 0) {
+    return { ...baseRejected, fallbackReason: 'MANUAL_RESERVATION_PENDING' };
+  }
+
+  return evaluateUnitAiDecision(session, playerBattleUnitId, {
+    personality,
+    difficulty: 'NORMAL',
+    executionOptions: options?.executionOptions,
+  });
+}
+
+/**
  * Formats a compact, bounded dev-only decision trace entry (zero full combat snapshot storage).
  */
 export function buildAiDecisionTraceEntry(
@@ -1288,14 +1403,19 @@ export function buildAiDecisionTraceEntry(
   traceSequence: number,
   decision: AiDecisionResult,
   committedActionId: string | null,
-  fallbackReason?: string | null
+  fallbackReason?: string | null,
+  controller?: 'ENEMY_AI' | 'PLAYER_AUTO'
 ): AiDecisionTraceEntry {
+  const resolvedController =
+    controller ?? (decision.casterSide === 'player' ? 'PLAYER_AUTO' : 'ENEMY_AI');
   return {
     traceId: `${sessionId}_ai_${String(traceSequence).padStart(4, '0')}`,
     sessionId,
     timestampMs: decision.simulationTimeMs,
     enemyBattleUnitId: decision.casterBattleUnitId,
     enemyDisplayName: decision.casterDisplayName,
+    casterSide: decision.casterSide,
+    controller: resolvedController,
     personality: decision.personality,
     difficulty: decision.difficulty,
     candidates: decision.rankedCandidates.slice(0, 8).map((c) => ({
