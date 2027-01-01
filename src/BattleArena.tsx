@@ -818,7 +818,7 @@ export interface BattleFormationProps {
   /** Current session & wave identity so transient VFX clear immediately across waves/sessions. */
   sessionId?: string;
   waveCurrent?: number;
-  /** When true (QUICK mode), omits optional defeat disintegration VFX for crisp instant removal. */
+  /** Retained optional prop. Quick Mode is strictly Ultimate-cinematic-only and never alters battlefield VFX or timing. */
   isQuickMode?: boolean;
 }
 
@@ -894,7 +894,6 @@ export const BattleFormation = memo(function BattleFormation({
   unitPassiveAuras,
   sessionId,
   waveCurrent,
-  isQuickMode = false,
 }: BattleFormationProps) {
   const allUnits = useMemo<RenderUnitEntry[]>(() => {
     const playerBySlot = new Map<string, TeamFormationSlot>();
@@ -1122,7 +1121,7 @@ export const BattleFormation = memo(function BattleFormation({
           side: unit.side,
           accentColor: unit.enemy?.accentColor ?? (unit.side === 'ENEMY' ? '#F87171' : '#FDE68A'),
         });
-      } else if (prevAliveKeysRef.current.has(unit.key) && !isQuickMode) {
+      } else if (prevAliveKeysRef.current.has(unit.key)) {
         const cached = lastUnitAnchorRef.current.get(unit.key);
         const burstX = cached?.screenX ?? unit.screenX;
         const burstY = cached?.screenY ?? unit.screenY;
@@ -1154,7 +1153,7 @@ export const BattleFormation = memo(function BattleFormation({
         burstTimersRef.current.set(burst.id, timerId);
       }
     }
-  }, [allUnits, battleSpeed, isQuickMode, sceneKey]);
+  }, [allUnits, battleSpeed, sceneKey]);
 
   // Natural unscaled idle frame ticks shared across all 6 approved Chapter 01 monsters
   const hasLivingAgileMonster = useMemo(

@@ -38,6 +38,15 @@ import type {
   ResourceDungeonId,
 } from './equipmentDatabase';
 
+import type {
+  SummonPersistenceState,
+  SummonTicketItemId,
+} from '../summon/summonTypes';
+import {
+  createEmptySummonState,
+  normalizeSummonPersistenceState,
+} from '../summon/summonTypes';
+
 export type ItemCategory =
   | 'CURRENCY'
   | 'EXP_MATERIAL'
@@ -45,6 +54,7 @@ export type ItemCategory =
   | 'EVOLUTION_MATERIAL'
   | 'SKILL_MATERIAL'
   | 'EQUIPMENT_MATERIAL'
+  | 'SUMMON_TICKET'
   | 'RIDER_CARD'
   | 'UNIVERSAL_RIDER_CARD';
 
@@ -124,6 +134,8 @@ export interface ItemDefinition {
     | 'evolution_core_sr'
     | 'evolution_core_ssr'
     | 'evolution_core_ur'
+    | 'summon_ticket_standard'
+    | 'summon_ticket_featured'
     | 'rider_card'
     | 'universal_rider_card';
   readonly sortOrder: number;
@@ -199,6 +211,16 @@ export const EQUIPMENT_ENHANCEMENT_MATERIAL_ORDER: readonly EquipmentEnhancement
     'enhancement_stone_master',
     'equipment_exp_credit',
   ]);
+
+export const SUMMON_TICKET_ITEM_ID = Object.freeze({
+  STANDARD: 'summon_ticket_standard' as const,
+  FEATURED: 'summon_ticket_featured' as const,
+});
+
+export const SUMMON_TICKET_ORDER: readonly SummonTicketItemId[] = Object.freeze([
+  'summon_ticket_standard',
+  'summon_ticket_featured',
+]);
 
 export const ENHANCEMENT_FORGE_DUNGEON_ID = 'enhancement_forge' as const;
 
@@ -672,6 +694,30 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
     iconKey: 'rider_core',
     sortOrder: 63,
   },
+  {
+    id: 'summon_ticket_standard',
+    name: 'Standard Summon Ticket',
+    shortName: 'Std. Ticket',
+    category: 'SUMMON_TICKET',
+    description: 'Used to recruit Riders from the permanent Standard Summon banner.',
+    color: '#659BCD',
+    accentColor: '#E8F2FF',
+    iconAsset: '',
+    iconKey: 'summon_ticket_standard',
+    sortOrder: 70,
+  },
+  {
+    id: 'summon_ticket_featured',
+    name: 'Featured Summon Ticket',
+    shortName: 'Feat. Ticket',
+    category: 'SUMMON_TICKET',
+    description: 'Used to recruit Riders from Featured Summon rate-up banners.',
+    color: '#C9A353',
+    accentColor: '#FFF0B2',
+    iconAsset: '',
+    iconKey: 'summon_ticket_featured',
+    sortOrder: 71,
+  },
 ];
 
 export const ITEM_DATABASE: readonly ItemDefinition[] = [
@@ -699,6 +745,7 @@ export const ALL_CARD_ITEM_IDS: readonly string[] = [
 
 export const ALL_INVENTORY_ITEM_IDS: readonly string[] = [
   ...ALL_PROGRESSION_ITEM_IDS,
+  ...SUMMON_TICKET_ORDER,
   ...ALL_CARD_ITEM_IDS,
 ];
 
@@ -780,6 +827,10 @@ export interface BattleRewardReceipt {
   readonly goldGranted: number;
   readonly expGranted: number;
   readonly itemsGranted: readonly BattleItemGrantRecord[];
+  /** Immutable snapshots of Equipment Instances granted by this battle settlement (if any). */
+  readonly equipmentGranted?: readonly EquipmentInstance[];
+  /** Number of rolled Equipment drops blocked because inventory capacity was full. */
+  readonly equipmentDropsBlockedByCapacity?: number;
   readonly dungeonUnlocksGranted: readonly string[];
   readonly characterProgressions: readonly BattleCharacterProgressionReceipt[];
   readonly clearedStageRecorded: boolean;
@@ -822,6 +873,8 @@ export interface PlayerInventoryState {
   battleRewardReceipts?: Record<string, BattleRewardReceipt>;
   /** Recoverable failed/interrupted Adventure settlement marker (Phase 04.8-E). */
   pendingBattleSettlement?: PendingBattleRewardSettlement | null;
+  /** Persistent Summon pity counters, bounded history, and committed tx receipts (Batch 04). */
+  summonState?: SummonPersistenceState;
 }
 
 export interface InventorySaveResult {
@@ -873,13 +926,15 @@ export function createEmptyInventory(): PlayerInventoryState {
     enhancement_stone_advanced: 0,
     enhancement_stone_master: 0,
     equipment_exp_credit: 0,
+    summon_ticket_standard: 0,
+    summon_ticket_featured: 0,
     [UNIVERSAL_RIDER_CARD_ID]: 0,
   };
   for (const cardId of RIDER_CARD_ITEM_IDS) {
     items[cardId] = 0;
   }
   return {
-    version: 2,
+    version: 3,
     gold: 0,
     expCredit: 0,
     items,
@@ -898,6 +953,7 @@ export function createEmptyInventory(): PlayerInventoryState {
     clearedStageIds: [],
     battleRewardReceipts: {},
     pendingBattleSettlement: null,
+    summonState: createEmptySummonState(),
   };
 }
 
@@ -1100,7 +1156,7 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
       : null;
 
   return {
-    version: 2,
+    version: 3,
     gold: toSafeNonNegativeInt(src.gold),
     expCredit: toSafeNonNegativeInt(src.expCredit),
     items,
@@ -1113,6 +1169,7 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
     clearedStageIds,
     battleRewardReceipts,
     pendingBattleSettlement,
+    summonState: normalizeSummonPersistenceState(src.summonState),
   };
 }
 

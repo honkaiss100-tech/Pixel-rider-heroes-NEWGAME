@@ -49,7 +49,17 @@ import type {
   RiderFormDefinition,
   RiderStats,
 } from './riderDatabase';
-import type { SkillDefinition, SkillSlotKey, TeamFormationSlot } from './skillDatabase';
+import {
+  DEFAULT_MAX_SKILL_RESERVATIONS,
+  SKILL_BY_ID,
+  validateSkillReservations,
+} from './skillDatabase';
+import type {
+  SkillDefinition,
+  SkillReservationEntry,
+  SkillSlotKey,
+  TeamFormationSlot,
+} from './skillDatabase';
 import { resolveProgressionRiderId } from './progression/progressionConfig';
 import { calculateCharacterStats } from './progression/statCalculator';
 import { getAwakeningAbilitiesForRider } from './progression/awakeningDatabase';
@@ -103,10 +113,17 @@ export interface TeamMemberReference {
   formId?: string | null;
 }
 
+export interface PresetSkillQueueEntry {
+  readonly riderId: string;
+  readonly skillId: string;
+}
+
 export interface TeamPreset {
   id: string;
   name: string;
   slots: Record<TeamPosition, TeamMemberReference | null>;
+  /** Stable position-independent pre-battle Skill Queue (defaults to [] for older saves). */
+  skillQueue?: PresetSkillQueueEntry[];
 }
 
 export interface TeamFormationState {
@@ -204,6 +221,8 @@ export interface BattleEntrySnapshot {
   readonly createdAt: number;
   readonly members: readonly DeployedBattleMember[];
   readonly teamSlots: readonly TeamFormationSlot[];
+  /** Validated pre-battle Skill Queue snapshot transferred exactly once at combat init. */
+  readonly initialReservations?: readonly SkillReservationEntry[];
 }
 
 export interface AssignMemberOptions {
@@ -258,6 +277,7 @@ export function createEmptyPreset(indexZeroBased: number): TeamPreset {
     id: getDefaultPresetId(indexZeroBased),
     name: getDefaultPresetName(indexZeroBased),
     slots: createEmptySlots(),
+    skillQueue: [],
   };
 }
 
@@ -306,6 +326,123 @@ export function presetToBattleSlots(preset: TeamPreset): TeamFormationSlot[] {
     });
   }
   return list;
+}
+
+/**
+ * Resolves a preset's position-independent `skillQueue` into authoritative
+ * `SkillReservationEntry[]` bound to each Rider's current slot (`P1`/`P2`/`P3`).
+ * Reuses `validateSkillReservations` from `skillDatabase.ts` so:
+ *  - Only Active & Ultimate skills belonging to the Rider's active Form are valid
+ *  - Duplicate skillId reservations are rejected
+ *  - Maximum queue capacity (default 3) is enforced
+ *  - Moving/swapping a Rider across P1/P2/P3 preserves its reservations
+ *  - Removing a Rider or switching to a Form without that skill drops invalid entries
+ */
+export function resolvePresetSkillQueue(
+  preset: TeamPreset,
+  options?: {
+    forms?: readonly RiderFormDefinition[];
+    maxReservations?: number;
+  }
+): SkillReservationEntry[] {
+  const rawQueue = Array.isArray(preset.skillQueue) ? preset.skillQueue : [];
+  if (rawQueue.length === 0) {
+    return [];
+  }
+  const forms = options?.forms ?? RIDER_FORMS;
+  const maxReservations = options?.maxReservations ?? DEFAULT_MAX_SKILL_RESERVATIONS;
+  const teamSlots = presetToBattleSlots(preset);
+
+  const slotByRiderId = new Map<string, TeamFormationSlot>();
+  const allowedSkillIdsBySlot: Record<string, ReadonlySet<string>> = {};
+  const skillsById: Record<string, SkillDefinition> = { ...SKILL_BY_ID };
+
+  for (const slot of teamSlots) {
+    if (!slot.riderId) continue;
+    const rider = getRiderById(slot.riderId);
+    if (!rider) continue;
+    slotByRiderId.set(rider.id, slot);
+    const form = resolveMemberForm(rider.id, slot.formId, forms);
+    const resolvedSkills = resolveRiderSkills(rider, form);
+    const allowed = new Set<string>();
+    if (resolvedSkills.activeSkill) {
+      allowed.add(resolvedSkills.activeSkill.skillId);
+      skillsById[resolvedSkills.activeSkill.skillId] = resolvedSkills.activeSkill;
+    }
+    if (resolvedSkills.ultimateSkill) {
+      allowed.add(resolvedSkills.ultimateSkill.skillId);
+      skillsById[resolvedSkills.ultimateSkill.skillId] = resolvedSkills.ultimateSkill;
+    }
+    allowedSkillIdsBySlot[slot.teamSlotId] = allowed;
+  }
+
+  const candidateEntries: SkillReservationEntry[] = [];
+  rawQueue.forEach((entry, idx) => {
+    if (
+      !entry ||
+      typeof entry.riderId !== 'string' ||
+      typeof entry.skillId !== 'string'
+    ) {
+      return;
+    }
+    const slot = slotByRiderId.get(entry.riderId);
+    if (!slot) {
+      return;
+    }
+    candidateEntries.push({
+      teamSlotId: slot.teamSlotId,
+      riderId: entry.riderId,
+      skillId: entry.skillId,
+      reservationOrder: idx + 1,
+    });
+  });
+
+  return validateSkillReservations(
+    candidateEntries,
+    teamSlots,
+    maxReservations,
+    skillsById,
+    allowedSkillIdsBySlot
+  ).sanitized;
+}
+
+/**
+ * Returns sanitized position-independent `{ riderId, skillId }[]` entries
+ * valid for the given preset's current team composition and Forms.
+ */
+export function sanitizePresetSkillQueue(
+  preset: TeamPreset,
+  entries: readonly { readonly riderId: string; readonly skillId: string }[],
+  options?: {
+    forms?: readonly RiderFormDefinition[];
+    maxReservations?: number;
+  }
+): PresetSkillQueueEntry[] {
+  const tempPreset: TeamPreset = {
+    ...preset,
+    skillQueue: entries.map((e) => ({ riderId: e.riderId, skillId: e.skillId })),
+  };
+  return resolvePresetSkillQueue(tempPreset, options).map((entry) => ({
+    riderId: entry.riderId,
+    skillId: entry.skillId,
+  }));
+}
+
+/**
+ * Updates a preset's saved pre-battle Skill Queue with authoritative validation.
+ */
+export function updatePresetSkillQueue(
+  preset: TeamPreset,
+  entries: readonly { readonly riderId: string; readonly skillId: string }[],
+  options?: {
+    forms?: readonly RiderFormDefinition[];
+    maxReservations?: number;
+  }
+): TeamPreset {
+  return {
+    ...preset,
+    skillQueue: sanitizePresetSkillQueue(preset, entries, options),
+  };
 }
 
 export function findMemberPosition(
@@ -625,9 +762,13 @@ export function assignMemberToSlot(
       [existingExactPos]: destinationMember ? { ...destinationMember } : null,
     };
     const nextPreset: TeamPreset = { ...preset, slots: nextSlots };
+    const validatedPreset = {
+      ...nextPreset,
+      skillQueue: sanitizePresetSkillQueue(nextPreset, nextPreset.skillQueue ?? [], { forms }),
+    };
     return destinationMember
-      ? { status: 'SWAPPED', preset: nextPreset, swappedWith: existingExactPos }
-      : { status: 'MOVED', preset: nextPreset, fromPosition: existingExactPos };
+      ? { status: 'SWAPPED', preset: validatedPreset, swappedWith: existingExactPos }
+      : { status: 'MOVED', preset: validatedPreset, fromPosition: existingExactPos };
   }
 
   // Canonical identity duplicate check against all OTHER positions
@@ -666,9 +807,17 @@ export function assignMemberToSlot(
           formId: normalizedFormId,
         },
       };
+      const nextReplacedPreset: TeamPreset = { ...preset, slots: nextSlots };
       return {
         status: 'REPLACED',
-        preset: { ...preset, slots: nextSlots },
+        preset: {
+          ...nextReplacedPreset,
+          skillQueue: sanitizePresetSkillQueue(
+            nextReplacedPreset,
+            nextReplacedPreset.skillQueue ?? [],
+            { forms }
+          ),
+        },
         replacedPosition: pos,
       };
     }
@@ -685,7 +834,10 @@ export function assignMemberToSlot(
   const nextPreset: TeamPreset = { ...preset, slots: nextSlots };
   return {
     status: hadPrevious ? 'REPLACED' : 'ASSIGNED',
-    preset: nextPreset,
+    preset: {
+      ...nextPreset,
+      skillQueue: sanitizePresetSkillQueue(nextPreset, nextPreset.skillQueue ?? [], { forms }),
+    },
   };
 }
 
@@ -709,17 +861,21 @@ export function changeSlotForm(
   if (!isFormUnlockedForPlayer(form, roster)) {
     return { ok: false, preset, error: `${form.formName} is locked.` };
   }
+  const nextPreset: TeamPreset = {
+    ...preset,
+    slots: {
+      ...preset.slots,
+      [position]: {
+        ...member,
+        formId: form.formId,
+      },
+    },
+  };
   return {
     ok: true,
     preset: {
-      ...preset,
-      slots: {
-        ...preset.slots,
-        [position]: {
-          ...member,
-          formId: form.formId,
-        },
-      },
+      ...nextPreset,
+      skillQueue: sanitizePresetSkillQueue(nextPreset, nextPreset.skillQueue ?? [], { forms }),
     },
   };
 }
@@ -731,12 +887,16 @@ export function removeMemberFromSlot(
   if (!preset.slots[position]) {
     return preset;
   }
-  return {
+  const nextPreset: TeamPreset = {
     ...preset,
     slots: {
       ...preset.slots,
       [position]: null,
     },
+  };
+  return {
+    ...nextPreset,
+    skillQueue: sanitizePresetSkillQueue(nextPreset, nextPreset.skillQueue ?? []),
   };
 }
 
@@ -744,6 +904,7 @@ export function clearTeamPreset(preset: TeamPreset): TeamPreset {
   return {
     ...preset,
     slots: createEmptySlots(),
+    skillQueue: [],
   };
 }
 
@@ -896,6 +1057,7 @@ export function migrateTeamFormationData(
             id?: unknown;
             name?: unknown;
             slots?: Record<string, unknown>;
+            skillQueue?: unknown;
           }
         | undefined;
 
@@ -936,7 +1098,19 @@ export function migrateTeamFormationData(
         slots[pos] = normalized;
       }
 
-      return { id, name, slots };
+      const rawQueue = Array.isArray(candidate.skillQueue)
+        ? candidate.skillQueue.filter(
+            (q): q is { riderId: string; skillId: string } =>
+              Boolean(q) &&
+              typeof q === 'object' &&
+              typeof (q as { riderId?: unknown }).riderId === 'string' &&
+              typeof (q as { skillId?: unknown }).skillId === 'string'
+          )
+        : [];
+      const basePreset: TeamPreset = { id, name, slots, skillQueue: [] };
+      const skillQueue = sanitizePresetSkillQueue(basePreset, rawQueue, { forms });
+
+      return { id, name, slots, skillQueue };
     });
 
     const activeExists = presets.some((p) => p.id === parsed.activePresetId);
@@ -1199,6 +1373,10 @@ export function buildBattleEntrySnapshot(
     });
   }
 
+  const initialReservations = Object.freeze(
+    resolvePresetSkillQueue(preset, { forms })
+  );
+
   return {
     ok: true,
     validation,
@@ -1209,6 +1387,7 @@ export function buildBattleEntrySnapshot(
       createdAt: Date.now(),
       members,
       teamSlots,
+      initialReservations,
     },
   };
 }

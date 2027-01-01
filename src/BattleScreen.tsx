@@ -152,6 +152,7 @@ function createFreshCombatBundle(
     waveCurrent: 1,
     waveTotal: stageDef ? stageDef.waves.length : BURNING_CHURCH_STAGE.waveTotal,
     waves: runtimeWaves,
+    initialReservations: effectiveSnapshot.initialReservations,
   });
   const attemptId = createBattleAttemptId(
     session.sessionId,
@@ -1448,6 +1449,8 @@ export default function BattleScreen({
               goldGranted={receipt?.goldGranted ?? 0}
               expGranted={receipt?.expGranted ?? 0}
               itemsGranted={receipt?.itemsGranted ?? []}
+              equipmentGranted={receipt?.equipmentGranted ?? []}
+              equipmentDropsBlockedByCapacity={receipt?.equipmentDropsBlockedByCapacity ?? 0}
               dungeonUnlocksCount={receipt?.dungeonUnlocksGranted.length ?? 0}
               characterProgressions={receipt?.characterProgressions ?? []}
               controlModeLabel={resultSnapshot?.controlMode}

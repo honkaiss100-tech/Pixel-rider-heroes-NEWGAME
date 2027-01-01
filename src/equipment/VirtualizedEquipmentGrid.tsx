@@ -58,18 +58,21 @@ export function VirtualizedEquipmentGrid({
 
     const measure = () => {
       setViewport({
-        width: el.clientWidth || 600,
-        height: el.clientHeight || 400,
+        width: Math.max(180, el.clientWidth || 600),
+        height: Math.max(140, el.clientHeight || 400),
       });
     };
     measure();
 
+    window.addEventListener('resize', measure);
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(measure);
       ro.observe(el);
-      return () => ro.disconnect();
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', measure);
+      };
     }
-    window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, []);
 
@@ -132,7 +135,7 @@ export function VirtualizedEquipmentGrid({
         setScrollTop(nextTop);
         onScrollTopChange(nextTop);
       }}
-      className="relative h-full min-h-0 overflow-y-auto overflow-x-hidden border border-[#303642] bg-[#0C0E12]/70"
+      className="relative h-full min-h-[140px] flex-1 overflow-y-auto overflow-x-hidden border border-[#303642] bg-[#0C0E12]/70"
       data-testid="virtualized-equipment-grid"
       data-total-items={items.length}
       data-rendered-cards={visibleItems.length}

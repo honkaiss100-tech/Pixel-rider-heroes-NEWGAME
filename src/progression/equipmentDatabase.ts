@@ -1726,6 +1726,85 @@ export function validateEquipmentLoadoutIntegrity(
   };
 }
 
+export interface EquipmentLoadoutReconciliationResult {
+  readonly roster: PlayerRosterSaveData;
+  readonly changed: boolean;
+  readonly clearedOrphanCount: number;
+  readonly clearedSlotMismatchCount: number;
+  readonly clearedDuplicateCount: number;
+}
+
+/**
+ * Non-destructive loadout reconciliation:
+ * Clears only orphaned (missing instance), slot-mismatched, or duplicate
+ * cross-Rider `equipmentReferences` pointers. Never deletes owned Equipment
+ * Instances and returns the exact input `roster` reference when already clean.
+ */
+export function reconcileEquipmentLoadoutReferences(
+  roster: PlayerRosterSaveData,
+  inventory: Pick<PlayerInventoryState, 'equipmentInstances'> | null | undefined
+): EquipmentLoadoutReconciliationResult {
+  const owned = getOwnedEquipmentInstances(inventory);
+  const seenAssignments = new Set<string>();
+  let changed = false;
+  let clearedOrphanCount = 0;
+  let clearedSlotMismatchCount = 0;
+  let clearedDuplicateCount = 0;
+  let nextOwnedRiders: PlayerRosterSaveData['ownedRiders'] | null = null;
+
+  for (const [riderId, record] of Object.entries(roster.ownedRiders)) {
+    const raw = record?.equipmentReferences;
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+    let nextRefs: Record<string, string | null> | null = null;
+    for (const slot of EQUIPMENT_SLOTS) {
+      const refVal = raw[slot];
+      if (typeof refVal !== 'string' || refVal.length === 0) {
+        continue;
+      }
+      const instance = owned[refVal];
+      if (!instance) {
+        if (!nextRefs) nextRefs = { ...raw };
+        nextRefs[slot] = null;
+        clearedOrphanCount += 1;
+        changed = true;
+        continue;
+      }
+      if (instance.slot !== slot) {
+        if (!nextRefs) nextRefs = { ...raw };
+        nextRefs[slot] = null;
+        clearedSlotMismatchCount += 1;
+        changed = true;
+        continue;
+      }
+      if (seenAssignments.has(refVal)) {
+        if (!nextRefs) nextRefs = { ...raw };
+        nextRefs[slot] = null;
+        clearedDuplicateCount += 1;
+        changed = true;
+        continue;
+      }
+      seenAssignments.add(refVal);
+    }
+    if (nextRefs) {
+      if (!nextOwnedRiders) nextOwnedRiders = { ...roster.ownedRiders };
+      nextOwnedRiders[riderId] = {
+        ...record,
+        equipmentReferences: nextRefs as Readonly<Record<string, string | null>>,
+      };
+    }
+  }
+
+  return {
+    roster: changed && nextOwnedRiders ? { ...roster, ownedRiders: nextOwnedRiders } : roster,
+    changed,
+    clearedOrphanCount,
+    clearedSlotMismatchCount,
+    clearedDuplicateCount,
+  };
+}
+
 export function auditEquipmentSaveIntegrity(
   roster: PlayerRosterSaveData,
   inventory: Pick<PlayerInventoryState, 'equipmentInstances'> | null | undefined,

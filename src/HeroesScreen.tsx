@@ -54,6 +54,7 @@ export interface ArchiveState {
   selectedRiderId: string | null;
   scrollTop: number;
   previewRarities: boolean;
+  searchQuery?: string;
 }
 
 export const DEFAULT_ARCHIVE_STATE: ArchiveState = {
@@ -65,6 +66,7 @@ export const DEFAULT_ARCHIVE_STATE: ArchiveState = {
   selectedRiderId: null,
   scrollTop: 0,
   previewRarities: false,
+  searchQuery: '',
 };
 
 /**
@@ -149,6 +151,13 @@ export function filterAndSortRiders(
     const effectiveRarity = resolveDisplayRarity(rider, state.previewRarities, roster);
     if (state.rarityFilter !== 'ALL' && effectiveRarity !== state.rarityFilter) {
       return false;
+    }
+    const q = (state.searchQuery ?? '').trim().toLowerCase();
+    if (q.length > 0) {
+      const hay = `${rider.name} ${rider.fullName} ${rider.id} ${rider.baseForm}`.toLowerCase();
+      if (!hay.includes(q)) {
+        return false;
+      }
     }
     return true;
   });
@@ -313,6 +322,7 @@ export default function HeroesScreen({
     if (archiveState.classFilter !== 'ALL') count++;
     if (archiveState.ownershipFilter !== 'ALL') count++;
     if (archiveState.rarityFilter !== 'ALL') count++;
+    if ((archiveState.searchQuery ?? '').trim().length > 0) count++;
     return count;
   }, [archiveState]);
 
@@ -420,6 +430,7 @@ export default function HeroesScreen({
       classFilter: 'ALL',
       ownershipFilter: 'ALL',
       rarityFilter: 'ALL',
+      searchQuery: '',
     });
   }, [onUpdateArchiveState]);
 
@@ -823,6 +834,14 @@ export default function HeroesScreen({
           {/* Quiet inline count / active preview strip */}
           <div className="archive-grid-meta">
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9299A6]">
+              <input
+                type="search"
+                value={archiveState.searchQuery ?? ''}
+                onChange={(e) => onUpdateArchiveState({ searchQuery: e.target.value })}
+                placeholder={lang === 'th' ? 'ค้นหาชื่อไรเดอร์...' : 'Search Riders...'}
+                aria-label={lang === 'th' ? 'ค้นหาชื่อไรเดอร์' : 'Search Riders'}
+                className="w-[140px] border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9] placeholder:text-[#525C6E] focus:border-[#C9A353] focus:outline-none sm:w-[180px]"
+              />
               <span className="tabular-nums text-[#E8E9ED]">
                 {displayedRiders.length}
                 {displayedRiders.length !== RIDER_DATABASE.length

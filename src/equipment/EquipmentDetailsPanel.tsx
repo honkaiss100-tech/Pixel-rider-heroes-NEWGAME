@@ -33,6 +33,8 @@ export interface EquipmentDetailsPanelProps {
   equippedRiderId: string | null;
   activeRiderId: string;
   activeRiderOwned: boolean;
+  /** When false (Global Inventory mode), hides Rider-specific Equip/Unequip/Transfer/Compare buttons. */
+  showRiderActions?: boolean;
   inventory: PlayerInventoryState;
   roster: PlayerRosterSaveData;
   lang: Language;
@@ -52,6 +54,7 @@ export const EquipmentDetailsPanel = memo(function EquipmentDetailsPanel({
   equippedRiderId,
   activeRiderId,
   activeRiderOwned,
+  showRiderActions = true,
   inventory,
   roster,
   lang,
@@ -69,14 +72,16 @@ export const EquipmentDetailsPanel = memo(function EquipmentDetailsPanel({
 
   if (!instance) {
     return (
-      <div className="flex h-full min-h-[200px] items-center justify-center border border-[#303642] bg-[#181C24] p-4 text-center text-xs text-[#9299A6]">
+      <div className="flex h-full min-h-0 items-center justify-center border border-[#303642] bg-[#181C24] p-4 text-center text-xs text-[#9299A6]">
         {t.selectItemPrompt}
       </div>
     );
   }
 
   const def = EQUIPMENT_DEFINITION_REGISTRY[instance.definitionId];
-  const displayName = def?.localizedName[lang] ?? `${getLocalizedSlotLabel(instance.slot, lang)} · ${instance.rarity}`;
+  const displayName =
+    def?.localizedName[lang] ??
+    `${getLocalizedSetName(instance.setId, lang)} ${getLocalizedSlotLabel(instance.slot, lang)}`;
   const isExclusive = instance.slot === EXCLUSIVE_EQUIPMENT_SLOT;
   const equippedRider = equippedRiderId ? RIDER_BY_ID[equippedRiderId] : null;
   const isEquippedOnActive = equippedRiderId === activeRiderId;
@@ -268,7 +273,7 @@ export const EquipmentDetailsPanel = memo(function EquipmentDetailsPanel({
 
       {/* Contextual Action Bar */}
       <div className="shrink-0 space-y-1.5 border-t border-[#303642] bg-[#12161D] p-2.5">
-        {activeRiderOwned && !isExclusive && (
+        {showRiderActions && activeRiderOwned && !isExclusive && (
           <div className="grid grid-cols-2 gap-1.5">
             {isEquippedOnActive ? (
               <button

@@ -1866,21 +1866,23 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border: 1px solid rgba(199, 213, 229, 0.32);
-  background-color: rgba(11, 16, 32, 0.6);
-  color: #f4f7ff;
+  border: 2px solid var(--color-steel);
+  background-color: rgba(18, 21, 27, 0.88);
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 rgba(243, 230, 201, 0.08), 0 2px 0 #08090d;
   cursor: pointer;
   transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
 }
 
 .lobby-icon-btn:hover {
-  border-color: var(--color-arcade-gold);
-  color: var(--color-arcade-gold);
-  background-color: rgba(21, 34, 56, 0.88);
+  border-color: var(--color-ancient-gold);
+  color: var(--color-ancient-gold);
+  background-color: #1f2430;
 }
 
 .lobby-icon-btn:focus-visible {
-  outline: 2px solid var(--color-arcade-cyan);
+  outline: 2px solid var(--color-ancient-gold);
   outline-offset: 2px;
 }
 
@@ -1956,20 +1958,22 @@
   justify-content: center;
   width: 48px;
   height: 48px;
-  border-radius: 9999px;
-  border: 2px solid var(--color-arcade-gold);
-  background: radial-gradient(circle, rgba(249, 115, 22, 0.38) 0%, rgba(11, 16, 32, 0.85) 75%);
+  border-radius: 0;
+  border: 2px solid var(--color-ancient-gold);
+  background: linear-gradient(180deg, rgba(143, 49, 56, 0.88) 0%, rgba(18, 21, 27, 0.96) 100%);
   box-shadow:
-    0 0 0 3px rgba(255, 200, 87, 0.2),
-    0 4px 12px rgba(0, 0, 0, 0.65);
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+    inset 0 0 0 2px #303641,
+    inset 0 1px 0 rgba(243, 230, 201, 0.25),
+    0 3px 0 #08090d;
+  transition: border-color 150ms ease, box-shadow 150ms ease, filter 150ms ease;
 }
 
 .lobby-nav-featured:hover .lobby-featured-emblem {
-  border-color: #fff0b3;
+  border-color: #f3d58d;
+  filter: brightness(1.08);
   box-shadow:
-    0 0 0 4px rgba(255, 200, 87, 0.35),
-    0 4px 16px rgba(249, 115, 22, 0.45);
+    inset 0 0 0 2px rgba(201, 163, 83, 0.55),
+    0 3px 0 #08090d;
 }
 
 .lobby-menu-emblem {
@@ -1978,17 +1982,19 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(199, 213, 229, 0.45);
-  background-color: rgba(11, 16, 32, 0.56);
-  color: #f4f7ff;
+  border-radius: 0;
+  border: 2px solid var(--color-steel);
+  background-color: rgba(18, 21, 27, 0.86);
+  color: var(--color-ivory);
+  box-shadow: inset 0 1px 0 rgba(243, 230, 201, 0.08), 0 2px 0 #08090d;
   transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
 }
 
 .lobby-nav-row:hover .lobby-menu-emblem,
 .lobby-nav-selected .lobby-menu-emblem {
-  border-color: var(--color-arcade-gold);
-  color: var(--color-arcade-gold);
-  background-color: rgba(21, 34, 56, 0.85);
+  border-color: var(--color-ancient-gold);
+  color: var(--color-ancient-gold);
+  background-color: #1f2430;
 }
 
 /* BOTTOM LEFT — Floating Rider Identity */
@@ -2169,10 +2175,14 @@
   max-height: 100%;
   overflow-y: auto;
   padding: 18px 20px;
-  border: 2px solid var(--color-arcade-cyan);
-  background-color: var(--color-arcade-deep-blue);
-  color: var(--color-arcade-white);
-  box-shadow: 0 8px 0 0 #070a14;
+  border: 2px solid var(--color-ancient-gold);
+  background-color: var(--color-obsidian);
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow:
+    inset 0 0 0 2px var(--color-steel),
+    inset 0 2px 0 rgba(201, 163, 83, 0.18),
+    0 8px 0 0 #08090d;
 }
 
 .home-select-row {
@@ -2181,22 +2191,24 @@
   align-items: flex-start;
   width: 100%;
   padding: 8px 12px;
-  border: 2px solid rgba(199, 213, 229, 0.25);
-  background-color: #0b1020;
+  border: 2px solid var(--color-steel);
+  background-color: #0c0e12;
+  color: var(--color-ivory);
   cursor: pointer;
   text-align: left;
 }
 
 .home-select-row-active {
-  border-color: var(--color-arcade-gold);
+  border-color: var(--color-ancient-gold);
+  background-color: #1c1914;
 }
 
 .home-toggle-btn {
   min-height: 38px;
   padding: 8px 10px;
-  border: 2px solid rgba(199, 213, 229, 0.3);
-  background-color: #0b1020;
-  color: var(--color-arcade-silver);
+  border: 2px solid var(--color-steel);
+  background-color: #0c0e12;
+  color: #9aa1ad;
   font-family: var(--font-pixel);
   font-size: 9px;
   white-space: nowrap;
@@ -2204,9 +2216,9 @@
 }
 
 .home-toggle-btn-active {
-  border-color: var(--color-arcade-gold);
-  background-color: #1c2d4a;
-  color: var(--color-arcade-gold);
+  border-color: var(--color-ancient-gold);
+  background-color: #261e10;
+  color: var(--color-ivory);
 }
 
 .home-bg-list {
@@ -2225,8 +2237,9 @@
   gap: 8px;
   min-height: 34px;
   padding: 6px 10px;
-  border: 1px solid rgba(199, 213, 229, 0.22);
-  background-color: #0b1020;
+  border: 2px solid var(--color-steel);
+  background-color: #0c0e12;
+  color: var(--color-ivory);
   cursor: pointer;
 }
 

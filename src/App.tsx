@@ -16,7 +16,19 @@ import GameModeScreen from './modes/GameModeScreen';
 import type { GameModeCardId } from './modes/GameModeScreen';
 import DungeonSelectScreen from './modes/DungeonSelectScreen';
 import DungeonDetailScreen from './modes/DungeonDetailScreen';
+import {
+  getRiderEquipmentLoadout,
+  reconcileEquipmentLoadoutReferences,
+} from './progression/equipmentDatabase';
 import type { ResourceDungeonId } from './progression/equipmentDatabase';
+import { calculateCharacterStatsForRoster } from './progression/statCalculator';
+import {
+  applyDevUnlockAll,
+  hasDevSaveBackup,
+  restoreDevOriginalSave,
+} from './progression/devUnlockMode';
+import { EquipmentInventoryOverlay } from './equipment/EquipmentInventoryOverlay';
+import SummonScreen from './summon/SummonScreen';
 import {
   retryPendingBattleSettlement,
   settleAuthorizedBattleResult,
@@ -32,6 +44,7 @@ import {
   isStageEnterable,
 } from './battleData';
 import {
+  RIDER_BY_ID,
   RIDER_SAVE_STORAGE_KEY,
   STARTER_RIDER_ID,
   createDefaultStarterRoster,
@@ -74,7 +87,8 @@ type Screen =
   | 'modes'
   | 'adventure'
   | 'dungeons'
-  | 'dungeonDetail';
+  | 'dungeonDetail'
+  | 'summon';
 
 interface SkylineBuilding {
   x: number;
@@ -815,13 +829,21 @@ export default function App() {
   });
   const [previousScreen, setPreviousScreen] = useState<Screen>('home');
   const persistedRosterRef = useRef<PlayerRosterSaveData | null>(null);
+  const [inventory, setInventory] = useState<PlayerInventoryState>(() =>
+    loadPlayerInventory()
+  );
+  const inventoryRef = useRef<PlayerInventoryState>(inventory);
+  inventoryRef.current = inventory;
   const [roster, setRoster] = useState<PlayerRosterSaveData>(() => {
-    const base = loadPlayerRoster();
+    const loaded = loadPlayerRoster();
+    const reconciled = reconcileEquipmentLoadoutReferences(loaded, inventoryRef.current);
+    const base = reconciled.roster;
     persistedRosterRef.current = base;
     return import.meta.env.DEV ? createDevAllRidersRoster(base) : base;
   });
-  const [inventory, setInventory] = useState<PlayerInventoryState>(() =>
-    loadPlayerInventory()
+  const [homeInventoryOpen, setHomeInventoryOpen] = useState(false);
+  const [devBackupAvailable, setDevBackupAvailable] = useState<boolean>(() =>
+    hasDevSaveBackup()
   );
   const [teamState, setTeamState] = useState<TeamFormationState>(() =>
     loadTeamFormationState(roster)
@@ -1341,6 +1363,47 @@ export default function App() {
       if (!saveRes.ok) {
         return { ok: false, error: saveRes.error ?? 'Failed to save inventory.' };
       }
+      inventoryRef.current = nextInventory;
+      setInventory(nextInventory);
+      return { ok: true };
+    },
+    []
+  );
+
+  /** Atomic dual-key commit handler for Summon transactions (rollback on any save failure). */
+  const handleCommitSummon = useCallback(
+    (
+      nextRoster: PlayerRosterSaveData,
+      nextInventory: PlayerInventoryState
+    ): { ok: boolean; error?: string } => {
+      const prevPersistedRoster = persistedRosterRef.current ?? loadPlayerRoster();
+      const nextOwned: PlayerRosterSaveData['ownedRiders'] = {
+        ...prevPersistedRoster.ownedRiders,
+      };
+      for (const [riderId, record] of Object.entries(nextRoster.ownedRiders)) {
+        if (record?.ownershipStatus === 'OWNED') {
+          nextOwned[riderId] = record;
+        }
+      }
+      const nextPersistedRoster: PlayerRosterSaveData = {
+        ...prevPersistedRoster,
+        ownedRiders: nextOwned,
+      };
+
+      const rosterSave = savePlayerRoster(nextPersistedRoster);
+      if (!rosterSave.ok) {
+        return { ok: false, error: rosterSave.error ?? 'Failed to save Rider roster.' };
+      }
+
+      const invSave = savePlayerInventory(nextInventory);
+      if (!invSave.ok) {
+        savePlayerRoster(prevPersistedRoster);
+        return { ok: false, error: invSave.error ?? 'Failed to save inventory.' };
+      }
+
+      persistedRosterRef.current = nextPersistedRoster;
+      inventoryRef.current = nextInventory;
+      setRoster(nextRoster);
       setInventory(nextInventory);
       return { ok: true };
     },
@@ -1377,6 +1440,53 @@ export default function App() {
     },
     []
   );
+
+  const handleDevUnlockAll = useCallback(
+    (options: { maxAllRiders: boolean }) => {
+      const baseRoster = persistedRosterRef.current ?? roster;
+      const res = applyDevUnlockAll(baseRoster, inventoryRef.current, options);
+      if (!res.ok) {
+        return {
+          ok: false,
+          messageEn: res.error ?? 'Failed to apply DEV unlock.',
+          messageTh: res.error ?? 'เปิดโหมด DEV ไม่สำเร็จ',
+        };
+      }
+      persistedRosterRef.current = res.roster;
+      inventoryRef.current = res.inventory;
+      setRoster(res.roster);
+      setInventory(res.inventory);
+      setDevBackupAvailable(hasDevSaveBackup());
+      const s = res.summary;
+      return {
+        ok: true,
+        messageEn: `Unlocked ${s.ridersUnlocked} Riders, ${s.stagesUnlocked} stages, ${s.dungeonsUnlocked} dungeon tiers, ${s.itemsSetCount} items (×9,999), +${s.equipmentAdded} gear (${s.equipmentTotal} total)${s.maxedRiders ? ' · All Riders MAXED' : ''}.`,
+        messageTh: `ปลดล็อก ${s.ridersUnlocked} ไรเดอร์, ${s.stagesUnlocked} ด่าน, ดันเจี้ยน ${s.dungeonsUnlocked} ระดับ, ไอเทม ${s.itemsSetCount} ชนิด (×9,999), เพิ่มอุปกรณ์ +${s.equipmentAdded} ชิ้น (รวม ${s.equipmentTotal})${s.maxedRiders ? ' · อัปเต็มทุกตัว' : ''}`,
+      };
+    },
+    [roster]
+  );
+
+  const handleDevRestoreSave = useCallback(() => {
+    const res = restoreDevOriginalSave();
+    if (!res.ok || !res.roster || !res.inventory) {
+      return {
+        ok: false,
+        messageEn: res.error ?? 'Failed to restore original save.',
+        messageTh: res.error ?? 'กู้คืนเซฟเดิมไม่สำเร็จ',
+      };
+    }
+    persistedRosterRef.current = res.roster;
+    inventoryRef.current = res.inventory;
+    setRoster(import.meta.env.DEV ? createDevAllRidersRoster(res.roster) : res.roster);
+    setInventory(res.inventory);
+    setDevBackupAvailable(hasDevSaveBackup());
+    return {
+      ok: true,
+      messageEn: 'Original save restored successfully.',
+      messageTh: 'กู้คืนเซฟเดิมเรียบร้อยแล้ว',
+    };
+  }, []);
 
   const handleOpenGameModes = useCallback(() => {
     if (transitionLockRef.current || screen === 'modes') {
@@ -1535,8 +1645,6 @@ export default function App() {
     setScreen('battle');
   }, [screen]);
 
-  const inventoryRef = useRef<PlayerInventoryState>(inventory);
-  inventoryRef.current = inventory;
   const lastBattleResultSnapshotRef = useRef<BattleResultSnapshot | null>(null);
   const [lastBattleSettlement, setLastBattleSettlement] =
     useState<BattleSettlementOutcome | null>(null);
@@ -2459,16 +2567,92 @@ export default function App() {
           onHome={handleNavigateHome}
           onOpenTeamPrep={handleOpenTeamPrepFromDungeon}
         />
-      ) : (
-        <HomeScreen
-          isPortrait={isPortrait}
-          playerGold={inventory.gold}
-          onReturnToTitle={handleReturnToTitle}
-          onOpenHeroes={handleOpenHeroes}
-          onOpenGameModes={handleOpenGameModes}
-          onOpenTeam={handleOpenTeamHome}
-          onOpenPreBattle={handleOpenAdventure}
+      ) : screen === 'summon' ? (
+        <SummonScreen
+          roster={roster}
+          inventory={inventory}
+          onCommitSummon={handleCommitSummon}
+          onInspectRider={(riderId) => {
+            setArchiveState((prev) => ({ ...prev, selectedRiderId: riderId }));
+            setPreviousScreen('summon');
+            hasNavigatedRef.current = true;
+            setScreen('details');
+          }}
+          onBack={handleNavigateHome}
+          onHome={handleNavigateHome}
         />
+      ) : (
+        <>
+          <HomeScreen
+            isPortrait={isPortrait}
+            playerGold={inventory.gold}
+            onReturnToTitle={handleReturnToTitle}
+            onOpenHeroes={handleOpenHeroes}
+            onOpenGameModes={handleOpenGameModes}
+            onOpenTeam={handleOpenTeamHome}
+            onOpenPreBattle={handleOpenAdventure}
+            onOpenInventory={() => setHomeInventoryOpen(true)}
+            onOpenSummon={() => {
+              if (transitionLockRef.current) return;
+              setPreviousScreen(screen);
+              hasNavigatedRef.current = true;
+              setScreen('summon');
+            }}
+            hasDevBackup={devBackupAvailable}
+            onDevUnlockAll={handleDevUnlockAll}
+            onDevRestoreSave={handleDevRestoreSave}
+          />
+          {homeInventoryOpen &&
+            (() => {
+              const prefRiderId = loadHomePreferences().selectedRiderId;
+              const activeHomeRider =
+                (prefRiderId &&
+                  RIDER_BY_ID[prefRiderId] &&
+                  roster.ownedRiders[prefRiderId]?.ownershipStatus === 'OWNED'
+                  ? RIDER_BY_ID[prefRiderId]
+                  : null) ??
+                RIDER_BY_ID[STARTER_RIDER_ID];
+              const homeLoadout = getRiderEquipmentLoadout(roster, activeHomeRider.id, null);
+              const homeStats = calculateCharacterStatsForRoster(activeHomeRider, roster, {
+                inventory,
+              });
+              const homeOwned =
+                roster.ownedRiders[activeHomeRider.id]?.ownershipStatus === 'OWNED';
+              return (
+                <EquipmentInventoryOverlay
+                  open={homeInventoryOpen}
+                  mode="global"
+                  initialCategory="ALL"
+                  initialSlotFilter="ALL"
+                  activeRiderId={activeHomeRider.id}
+                  activeRiderName={activeHomeRider.fullName}
+                  activeRiderFormId={null}
+                  activeRiderOwned={homeOwned}
+                  progressionStats={homeStats.layers.progressionStats}
+                  currentLoadout={homeLoadout}
+                  roster={roster}
+                  inventory={inventory}
+                  lang={lang}
+                  onClose={() => setHomeInventoryOpen(false)}
+                  onCommitInventory={handleCommitInventory}
+                  onCommitRoster={handleCommitRoster}
+                  onNavigateToStage={(stageId) => {
+                    if (isStageEnterable(stageId, inventoryRef.current.clearedStageIds ?? [])) {
+                      setSelectedStageId(stageId);
+                      handleOpenAdventure();
+                    }
+                  }}
+                  onNavigateToDungeon={(dungeonId) => {
+                    if (dungeonId) {
+                      handleOpenDungeonDetail(dungeonId as ResourceDungeonId);
+                    } else {
+                      handleOpenDungeons();
+                    }
+                  }}
+                />
+              );
+            })()}
+        </>
       )}
 
       {/* Lightweight dark-navy screen fade transition */}

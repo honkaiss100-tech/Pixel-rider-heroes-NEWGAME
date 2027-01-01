@@ -39,6 +39,10 @@ import { RarityFrame } from './RarityFrame';
 import { AttributeIcon } from './AttributeIcon';
 import { PixelClassIcon, PixelLockIcon } from './RiderCard';
 import { StarRatingRow } from './StarEnhancementModal';
+import SkillReservationModal from './SkillReservationModal';
+import { DEFAULT_MAX_SKILL_RESERVATIONS } from './skillDatabase';
+import type { SkillReservationEntry } from './skillDatabase';
+import { UI_STRINGS, useLanguage } from './i18n';
 import {
   MAX_PRESET_NAME_LENGTH,
   TEAM_POSITION_META,
@@ -54,10 +58,13 @@ import {
   getOwnedRiderRecord,
   getSlotAvailableForms,
   isRiderOwned,
+  presetToBattleSlots,
   removeMemberFromSlot,
   renameTeamPreset,
   resolveMemberForm,
+  resolvePresetSkillQueue,
   updatePresetInState,
+  updatePresetSkillQueue,
   validateTeamPreset,
 } from './teamFormation';
 import type {
@@ -664,6 +671,8 @@ export default function TeamFormationScreen({
   onBack,
   onStartBattle,
 }: TeamFormationScreenProps) {
+  const { lang } = useLanguage();
+  const t = UI_STRINGS[lang];
   const [selectedPosition, setSelectedPosition] = useState<TeamPosition>('P1');
   const [attributeFilter, setAttributeFilter] = useState<'ALL' | RiderAttribute>('ALL');
   const [classFilter, setClassFilter] = useState<'ALL' | RiderClassId>('ALL');
@@ -675,6 +684,7 @@ export default function TeamFormationScreen({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [skillQueueOpen, setSkillQueueOpen] = useState(false);
   const [formSelectorPos, setFormSelectorPos] = useState<TeamPosition | null>(null);
   const [duplicateConflict, setDuplicateConflict] =
     useState<DuplicateConflictState | null>(null);
@@ -683,6 +693,14 @@ export default function TeamFormationScreen({
   const activePresetIndex = Math.max(
     0,
     teamState.presets.findIndex((p) => p.id === activePreset.id)
+  );
+  const activeSkillQueue = useMemo(
+    () => resolvePresetSkillQueue(activePreset),
+    [activePreset]
+  );
+  const activeTeamSlots = useMemo(
+    () => presetToBattleSlots(activePreset),
+    [activePreset]
   );
 
   const validation = useMemo(
@@ -856,6 +874,19 @@ export default function TeamFormationScreen({
       setFeedback('Form updated.');
     },
     [activePreset, onUpdateTeamState, roster, teamState]
+  );
+
+  const handleApplySkillQueue = useCallback(
+    (next: SkillReservationEntry[]) => {
+      const nextPreset = updatePresetSkillQueue(activePreset, next);
+      onUpdateTeamState(updatePresetInState(teamState, nextPreset));
+      setFeedback(
+        lang === 'th'
+          ? `บันทึกคิวสกิล ${next.length}/${DEFAULT_MAX_SKILL_RESERVATIONS}`
+          : `Skill Queue saved (${next.length}/${DEFAULT_MAX_SKILL_RESERVATIONS}).`
+      );
+    },
+    [activePreset, lang, onUpdateTeamState, teamState]
   );
 
   const handleStartBattle = useCallback(() => {
@@ -1141,6 +1172,18 @@ export default function TeamFormationScreen({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            className="tf-secondary-btn inline-flex items-center gap-1.5 whitespace-nowrap border-[#C9A353]/80 text-[#F3E6C9] hover:border-[#C9A353] hover:text-[#C9A353]"
+            onClick={() => setSkillQueueOpen(true)}
+            data-testid="skill-queue-btn"
+          >
+            <span>{t.skillQueueLabel}</span>
+            <span className="font-pixel text-[8px] text-[#C9A353] tabular-nums">
+              {activeSkillQueue.length}/{DEFAULT_MAX_SKILL_RESERVATIONS}
+            </span>
+          </button>
+
           {mode === 'prebattle' ? (
             <button
               type="button"
@@ -1161,6 +1204,21 @@ export default function TeamFormationScreen({
           )}
         </div>
       </footer>
+
+      {/* PRE-BATTLE SKILL QUEUE CONFIGURATION MODAL */}
+      {skillQueueOpen && (
+        <SkillReservationModal
+          teamSlots={activeTeamSlots}
+          roster={roster}
+          reservations={activeSkillQueue}
+          maxReservations={DEFAULT_MAX_SKILL_RESERVATIONS}
+          presetName={activePreset.name}
+          draftMode
+          onChangeReservations={handleApplySkillQueue}
+          onApply={handleApplySkillQueue}
+          onClose={() => setSkillQueueOpen(false)}
+        />
+      )}
 
       {/* LIGHTWEIGHT RENAME MODAL */}
       {renameOpen && (

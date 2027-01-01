@@ -180,6 +180,28 @@ const ProgressionItemFallbackSvg = memo(function ProgressionItemFallbackSvg({
         </svg>
       );
 
+    case 'summon_ticket_standard':
+    case 'summon_ticket_featured': {
+      const isFeatured = def.iconKey === 'summon_ticket_featured';
+      const body = isFeatured ? '#C9A353' : '#659BCD';
+      const trim = isFeatured ? '#FFF0B2' : '#D6E6F5';
+      const dark = isFeatured ? '#634818' : '#23415E';
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="1" y="4" width="14" height="8" fill={dark} />
+          <rect x="2" y="5" width="12" height="6" fill={body} />
+          <rect x="1" y="7" width="1" height="2" fill="#12151B" />
+          <rect x="14" y="7" width="1" height="2" fill="#12151B" />
+          <rect x="3" y="6" width="10" height="1" fill={trim} opacity="0.55" />
+          <rect x="4" y="6" width="1" height="4" fill={dark} />
+          <rect x="11" y="6" width="1" height="4" fill={dark} />
+          <rect x="7" y="6" width="2" height="4" fill={trim} />
+          <rect x="6" y="7" width="4" height="2" fill={trim} />
+          <rect x="7" y="7" width="2" height="2" fill={isFeatured ? '#8F3138' : dark} />
+        </svg>
+      );
+    }
+
     default:
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">

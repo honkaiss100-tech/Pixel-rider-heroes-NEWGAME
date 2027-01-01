@@ -475,6 +475,16 @@ export const UI_STRINGS = {
     reservationSubtitle: 'Max 3 Riders · Active & Ultimate only',
     reservationInstruction:
       'Long-press a skill icon (or click i / right-click) to inspect Skill details without reserving.',
+    skillQueueLabel: 'SKILL QUEUE',
+    skillQueueTitle: 'PRE-BATTLE SKILL QUEUE',
+    apply: 'APPLY',
+    resetQueue: 'RESET QUEUE',
+    moveEarlier: 'Move earlier',
+    moveLater: 'Move later',
+    removeFromQueue: 'Remove',
+    emptyQueueSlot: 'Empty Slot',
+    queueLimitNote:
+      'Advance reserve up to 3 Active or Ultimate skills in FIFO order. Cooldowns and targets resolve in live combat.',
     emptySlot: 'Empty',
     systemUnderDev: 'SYSTEM UNDER DEVELOPMENT',
     equipmentDesc: 'Rider equipment slots and loadouts are reserved for a future development phase.',
@@ -658,6 +668,16 @@ export const UI_STRINGS = {
     reservationSubtitle: 'สูงสุด 3 ตัวละคร · เฉพาะสกิลใช้งานและท่าไม้ตาย',
     reservationInstruction:
       'แตะค้างที่ไอคอนสกิล (หรือกดปุ่ม i / คลิกขวา) เพื่อดูรายละเอียดโดยไม่จองสกิล',
+    skillQueueLabel: 'จองสกิล',
+    skillQueueTitle: 'จัดคิวสกิลก่อนออกรบ',
+    apply: 'บันทึก',
+    resetQueue: 'ล้างคิว',
+    moveEarlier: 'เลื่อนก่อนหน้า',
+    moveLater: 'เลื่อนถัดไป',
+    removeFromQueue: 'นำออก',
+    emptyQueueSlot: 'ช่องว่าง',
+    queueLimitNote:
+      'จองสกิลใช้งานและท่าไม้ตายล่วงหน้าได้สูงสุด 3 สกิลตามลำดับ (1 → 2 → 3) ระบบจะตรวจสอบคูลดาวน์และเลือกเป้าหมายจริงขณะต่อสู้',
     emptySlot: 'ว่าง',
     systemUnderDev: 'ระบบอยู่ระหว่างการพัฒนา',
     equipmentDesc: 'ช่องอุปกรณ์และเซตสวมใส่เตรียมไว้สำหรับเฟสถัดไป',

@@ -50,6 +50,12 @@ import type {
   LiveSkillSlotHudSnapshot,
   ReservationWaitingReason,
 } from './combat/skills';
+import { ProgressionItemIcon } from './ProgressionItemIcon';
+import { RarityFrame } from './RarityFrame';
+import { EquipmentArtwork } from './equipment/EquipmentCard';
+import { getLocalizedSetName, getLocalizedSlotLabel } from './equipment/equipmentI18n';
+import { GOLD_ITEM_ID, ITEM_BY_ID } from './progression/itemDatabase';
+import type { EquipmentInstance } from './progression/equipmentDatabase';
 
 const LONG_PRESS_MS = 450;
 
@@ -1251,6 +1257,8 @@ export interface BattleOutcomeIndicatorProps {
   goldGranted?: number;
   expGranted?: number;
   itemsGranted?: readonly { readonly itemId: string; readonly quantity: number }[];
+  equipmentGranted?: readonly EquipmentInstance[];
+  equipmentDropsBlockedByCapacity?: number;
   dungeonUnlocksCount?: number;
   characterProgressions?: readonly BattleResultProgressionRow[];
   controlModeLabel?: 'MANUAL' | 'AUTO';
@@ -1279,6 +1287,8 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
   goldGranted = 0,
   expGranted = 0,
   itemsGranted = [],
+  equipmentGranted = [],
+  equipmentDropsBlockedByCapacity = 0,
   dungeonUnlocksCount = 0,
   characterProgressions = [],
   controlModeLabel,
@@ -1290,6 +1300,7 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
   onExit,
   onReturnToLobby,
 }: BattleOutcomeIndicatorProps) {
+  const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState<'summary' | 'details'>('summary');
 
   const label =
@@ -1315,7 +1326,12 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
           : 'SAVE FAILED';
 
   const hasConcreteRewards =
-    goldGranted > 0 || expGranted > 0 || itemsGranted.length > 0 || dungeonUnlocksCount > 0;
+    goldGranted > 0 ||
+    expGranted > 0 ||
+    itemsGranted.length > 0 ||
+    equipmentGranted.length > 0 ||
+    equipmentDropsBlockedByCapacity > 0 ||
+    dungeonUnlocksCount > 0;
 
   return (
     <div
@@ -1445,27 +1461,108 @@ export const BattleOutcomeIndicator = memo(function BattleOutcomeIndicator({
                 </div>
 
                 {hasConcreteRewards ? (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] tabular-nums">
-                    {dungeonUnlocksCount > 0 && (
-                      <span className="battle-reward-chip is-gold">
-                        +{dungeonUnlocksCount} RESOURCE DUNGEONS (EASY)
-                      </span>
+                  <div className="mt-1.5 space-y-2">
+                    <div className="flex flex-wrap gap-1.5 text-[10px] tabular-nums">
+                      {dungeonUnlocksCount > 0 && (
+                        <span className="battle-reward-chip is-gold">
+                          +{dungeonUnlocksCount} RESOURCE DUNGEONS (EASY)
+                        </span>
+                      )}
+                      {goldGranted > 0 && (
+                        <span className="battle-reward-chip is-gold inline-flex items-center gap-1">
+                          <ProgressionItemIcon
+                            itemId={GOLD_ITEM_ID}
+                            alt="Gold"
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                          +{goldGranted.toLocaleString()} GOLD
+                        </span>
+                      )}
+                      {expGranted > 0 && (
+                        <span className="battle-reward-chip is-slate">
+                          +{expGranted.toLocaleString()} EXP
+                        </span>
+                      )}
+                      {itemsGranted.map((item) => {
+                        const def = ITEM_BY_ID[item.itemId];
+                        const label = def?.name ?? item.itemId.replace(/_/g, ' ').toUpperCase();
+                        return (
+                          <span
+                            key={item.itemId}
+                            className="battle-reward-chip is-slate inline-flex items-center gap-1"
+                            data-reward-item={item.itemId}
+                          >
+                            <ProgressionItemIcon
+                              itemId={item.itemId}
+                              alt={label}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            +{item.quantity} {label}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    {equipmentGranted.length > 0 && (
+                      <div
+                        className="flex flex-wrap gap-2 pt-1"
+                        data-testid="battle-result-equipment-drops"
+                      >
+                        {equipmentGranted.map((piece) => {
+                          const setLabel = getLocalizedSetName(piece.setId, lang);
+                          const slotLabel = getLocalizedSlotLabel(piece.slot, lang);
+                          return (
+                            <div
+                              key={piece.instanceId}
+                              className="flex items-center gap-2 border border-[#303641] bg-[#12151B]/95 px-2 py-1.5"
+                              data-dropped-equipment-id={piece.instanceId}
+                              data-dropped-equipment-rarity={piece.rarity}
+                            >
+                              <div className="h-10 w-10 shrink-0">
+                                <RarityFrame
+                                  rarity={piece.rarity}
+                                  size="static"
+                                  animated={false}
+                                  className="h-full w-full"
+                                >
+                                  <div className="flex h-full w-full items-center justify-center bg-[#181C24]">
+                                    <EquipmentArtwork
+                                      setId={piece.setId}
+                                      definitionId={piece.definitionId}
+                                      slot={piece.slot}
+                                      alt={`${setLabel} ${slotLabel}`}
+                                      className="h-7 w-7"
+                                    />
+                                  </div>
+                                </RarityFrame>
+                              </div>
+                              <div className="min-w-0 leading-tight">
+                                <div className="truncate text-[10px] font-semibold text-[#F3E6C9]">
+                                  {setLabel} {slotLabel}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[9px] text-[#C9A353] tabular-nums">
+                                  <span>{piece.rarity}</span>
+                                  <span>+{piece.enhancementLevel}</span>
+                                  {piece.locked && (
+                                    <span className="text-[#9299A6]">
+                                      {lang === 'th' ? 'ล็อก' : 'LOCK'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
-                    {goldGranted > 0 && (
-                      <span className="battle-reward-chip is-gold">
-                        +{goldGranted.toLocaleString()} GOLD
-                      </span>
+
+                    {equipmentDropsBlockedByCapacity > 0 && (
+                      <div className="border border-[#C9A353]/60 bg-[#241E12] px-2 py-1 text-[10px] text-[#F3E6C9]">
+                        {lang === 'th'
+                          ? `คลังอุปกรณ์เต็ม — ดรอปถูกบล็อก ${equipmentDropsBlockedByCapacity} ชิ้น`
+                          : `Inventory full — ${equipmentDropsBlockedByCapacity} equipment drop(s) blocked`}
+                      </div>
                     )}
-                    {expGranted > 0 && (
-                      <span className="battle-reward-chip is-slate">
-                        +{expGranted.toLocaleString()} EXP
-                      </span>
-                    )}
-                    {itemsGranted.map((item) => (
-                      <span key={item.itemId} className="battle-reward-chip is-slate">
-                        +{item.quantity} {item.itemId.replace(/_/g, ' ').toUpperCase()}
-                      </span>
-                    ))}
                   </div>
                 ) : null}
 

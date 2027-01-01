@@ -13,6 +13,7 @@
 
 import type { RiderAttribute } from './attributeSystem';
 import type { BattleFacingDirection, ElementId, RiderClassId } from './riderDatabase';
+import type { EquipmentSetId } from './progression/equipmentDatabase';
 import type { TeamFormationSlot } from './skillDatabase';
 import { DEFAULT_MAX_SKILL_RESERVATIONS } from './skillDatabase';
 import type {
@@ -179,6 +180,23 @@ export interface BattleStageNextDestination {
   readonly description: string;
 }
 
+export type CampaignEquipmentRarityTier = 'R' | 'SR' | 'SSR' | 'UR';
+
+export interface BattleStageEquipmentDropRule {
+  /** Probability (0..1) of rolling an equipment drop on repeat clear. */
+  readonly dropChance: number;
+  /** Number of guaranteed equipment drops on first clear (0 or 1). */
+  readonly firstClearGuaranteedCount: number;
+  /** Maximum equipment pieces that can drop on a single victory. */
+  readonly maxDrops: number;
+  /** Allowed equipment set IDs (uses only approved sets with physical icons). */
+  readonly setPool: readonly EquipmentSetId[];
+  /** Relative rarity weights (R/SR/SSR/UR — never guarantees UR/SECRET every clear). */
+  readonly rarityWeights: Readonly<Partial<Record<CampaignEquipmentRarityTier, number>>>;
+  /** Minimum rarity enforced when a first-clear guaranteed drop rolls. */
+  readonly firstClearMinRarity?: Exclude<CampaignEquipmentRarityTier, 'UR'>;
+}
+
 export interface BattleStageRewardTable {
   readonly stageId: string;
   readonly rewardsConfigured: boolean;
@@ -188,6 +206,10 @@ export interface BattleStageRewardTable {
   readonly firstClearGoldReward?: number;
   readonly characterExpReward: number;
   readonly items: readonly BattleStageRewardItemEntry[];
+  /** One-time bonus items granted ONLY on first clear (never repeated on farm clears). */
+  readonly firstClearItems?: readonly BattleStageRewardItemEntry[];
+  /** Optional authoritative Campaign equipment drop table. */
+  readonly equipmentDrop?: BattleStageEquipmentDropRule;
   readonly firstClearUnlocksResourceDungeonsEasy: boolean;
   readonly defeatRewardsAllowed: boolean;
   readonly drawRewardsAllowed: boolean;
@@ -250,6 +272,21 @@ function makeChapter01GoldRewards(stageId: string): {
   return { goldReward, firstClearGoldReward };
 }
 
+const CH01_ALL_APPROVED_SETS: readonly EquipmentSetId[] = Object.freeze([
+  'assault',
+  'vitality',
+  'guardian',
+  'precision',
+  'focus',
+  'resistance',
+  'fortress',
+  'recovery',
+  'velocity',
+  'destruction',
+  'penetration',
+  'immortal',
+]);
+
 export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable>> = Object.freeze({
   [BURNING_CHURCH_STAGE.stageId]: Object.freeze({
     stageId: BURNING_CHURCH_STAGE.stageId,
@@ -257,7 +294,20 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards(BURNING_CHURCH_STAGE.stageId),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    firstClearItems: Object.freeze([
+      Object.freeze({ itemId: 'summon_ticket_standard', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.35,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['assault', 'vitality', 'guardian'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 75, SR: 25 }),
+      firstClearMinRarity: 'R',
+    }),
     firstClearUnlocksResourceDungeonsEasy: true,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -274,7 +324,17 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_02'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.35,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['assault', 'precision', 'vitality'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 70, SR: 30 }),
+      firstClearMinRarity: 'R',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -291,7 +351,20 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_03'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    firstClearItems: Object.freeze([
+      Object.freeze({ itemId: 'summon_ticket_standard', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.4,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['guardian', 'fortress', 'resistance'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 65, SR: 35 }),
+      firstClearMinRarity: 'R',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -308,7 +381,17 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_04'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 3 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.45,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['focus', 'recovery', 'precision'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 55, SR: 40, SSR: 5 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -325,7 +408,21 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_05'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 3 }),
+      Object.freeze({ itemId: 'enhancement_stone_advanced', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    firstClearItems: Object.freeze([
+      Object.freeze({ itemId: 'summon_ticket_standard', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.75,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 2,
+      setPool: Object.freeze(['velocity', 'assault', 'vitality', 'guardian'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 35, SR: 50, SSR: 15 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -342,7 +439,17 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_06'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 3 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.5,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['velocity', 'destruction', 'focus'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 45, SR: 45, SSR: 10 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -359,7 +466,17 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_07'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 3 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.55,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['resistance', 'fortress', 'recovery'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 40, SR: 48, SSR: 12 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -376,7 +493,21 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_08'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 3 }),
+      Object.freeze({ itemId: 'enhancement_stone_advanced', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    firstClearItems: Object.freeze([
+      Object.freeze({ itemId: 'summon_ticket_standard', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.6,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['destruction', 'penetration', 'immortal'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 35, SR: 50, SSR: 15 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -393,7 +524,18 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_09'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 4 }),
+      Object.freeze({ itemId: 'enhancement_stone_advanced', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 0.65,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 1,
+      setPool: Object.freeze(['assault', 'velocity', 'penetration', 'immortal'] as readonly EquipmentSetId[]),
+      rarityWeights: Object.freeze({ R: 30, SR: 52, SSR: 18 }),
+      firstClearMinRarity: 'SR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,
@@ -410,7 +552,22 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
     unconfiguredReason: null,
     ...makeChapter01GoldRewards('stage_ch01_10'),
     characterExpReward: 0,
-    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    items: Object.freeze([
+      Object.freeze({ itemId: 'enhancement_stone_basic', quantity: 4 }),
+      Object.freeze({ itemId: 'enhancement_stone_advanced', quantity: 2 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    firstClearItems: Object.freeze([
+      Object.freeze({ itemId: 'summon_ticket_standard', quantity: 4 }),
+      Object.freeze({ itemId: 'summon_ticket_featured', quantity: 1 }),
+    ] as readonly BattleStageRewardItemEntry[]),
+    equipmentDrop: Object.freeze({
+      dropChance: 1.0,
+      firstClearGuaranteedCount: 1,
+      maxDrops: 2,
+      setPool: CH01_ALL_APPROVED_SETS,
+      rarityWeights: Object.freeze({ SR: 60, SSR: 35, UR: 5 }),
+      firstClearMinRarity: 'SSR',
+    }),
     firstClearUnlocksResourceDungeonsEasy: false,
     defeatRewardsAllowed: false,
     drawRewardsAllowed: false,

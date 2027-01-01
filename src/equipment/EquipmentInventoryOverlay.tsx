@@ -48,10 +48,28 @@ import {
 import type { PlayerInventoryState } from '../progression/itemDatabase';
 import type { Language } from '../i18n';
 import { RarityFrame } from '../RarityFrame';
+import { CategoryRail } from '../inventory/CategoryRail';
+import { UniversalItemCard } from '../inventory/UniversalItemCard';
+import { UniversalItemDetailsPanel } from '../inventory/UniversalItemDetailsPanel';
+import {
+  UNIVERSAL_CATEGORY_REGISTRY,
+  UNIVERSAL_INVENTORY_TEXT,
+  buildUniversalInventoryEntries,
+  countEntriesByCategory,
+  filterAndSortUniversalEntries,
+  getAvailableUniversalSortFields,
+  hasActiveUniversalFilters,
+} from '../inventory/universalInventoryRegistry';
+import type {
+  UniversalCategoryId,
+  UniversalFilterState,
+  UniversalInventoryEntry,
+  UniversalSortDirection,
+  UniversalSortField,
+} from '../inventory/universalInventoryRegistry';
 import { EquipmentArtwork, EquipmentSetEmblem } from './EquipmentCard';
 import { EquipmentModal } from './EquipmentModal';
 import { VirtualizedEquipmentGrid } from './VirtualizedEquipmentGrid';
-import { EquipmentDetailsPanel } from './EquipmentDetailsPanel';
 import { EquipmentComparisonPanel } from './EquipmentComparisonPanel';
 import { EquipmentEnhancementModal } from './EquipmentEnhancementModal';
 import {
@@ -72,6 +90,9 @@ function genTxId(prefix: string): string {
 
 export interface EquipmentInventoryOverlayProps {
   open: boolean;
+  /** `global` opens the full 3-section Universal Inventory; `rider_picker` opens Equipment-only picker. */
+  mode?: 'global' | 'rider_picker';
+  initialCategory?: UniversalCategoryId;
   initialSlotFilter: StandardEquipmentSlot | 'ALL';
   activeRiderId: string;
   activeRiderName: string;
@@ -85,15 +106,25 @@ export interface EquipmentInventoryOverlayProps {
   onClose: () => void;
   onCommitInventory: (nextInventory: PlayerInventoryState) => { ok: boolean; error?: string };
   onCommitRoster: (nextRoster: PlayerRosterSaveData) => { ok: boolean; error?: string };
+  onNavigateToStage?: (stageId: string) => void;
+  onNavigateToDungeon?: (dungeonId?: string) => void;
 }
 
 /**
- * Full-screen Phase 03.5.5-F Equipment Inventory Overlay.
- * Preserves Rider context, selected instance ID, slot filter, advanced filters,
- * sorting, and grid scroll position across related modals.
+ * Full-screen responsive Universal Inventory (Batch 03-H1 Revised) and
+ * Rider Equipment Picker sharing one authoritative data/transaction pipeline.
+ *
+ * Mobile landscape fix:
+ *  - Uses `h-[100dvh] flex-col overflow-hidden` shell with safe-area padding.
+ *  - Never stacks the Details Panel underneath the grid inside a fixed height.
+ *  - Single-row horizontally scrollable subcategory & toolbar strips on narrow widths.
+ *  - Persistent right Details Panel on wide landscape (`>= 960px`); on-demand
+ *    slide-over drawer on compact landscape (`< 960px`) so the grid keeps 100% height.
  */
 export function EquipmentInventoryOverlay({
   open,
+  mode = 'rider_picker',
+  initialCategory,
   initialSlotFilter,
   activeRiderId,
   activeRiderName,
@@ -107,22 +138,39 @@ export function EquipmentInventoryOverlay({
   onClose,
   onCommitInventory,
   onCommitRoster,
+  onNavigateToStage,
+  onNavigateToDungeon,
 }: EquipmentInventoryOverlayProps) {
   const t = EQUIPMENT_UI_TEXT[lang];
+  const ut = UNIVERSAL_INVENTORY_TEXT[lang];
+  const isGlobal = mode === 'global';
 
-  const [slotTab, setSlotTab] = useState<StandardEquipmentSlot | 'ALL'>(initialSlotFilter);
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
+  const [activeCategory, setActiveCategory] = useState<UniversalCategoryId>(
+    isGlobal ? (initialCategory ?? 'ALL') : 'EQUIPMENT'
+  );
+  const [activeSubcategory, setActiveSubcategory] = useState<string>(
+    initialSlotFilter !== 'ALL' ? initialSlotFilter : 'ALL'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [universalRarityFilter, setUniversalRarityFilter] = useState<string[]>([]);
+  const [universalSortBy, setUniversalSortBy] = useState<UniversalSortField>('DEFAULT');
+  const [universalSortDir, setUniversalSortDir] = useState<UniversalSortDirection>('DESC');
+
+  // Equipment-specific controls (shared by rider_picker & global EQUIPMENT tab)
   const [sortBy, setSortBy] = useState<EquipmentSortField>('ACQUIRED_AT');
   const [sortDirection, setSortDirection] = useState<SortDirection>('DESC');
   const [sortStatId, setSortStatId] = useState<EquipmentStatId>('atk_percent');
   const [advFilters, setAdvFilters] = useState<EquipmentInventoryFilters>({});
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+
+  const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
+  const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const scrollTopRef = useRef(0);
   const [savedScrollTop, setSavedScrollTop] = useState(0);
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'info'; message: string } | null>(null);
 
-  // Shared modals
+  // Shared Equipment modals
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [setInfoOpen, setSetInfoOpen] = useState(false);
   const [expandOpen, setExpandOpen] = useState(false);
@@ -132,16 +180,26 @@ export function EquipmentInventoryOverlay({
   const [rollHistoryOpen, setRollHistoryOpen] = useState(false);
   const [enhanceOpen, setEnhanceOpen] = useState(false);
 
-  // Sync slot tab when opened from a specific equipment slot
+  // Reset transient state when opened
   useEffect(() => {
     if (open) {
-      setSlotTab(initialSlotFilter);
+      const nextCat: UniversalCategoryId = isGlobal ? (initialCategory ?? 'ALL') : 'EQUIPMENT';
+      setActiveCategory(nextCat);
+      setActiveSubcategory(
+        !isGlobal || nextCat === 'EQUIPMENT' ? initialSlotFilter : 'ALL'
+      );
+      setSearchQuery('');
+      setUniversalRarityFilter([]);
+      setUniversalSortBy('DEFAULT');
+      setUniversalSortDir('DESC');
       setFeedback(null);
       setMultiSelectMode(false);
       setCheckedIds(new Set());
+      setMobileDetailsOpen(false);
     }
-  }, [open, initialSlotFilter]);
+  }, [open, isGlobal, initialCategory, initialSlotFilter]);
 
+  // Escape handling (closes mobile drawer first, then overlay)
   useEffect(() => {
     if (!open) return;
     const anyModalOpen =
@@ -156,7 +214,11 @@ export function EquipmentInventoryOverlay({
     if (anyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (mobileDetailsOpen) {
+          setMobileDetailsOpen(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -171,6 +233,7 @@ export function EquipmentInventoryOverlay({
     sellIds,
     rollHistoryOpen,
     enhanceOpen,
+    mobileDetailsOpen,
     onClose,
   ]);
 
@@ -184,14 +247,41 @@ export function EquipmentInventoryOverlay({
     [roster]
   );
 
-  const effectiveFilters = useMemo<EquipmentInventoryFilters>(() => {
-    if (slotTab === 'ALL') return advFilters;
-    return { ...advFilters, slots: [slotTab] };
-  }, [slotTab, advFilters]);
+  // Build normalized real entries across all owned Equipment & Stackable items
+  const allEntries = useMemo(
+    () => buildUniversalInventoryEntries(inventory, roster),
+    [inventory, roster]
+  );
+
+  const categoryCounts = useMemo(
+    () => countEntriesByCategory(allEntries),
+    [allEntries]
+  );
+
+  const entryByKey = useMemo(() => {
+    const map = new Map<string, UniversalInventoryEntry>();
+    for (const e of allEntries) map.set(e.entryKey, e);
+    return map;
+  }, [allEntries]);
+
+  const isEquipmentView = !isGlobal || activeCategory === 'EQUIPMENT';
+  const activeSlotFilter: StandardEquipmentSlot | 'ALL' =
+    isEquipmentView &&
+    STANDARD_EQUIPMENT_SLOTS.includes(activeSubcategory as StandardEquipmentSlot)
+      ? (activeSubcategory as StandardEquipmentSlot)
+      : 'ALL';
+
+  // Authoritative Equipment query (preserves full stat sorting/filtering + 2000+ virtualization)
+  const effectiveEquipmentFilters = useMemo<EquipmentInventoryFilters>(() => {
+    const base: EquipmentInventoryFilters =
+      activeSlotFilter === 'ALL' ? advFilters : { ...advFilters, slots: [activeSlotFilter] };
+    return base;
+  }, [activeSlotFilter, advFilters]);
 
   const queryResult = useMemo(() => {
+    if (!isEquipmentView) return null;
     const res = queryEquipmentInventory(inventory, roster, {
-      filters: effectiveFilters,
+      filters: effectiveEquipmentFilters,
       sortBy,
       sortDirection,
       sortStatId:
@@ -199,16 +289,63 @@ export function EquipmentInventoryOverlay({
           ? sortStatId
           : undefined,
       page: 1,
-      pageSize: 2500, // Virtualized grid handles up to 2000+ smoothly
+      pageSize: 2500,
     });
     return res.ok ? res : null;
-  }, [inventory, roster, effectiveFilters, sortBy, sortDirection, sortStatId]);
+  }, [isEquipmentView, inventory, roster, effectiveEquipmentFilters, sortBy, sortDirection, sortStatId]);
 
-  const queriedItems = queryResult?.items ?? [];
-  const totalOwnedCount = Object.keys(inventory.equipmentInstances).length;
+  const queriedEquipmentItems = useMemo(() => {
+    const raw = queryResult?.items ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter((it) => {
+      const entry = entryByKey.get(`eq:${it.instance.instanceId}`);
+      if (!entry) return true;
+      return (
+        entry.nameEn.toLowerCase().includes(q) ||
+        entry.nameTh.toLowerCase().includes(q) ||
+        it.instance.setId.toLowerCase().includes(q)
+      );
+    });
+  }, [queryResult, searchQuery, entryByKey]);
 
+  // Universal filtered/sorted entries for ALL / MATERIALS / FRAGMENTS / future categories
+  const universalFilterState = useMemo<UniversalFilterState>(
+    () => ({
+      searchQuery,
+      rarities: universalRarityFilter,
+    }),
+    [searchQuery, universalRarityFilter]
+  );
+
+  const visibleUniversalEntries = useMemo(() => {
+    if (isEquipmentView) return [];
+    return filterAndSortUniversalEntries(allEntries, {
+      category: activeCategory,
+      subcategory: activeSubcategory,
+      filters: universalFilterState,
+      sortBy: universalSortBy,
+      sortDirection: universalSortDir,
+      lang,
+    });
+  }, [
+    isEquipmentView,
+    allEntries,
+    activeCategory,
+    activeSubcategory,
+    universalFilterState,
+    universalSortBy,
+    universalSortDir,
+    lang,
+  ]);
+
+  const totalOwnedEquipmentCount = Object.keys(inventory.equipmentInstances).length;
+
+  const selectedEntry = selectedEntryKey ? entryByKey.get(selectedEntryKey) ?? null : null;
+  const selectedInstanceId =
+    selectedEntry?.kind === 'equipment' ? selectedEntry.instance.instanceId : null;
   const selectedInstance = useMemo(
-    () => getOwnedEquipmentInstance(inventory, selectedInstanceId),
+    () => (selectedInstanceId ? getOwnedEquipmentInstance(inventory, selectedInstanceId) : null),
     [inventory, selectedInstanceId]
   );
 
@@ -216,19 +353,68 @@ export function EquipmentInventoryOverlay({
     ? assignmentMap[selectedInstanceId]?.[0]?.collectibleId ?? null
     : null;
 
-  // Keep scrollTop synced when returning from modal
   const openModalWithScrollSave = (fn: () => void) => {
     setSavedScrollTop(scrollTopRef.current);
     fn();
   };
 
-  // Clear stale selection if instance no longer exists
+  // Clear stale selection if an equipment instance was sold/removed
   useEffect(() => {
-    if (selectedInstanceId && !selectedInstance) {
-      setSelectedInstanceId(null);
-      setFeedback({ kind: 'info', message: t.invalidSelection });
+    if (selectedEntryKey && !entryByKey.has(selectedEntryKey)) {
+      setSelectedEntryKey(null);
+      setMobileDetailsOpen(false);
+      if (selectedEntryKey.startsWith('eq:')) {
+        setFeedback({ kind: 'info', message: t.invalidSelection });
+      }
     }
-  }, [selectedInstanceId, selectedInstance, t.invalidSelection]);
+  }, [selectedEntryKey, entryByKey, t.invalidSelection]);
+
+  const handleCategoryChange = (nextCategory: UniversalCategoryId) => {
+    setActiveCategory(nextCategory);
+    setActiveSubcategory('ALL');
+    setSearchQuery('');
+    setUniversalRarityFilter([]);
+    setMultiSelectMode(false);
+    setCheckedIds(new Set());
+    setMobileDetailsOpen(false);
+    setFeedback(null);
+    // Prevent stale Equipment-only sort values on non-Equipment tabs
+    const validSorts = getAvailableUniversalSortFields(nextCategory);
+    if (!validSorts.includes(universalSortBy)) {
+      setUniversalSortBy('DEFAULT');
+    }
+  };
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setUniversalRarityFilter([]);
+    setAdvFilters({});
+    setActiveSubcategory('ALL');
+    setUniversalSortBy('DEFAULT');
+    setUniversalSortDir('DESC');
+  };
+
+  const hasActiveEqFilters =
+    searchQuery.trim().length > 0 ||
+    Boolean(advFilters.rarities?.length) ||
+    Boolean(advFilters.setIds?.length) ||
+    Boolean(advFilters.equippedState && advFilters.equippedState !== 'ALL') ||
+    Boolean(advFilters.lockedState && advFilters.lockedState !== 'ALL') ||
+    Boolean(advFilters.sellableState && advFilters.sellableState !== 'ALL');
+
+  const hasActiveFilters = isEquipmentView
+    ? hasActiveEqFilters
+    : hasActiveUniversalFilters(activeCategory, universalFilterState);
+
+  const handleSelectEntry = (entry: UniversalInventoryEntry) => {
+    setSelectedEntryKey(entry.entryKey);
+    setMobileDetailsOpen(true);
+  };
+
+  const handleSelectEquipmentById = (instanceId: string) => {
+    setSelectedEntryKey(`eq:${instanceId}`);
+    setMobileDetailsOpen(true);
+  };
 
   const handleToggleCheck = (instanceId: string) => {
     setCheckedIds((prev) => {
@@ -258,11 +444,8 @@ export function EquipmentInventoryOverlay({
       instanceId: selectedInstance.instanceId,
       persistRosterFn: onCommitRoster,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
-      setFeedback(null);
-    }
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else setFeedback(null);
   };
 
   const handleUnequip = () => {
@@ -273,11 +456,8 @@ export function EquipmentInventoryOverlay({
       slot: selectedInstance.slot,
       persistRosterFn: onCommitRoster,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
-      setFeedback(null);
-    }
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else setFeedback(null);
   };
 
   const handleToggleLock = () => {
@@ -288,11 +468,8 @@ export function EquipmentInventoryOverlay({
       locked: !selectedInstance.locked,
       persistInventoryFn: onCommitInventory,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
-      setFeedback(null);
-    }
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else setFeedback(null);
   };
 
   const transferPreview = useMemo(() => {
@@ -316,9 +493,8 @@ export function EquipmentInventoryOverlay({
       confirmed: true,
       persistRosterFn: onCommitRoster,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else {
       setFeedback(null);
       setTransferOpen(false);
     }
@@ -359,9 +535,8 @@ export function EquipmentInventoryOverlay({
       expectedSnapshots,
       persistInventoryFn: onCommitInventory,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else {
       setFeedback(null);
       setSellIds(null);
       setCheckedIds(new Set());
@@ -374,9 +549,8 @@ export function EquipmentInventoryOverlay({
       transactionId: genTxId('exp'),
       persistInventoryFn: onCommitInventory,
     });
-    if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.message });
-    } else {
+    if (!res.ok) setFeedback({ kind: 'error', message: res.message });
+    else {
       setFeedback(null);
       setExpandOpen(false);
     }
@@ -400,57 +574,120 @@ export function EquipmentInventoryOverlay({
     });
   };
 
+  const handleNavigateToStage = (stageId: string) => {
+    if (!onNavigateToStage) return;
+    setMobileDetailsOpen(false);
+    onClose();
+    onNavigateToStage(stageId);
+  };
+
+  const handleNavigateToDungeon = (dungeonId?: string) => {
+    if (!onNavigateToDungeon) return;
+    setMobileDetailsOpen(false);
+    onClose();
+    onNavigateToDungeon(dungeonId);
+  };
+
   if (!open) return null;
+
+  const activeCategoryMeta = UNIVERSAL_CATEGORY_REGISTRY[activeCategory];
+  const universalSortOptions = getAvailableUniversalSortFields(activeCategory);
+  const showSubcategories = isEquipmentView || activeCategoryMeta.subcategories.length > 1;
+  const displayedItemCount = isEquipmentView
+    ? queriedEquipmentItems.length
+    : visibleUniversalEntries.length;
+
+  const emptyMessage = (() => {
+    if (isEquipmentView) {
+      return totalOwnedEquipmentCount === 0 ? t.noEquipment : t.noMatchingItems;
+    }
+    if (!activeCategoryMeta.implemented && categoryCounts[activeCategory] === 0) {
+      return ut.emptyNotImplemented;
+    }
+    if (hasActiveFilters) return ut.emptyFiltered;
+    return ut.emptyCategory;
+  })();
+
+  const detailsPanelNode = (onCloseDrawer?: () => void) => (
+    <UniversalItemDetailsPanel
+      entry={selectedEntry}
+      activeRiderId={activeRiderId}
+      activeRiderOwned={activeRiderOwned}
+      showRiderEquipmentActions={!isGlobal}
+      inventory={inventory}
+      roster={roster}
+      lang={lang}
+      onCloseDrawer={onCloseDrawer}
+      onEquip={handleEquip}
+      onUnequip={handleUnequip}
+      onTransfer={() => openModalWithScrollSave(() => setTransferOpen(true))}
+      onCompare={() => openModalWithScrollSave(() => setCompareOpen(true))}
+      onEnhance={() => openModalWithScrollSave(() => setEnhanceOpen(true))}
+      onToggleLock={handleToggleLock}
+      onSell={() => {
+        if (selectedInstance) {
+          openModalWithScrollSave(() => setSellIds([selectedInstance.instanceId]));
+        }
+      }}
+      onOpenRollHistory={() => openModalWithScrollSave(() => setRollHistoryOpen(true))}
+      onOpenSetInfo={() => openModalWithScrollSave(() => setSetInfoOpen(true))}
+      onNavigateToStage={isGlobal ? handleNavigateToStage : undefined}
+      onNavigateToDungeon={isGlobal ? handleNavigateToDungeon : undefined}
+    />
+  );
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex flex-col bg-[#0C0E12] text-[#E8E9ED]"
+      className="fixed inset-0 z-[100] flex h-[100dvh] w-full flex-col overflow-hidden bg-[#12151B] text-[#F3E6C9]"
       style={{
-        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
-        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
-        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'env(safe-area-inset-left)',
+        paddingRight: 'env(safe-area-inset-right)',
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
       }}
       role="dialog"
       aria-modal="true"
-      aria-label={t.inventoryTitle}
+      aria-label={isGlobal ? ut.title : t.inventoryTitle}
       data-testid="equipment-inventory-overlay"
+      data-inventory-mode={mode}
     >
-      {/* Top Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#303642] bg-[#181C24] px-3 py-2">
-        <div className="flex min-w-0 items-center gap-3">
-          <h1 className="font-pixel whitespace-nowrap text-[11px] tracking-[0.06em] text-[#D4B477] sm:text-xs">
-            {t.inventoryTitle}
+      {/* Compact Single-Row Top Header */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#303641] bg-[#181C24] px-2.5 py-1.5 sm:px-3 sm:py-2">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <h1 className="font-pixel whitespace-nowrap text-[11px] tracking-[0.06em] text-[#C9A353] sm:text-xs">
+            {isGlobal ? ut.title : t.inventoryTitle}
           </h1>
-          <span className="truncate text-[10px] text-[#9299A6]">
-            {activeRiderName}
-            {!activeRiderOwned ? ` · ${t.unownedReadOnly}` : ''}
+          <span className="hidden truncate text-[10px] text-[#9299A6] sm:inline">
+            {isGlobal
+              ? `${activeCategoryMeta.label[lang]} · ${displayedItemCount.toLocaleString()} ${ut.itemsShown}`
+              : `${activeRiderName}${!activeRiderOwned ? ` · ${t.unownedReadOnly}` : ''}`}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="flex items-center gap-1.5 border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] tabular-nums">
             <ProgressionItemIcon itemId="gold" className="h-3.5 w-3.5" />
-            <span className="font-semibold text-[#D4B477]">
+            <span className="font-semibold text-[#C9A353]">
               {inventory.gold.toLocaleString()}
             </span>
           </div>
 
           <div
-            className={`flex items-center gap-1.5 border px-2 py-1 text-[10px] tabular-nums ${
+            className={`flex items-center gap-1 border px-2 py-1 text-[10px] tabular-nums ${
               capacityStatus.isOverCapacity || capacityStatus.isFull
-                ? 'border-rose-500/70 bg-rose-950/40 text-rose-300'
-                : 'border-[#303642] bg-[#0C0E12] text-[#E8E9ED]'
+                ? 'border-[#8F3138] bg-[#8F3138]/25 text-rose-200'
+                : 'border-[#303641] bg-[#0C0E12] text-[#F3E6C9]'
             }`}
           >
+            <span className="hidden sm:inline">{t.capacity}:</span>
             <span>
-              {t.capacity}: {capacityStatus.currentCount}/{capacityStatus.capacity}
+              {capacityStatus.currentCount}/{capacityStatus.capacity}
             </span>
             <button
               type="button"
               onClick={() => openModalWithScrollSave(() => setExpandOpen(true))}
               disabled={!capacityStatus.canExpandMore}
-              className="cursor-pointer border-l border-[#303642] pl-1.5 font-semibold text-[#D4B477] hover:text-[#FFF0B2] disabled:cursor-not-allowed disabled:text-[#525C6E]"
+              className="cursor-pointer border-l border-[#303641] pl-1.5 font-semibold text-[#C9A353] hover:text-[#F3E6C9] disabled:cursor-not-allowed disabled:text-[#525C6E]"
             >
               {capacityStatus.canExpandMore ? t.expand : t.maxCapacity}
             </button>
@@ -459,208 +696,362 @@ export function EquipmentInventoryOverlay({
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer border border-[#303642] bg-[#0C0E12] px-3 py-1 text-[11px] font-semibold text-[#E8E9ED] hover:border-[#D4B477]"
+            className="cursor-pointer border border-[#303641] bg-[#0C0E12] px-2.5 py-1 text-[10px] font-semibold text-[#F3E6C9] hover:border-[#C9A353] sm:px-3 sm:text-[11px]"
           >
             {t.close}
           </button>
         </div>
       </header>
 
-      {/* Toolbar: Slot Tabs + Sort + Filters + Multi-Select */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#303642] bg-[#12161D] px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Equipment slots">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={slotTab === 'ALL'}
-            onClick={() => setSlotTab('ALL')}
-            className={`cursor-pointer whitespace-nowrap px-2.5 py-1 text-[10px] font-semibold ${
-              slotTab === 'ALL'
-                ? 'bg-[#D4B477] text-[#0C0E12]'
-                : 'border border-[#303642] bg-[#181C24] text-[#9299A6] hover:text-[#E8E9ED]'
-            }`}
-          >
-            {t.allTab}
-          </button>
-          {STANDARD_EQUIPMENT_SLOTS.map((slot) => (
-            <button
-              key={slot}
-              type="button"
-              role="tab"
-              aria-selected={slotTab === slot}
-              onClick={() => setSlotTab(slot)}
-              className={`cursor-pointer whitespace-nowrap px-2.5 py-1 text-[10px] font-semibold ${
-                slotTab === slot
-                  ? 'bg-[#D4B477] text-[#0C0E12]'
-                  : 'border border-[#303642] bg-[#181C24] text-[#9299A6] hover:text-[#E8E9ED]'
-              }`}
-            >
-              {getLocalizedSlotLabel(slot, lang)}
-            </button>
-          ))}
-        </div>
+      {/* Main 3-Section Landscape Body: Left Category Rail | Center Collection | Right Details */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* LEFT: Category Navigation Rail (Global mode only) */}
+        {isGlobal && (
+          <CategoryRail
+            activeCategory={activeCategory}
+            counts={categoryCounts}
+            lang={lang}
+            onSelect={handleCategoryChange}
+          />
+        )}
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-          <select
-            aria-label={t.sortBy}
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as EquipmentSortField)}
-            className="border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#E8E9ED]"
-          >
-            <option value="ACQUIRED_AT">Acquired</option>
-            <option value="RARITY">Rarity</option>
-            <option value="ENHANCEMENT_LEVEL">Enhancement</option>
-            <option value="MAIN_STAT_VALUE">Main Stat</option>
-            <option value="SUB_STAT_VALUE">Sub Stat</option>
-            <option value="SET_ID">Set</option>
-            <option value="NAME">Name</option>
-          </select>
-
-          {(sortBy === 'MAIN_STAT_VALUE' || sortBy === 'SUB_STAT_VALUE') && (
-            <select
-              aria-label={t.sortStat}
-              value={sortStatId}
-              onChange={(e) => setSortStatId(e.target.value as EquipmentStatId)}
-              className="border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#D4B477]"
+        {/* CENTER: Subcategories + Toolbar + Item Collection Grid */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#12151B]">
+          {/* Subcategory Tabs — single scrollable row so mobile never loses vertical space */}
+          {showSubcategories && (
+            <div
+              className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-[#303641] bg-[#141820] px-2 py-1"
+              role="tablist"
+              aria-label={isEquipmentView ? 'Equipment slots' : 'Subcategories'}
             >
-              {STAT_IDS.map((sid) => (
-                <option key={sid} value={sid}>
-                  {getLocalizedStatLabel(sid, lang)}
-                </option>
-              ))}
-            </select>
+              {isEquipmentView ? (
+                <>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSlotFilter === 'ALL'}
+                    onClick={() => setActiveSubcategory('ALL')}
+                    className={`shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1 text-[10px] font-semibold ${
+                      activeSlotFilter === 'ALL'
+                        ? 'bg-[#C9A353] text-[#0C0E12]'
+                        : 'border border-[#303641] bg-[#181C24] text-[#9299A6] hover:text-[#F3E6C9]'
+                    }`}
+                  >
+                    {t.allTab}
+                  </button>
+                  {STANDARD_EQUIPMENT_SLOTS.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeSlotFilter === slot}
+                      onClick={() => setActiveSubcategory(slot)}
+                      className={`shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1 text-[10px] font-semibold ${
+                        activeSlotFilter === slot
+                          ? 'bg-[#C9A353] text-[#0C0E12]'
+                          : 'border border-[#303641] bg-[#181C24] text-[#9299A6] hover:text-[#F3E6C9]'
+                      }`}
+                    >
+                      {getLocalizedSlotLabel(slot, lang)}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                activeCategoryMeta.subcategories.map((sub) => {
+                  const active = activeSubcategory === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveSubcategory(sub.id)}
+                      className={`shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1 text-[10px] font-semibold ${
+                        active
+                          ? 'bg-[#C9A353] text-[#0C0E12]'
+                          : 'border border-[#303641] bg-[#181C24] text-[#9299A6] hover:text-[#F3E6C9]'
+                      }`}
+                    >
+                      {sub.label[lang]}
+                    </button>
+                  );
+                })
+              )}
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setSortDirection((d) => (d === 'ASC' ? 'DESC' : 'ASC'))}
-            className="cursor-pointer border border-[#303642] bg-[#181C24] px-2 py-1 font-semibold text-[#E8E9ED] hover:border-[#D4B477]"
-          >
-            {sortDirection === 'ASC' ? t.sortAsc : t.sortDesc}
-          </button>
+          {/* Compact Single-Row Scrollable Controls Toolbar */}
+          <div className="flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-b border-[#303641] bg-[#0F1319] px-2 py-1 text-[10px]">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={ut.searchPlaceholder}
+                aria-label={ut.searchPlaceholder}
+                className="w-[120px] border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9] placeholder:text-[#525C6E] focus:border-[#C9A353] focus:outline-none sm:w-[160px]"
+              />
 
-          <button
-            type="button"
-            onClick={() => openModalWithScrollSave(() => setFiltersOpen(true))}
-            className="cursor-pointer border border-[#303642] bg-[#181C24] px-2 py-1 font-semibold text-[#E8E9ED] hover:border-[#D4B477]"
-          >
-            {t.filters}
-          </button>
+              {isEquipmentView ? (
+                <>
+                  <select
+                    aria-label={t.sortBy}
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as EquipmentSortField)}
+                    className="border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9]"
+                  >
+                    <option value="ACQUIRED_AT">Acquired</option>
+                    <option value="RARITY">Rarity</option>
+                    <option value="ENHANCEMENT_LEVEL">Enhancement</option>
+                    <option value="MAIN_STAT_VALUE">Main Stat</option>
+                    <option value="SUB_STAT_VALUE">Sub Stat</option>
+                    <option value="SET_ID">Set</option>
+                    <option value="NAME">Name</option>
+                  </select>
 
-          <button
-            type="button"
-            onClick={() => openModalWithScrollSave(() => setSetInfoOpen(true))}
-            className="cursor-pointer border border-[#303642] bg-[#181C24] px-2 py-1 font-semibold text-[#E8E9ED] hover:border-[#D4B477]"
-          >
-            {t.setInfo}
-          </button>
+                  {(sortBy === 'MAIN_STAT_VALUE' || sortBy === 'SUB_STAT_VALUE') && (
+                    <select
+                      aria-label={t.sortStat}
+                      value={sortStatId}
+                      onChange={(e) => setSortStatId(e.target.value as EquipmentStatId)}
+                      className="border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#C9A353]"
+                    >
+                      {STAT_IDS.map((sid) => (
+                        <option key={sid} value={sid}>
+                          {getLocalizedStatLabel(sid, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-          <button
-            type="button"
-            onClick={handleQuickSelect}
-            className="cursor-pointer border border-[#303642] bg-[#181C24] px-2 py-1 font-semibold text-[#D4B477] hover:border-[#D4B477]"
-          >
-            {t.quickSelect}
-          </button>
+                  <button
+                    type="button"
+                    onClick={() => setSortDirection((d) => (d === 'ASC' ? 'DESC' : 'ASC'))}
+                    className="cursor-pointer whitespace-nowrap border border-[#303641] bg-[#181C24] px-2 py-1 font-semibold text-[#F3E6C9] hover:border-[#C9A353]"
+                  >
+                    {sortDirection === 'ASC' ? t.sortAsc : t.sortDesc}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <select
+                    aria-label={t.sortBy}
+                    value={universalSortBy}
+                    onChange={(e) => setUniversalSortBy(e.target.value as UniversalSortField)}
+                    className="border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9]"
+                  >
+                    {universalSortOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {ut.sortLabels[opt]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setUniversalSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))}
+                    className="cursor-pointer whitespace-nowrap border border-[#303641] bg-[#181C24] px-2 py-1 font-semibold text-[#F3E6C9] hover:border-[#C9A353]"
+                  >
+                    {universalSortDir === 'ASC' ? t.sortAsc : t.sortDesc}
+                  </button>
+                </>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setMultiSelectMode((v) => !v);
-              setCheckedIds(new Set());
-            }}
-            className={`cursor-pointer border px-2 py-1 font-semibold ${
-              multiSelectMode
-                ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
-                : 'border-[#303642] bg-[#181C24] text-[#E8E9ED] hover:border-[#D4B477]'
-            }`}
-          >
-            {multiSelectMode ? t.doneSelecting : t.multiSelect}
-          </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isEquipmentView ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openModalWithScrollSave(() => setFiltersOpen(true))}
+                    className="cursor-pointer whitespace-nowrap border border-[#303641] bg-[#181C24] px-2 py-1 font-semibold text-[#F3E6C9] hover:border-[#C9A353]"
+                  >
+                    {t.filters}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openModalWithScrollSave(() => setSetInfoOpen(true))}
+                    className="cursor-pointer whitespace-nowrap border border-[#303641] bg-[#181C24] px-2 py-1 font-semibold text-[#F3E6C9] hover:border-[#C9A353]"
+                  >
+                    {t.setInfo}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleQuickSelect}
+                    className="cursor-pointer whitespace-nowrap border border-[#303641] bg-[#181C24] px-2 py-1 font-semibold text-[#C9A353] hover:border-[#C9A353]"
+                  >
+                    {t.quickSelect}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMultiSelectMode((v) => !v);
+                      setCheckedIds(new Set());
+                    }}
+                    className={`cursor-pointer whitespace-nowrap border px-2 py-1 font-semibold ${
+                      multiSelectMode
+                        ? 'border-[#C9A353] bg-[#C9A353] text-[#0C0E12]'
+                        : 'border-[#303641] bg-[#181C24] text-[#F3E6C9] hover:border-[#C9A353]'
+                    }`}
+                  >
+                    {multiSelectMode ? t.doneSelecting : t.multiSelect}
+                  </button>
+                  {multiSelectMode && checkedIds.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openModalWithScrollSave(() => setSellIds([...checkedIds]))}
+                      className="cursor-pointer whitespace-nowrap border border-rose-500 bg-[#8F3138] px-2.5 py-1 font-bold text-[#F3E6C9]"
+                    >
+                      {t.sellSelected} ({checkedIds.size})
+                    </button>
+                  )}
+                </>
+              ) : (
+                activeCategoryMeta.implemented &&
+                (['R', 'SR', 'SSR', 'UR'] as const).map((r) => {
+                  const active = universalRarityFilter.includes(r);
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() =>
+                        setUniversalRarityFilter((prev) =>
+                          prev.includes(r) ? prev.filter((x) => x !== r) : [...prev, r]
+                        )
+                      }
+                      className={`cursor-pointer whitespace-nowrap border px-2 py-1 text-[9px] font-bold ${
+                        active
+                          ? 'border-[#C9A353] bg-[#C9A353] text-[#0C0E12]'
+                          : 'border-[#303641] bg-[#181C24] text-[#9299A6] hover:text-[#F3E6C9]'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  );
+                })
+              )}
 
-          {multiSelectMode && checkedIds.size > 0 && (
-            <button
-              type="button"
-              onClick={() => openModalWithScrollSave(() => setSellIds([...checkedIds]))}
-              className="cursor-pointer border border-rose-500 bg-rose-600/80 px-2.5 py-1 font-bold text-white"
-            >
-              {t.sellSelected} ({checkedIds.size})
-            </button>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="cursor-pointer whitespace-nowrap border border-[#C9A353]/60 bg-[#181C24] px-2 py-1 font-semibold text-[#C9A353] hover:bg-[#C9A353]/15"
+                >
+                  {ut.resetFilters}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Warnings / Feedback */}
+          {(capacityStatus.isOverCapacity || feedback) && (
+            <div className="shrink-0 space-y-1 px-2 pt-1.5">
+              {capacityStatus.isOverCapacity && (
+                <div className="border border-amber-500/60 bg-amber-950/40 px-2.5 py-1 text-[10px] text-amber-200">
+                  {t.overCapacityWarning}
+                </div>
+              )}
+              {feedback && (
+                <div
+                  className={`flex items-center justify-between gap-2 border px-2.5 py-1 text-[10px] ${
+                    feedback.kind === 'error'
+                      ? 'border-[#8F3138] bg-[#8F3138]/30 text-rose-100'
+                      : 'border-[#303641] bg-[#181C24] text-[#F3E6C9]'
+                  }`}
+                >
+                  <span>{feedback.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFeedback(null)}
+                    className="cursor-pointer text-[#C9A353]"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-        </div>
+
+          {/* Item Grid Scroll Region — ALWAYS has non-zero flex height */}
+          <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden p-1.5 sm:p-2">
+            {isEquipmentView ? (
+              <VirtualizedEquipmentGrid
+                items={queriedEquipmentItems}
+                selectedInstanceId={selectedInstanceId}
+                multiSelectMode={multiSelectMode}
+                checkedIds={checkedIds}
+                lang={lang}
+                initialScrollTop={savedScrollTop}
+                onScrollTopChange={(top) => {
+                  scrollTopRef.current = top;
+                }}
+                onSelect={handleSelectEquipmentById}
+                onToggleCheck={handleToggleCheck}
+                emptyMessage={emptyMessage}
+              />
+            ) : visibleUniversalEntries.length === 0 ? (
+              <div
+                className="flex h-full min-h-[140px] flex-col items-center justify-center gap-3 border border-[#303641] bg-[#0C0E12]/60 p-6 text-center"
+                data-testid="universal-inventory-empty"
+              >
+                <p className="max-w-xs text-xs text-[#9299A6]">{emptyMessage}</p>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-3 py-1.5 text-[10px] font-bold text-[#0C0E12]"
+                  >
+                    {ut.resetFilters}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                className="min-h-[140px] flex-1 overflow-y-auto overflow-x-hidden border border-[#303641] bg-[#0C0E12]/70 p-2"
+                data-testid="universal-item-grid"
+                data-item-count={visibleUniversalEntries.length}
+              >
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(98px,1fr))]">
+                  {visibleUniversalEntries.map((entry) => (
+                    <UniversalItemCard
+                      key={entry.entryKey}
+                      entry={entry}
+                      selected={entry.entryKey === selectedEntryKey}
+                      lang={lang}
+                      onSelect={handleSelectEntry}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* RIGHT: Persistent Item Details Panel on wide landscape (>= 960px) */}
+        <aside className="hidden min-h-0 shrink-0 overflow-hidden border-l border-[#303641] bg-[#181C24] min-[960px]:flex min-[960px]:w-[296px] xl:w-[340px]">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {detailsPanelNode()}
+          </div>
+        </aside>
       </div>
 
-      {/* Warnings / Feedback */}
-      {(capacityStatus.isOverCapacity || feedback) && (
-        <div className="shrink-0 space-y-1 px-3 pt-2">
-          {capacityStatus.isOverCapacity && (
-            <div className="border border-amber-500/60 bg-amber-950/40 px-3 py-1.5 text-[10px] text-amber-200">
-              {t.overCapacityWarning}
-            </div>
-          )}
-          {feedback && (
-            <div
-              className={`flex items-center justify-between gap-2 border px-3 py-1.5 text-[10px] ${
-                feedback.kind === 'error'
-                  ? 'border-rose-500/60 bg-rose-950/40 text-rose-200'
-                  : 'border-[#303642] bg-[#181C24] text-[#E8E9ED]'
-              }`}
-            >
-              <span>{feedback.message}</span>
-              <button
-                type="button"
-                onClick={() => setFeedback(null)}
-                className="cursor-pointer text-[#D4B477]"
-              >
-                ×
-              </button>
-            </div>
-          )}
+      {/* COMPACT LANDSCAPE ON-DEMAND DETAILS DRAWER (< 960px) — never crushes grid */}
+      {mobileDetailsOpen && selectedEntry && (
+        <div
+          className="fixed inset-0 z-[110] flex justify-end bg-black/70 min-[960px]:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={ut.detailsTitle}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileDetailsOpen(false);
+          }}
+        >
+          <div className="flex h-full w-full max-w-[340px] flex-col overflow-hidden border-l-2 border-[#C9A353] bg-[#181C24] shadow-2xl">
+            {detailsPanelNode(() => setMobileDetailsOpen(false))}
+          </div>
         </div>
       )}
 
-      {/* Main Split: Virtualized Grid + Persistent Details Panel */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 p-2 md:grid-cols-[1fr_320px] lg:grid-cols-[1fr_360px]">
-        <VirtualizedEquipmentGrid
-          items={queriedItems}
-          selectedInstanceId={selectedInstanceId}
-          multiSelectMode={multiSelectMode}
-          checkedIds={checkedIds}
-          lang={lang}
-          initialScrollTop={savedScrollTop}
-          onScrollTopChange={(top) => {
-            scrollTopRef.current = top;
-          }}
-          onSelect={(id) => setSelectedInstanceId(id)}
-          onToggleCheck={handleToggleCheck}
-          emptyMessage={totalOwnedCount === 0 ? t.noEquipment : t.noMatchingItems}
-        />
-
-        <EquipmentDetailsPanel
-          instance={selectedInstance}
-          equippedRiderId={selectedEquippedRiderId}
-          activeRiderId={activeRiderId}
-          activeRiderOwned={activeRiderOwned}
-          inventory={inventory}
-          roster={roster}
-          lang={lang}
-          onEquip={handleEquip}
-          onUnequip={handleUnequip}
-          onTransfer={() => openModalWithScrollSave(() => setTransferOpen(true))}
-          onCompare={() => openModalWithScrollSave(() => setCompareOpen(true))}
-          onEnhance={() => openModalWithScrollSave(() => setEnhanceOpen(true))}
-          onToggleLock={handleToggleLock}
-          onSell={() => {
-            if (selectedInstance) {
-              openModalWithScrollSave(() => setSellIds([selectedInstance.instanceId]));
-            }
-          }}
-          onOpenRollHistory={() => openModalWithScrollSave(() => setRollHistoryOpen(true))}
-          onOpenSetInfo={() => openModalWithScrollSave(() => setSetInfoOpen(true))}
-        />
-      </div>
-
-      {/* Shared Modals */}
+      {/* Shared Equipment Modals (preserved 100%) */}
       <EquipmentModal
         open={compareOpen && Boolean(comparePreview)}
         title={t.compare}
@@ -671,7 +1062,7 @@ export function EquipmentInventoryOverlay({
           <button
             type="button"
             onClick={() => setCompareOpen(false)}
-            className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+            className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
           >
             {t.close}
           </button>
@@ -701,14 +1092,14 @@ export function EquipmentInventoryOverlay({
             <button
               type="button"
               onClick={() => setTransferOpen(false)}
-              className="cursor-pointer border border-[#303642] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#E8E9ED]"
+              className="cursor-pointer border border-[#303641] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#F3E6C9]"
             >
               {t.cancel}
             </button>
             <button
               type="button"
               onClick={handleConfirmTransfer}
-              className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+              className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
             >
               {t.confirm}
             </button>
@@ -718,7 +1109,7 @@ export function EquipmentInventoryOverlay({
         {transferPreview && (
           <div className="space-y-3 text-xs">
             {selectedInstance && (
-              <div className="flex items-center gap-2.5 border border-[#303642] bg-[#0C0E12]/70 p-2">
+              <div className="flex items-center gap-2.5 border border-[#303641] bg-[#0C0E12]/70 p-2">
                 <div className="h-10 w-10 shrink-0">
                   <RarityFrame
                     rarity={selectedInstance.rarity}
@@ -726,7 +1117,7 @@ export function EquipmentInventoryOverlay({
                     animated={false}
                     className="h-full w-full"
                   >
-                    <div className="flex h-full w-full items-center justify-center bg-[#12161D]">
+                    <div className="flex h-full w-full items-center justify-center bg-[#12151B]">
                       <EquipmentArtwork
                         setId={selectedInstance.setId}
                         definitionId={selectedInstance.definitionId}
@@ -737,10 +1128,11 @@ export function EquipmentInventoryOverlay({
                   </RarityFrame>
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#E8E9ED]">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#F3E6C9]">
                     <EquipmentSetEmblem setId={selectedInstance.setId} className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      {getLocalizedSetName(selectedInstance.setId, lang)} · {getLocalizedSlotLabel(selectedInstance.slot, lang)}
+                      {getLocalizedSetName(selectedInstance.setId, lang)} ·{' '}
+                      {getLocalizedSlotLabel(selectedInstance.slot, lang)}
                     </span>
                   </div>
                   <div className="text-[10px] text-[#9299A6] tabular-nums">
@@ -749,10 +1141,10 @@ export function EquipmentInventoryOverlay({
                 </div>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-2 border border-[#303642] bg-[#0C0E12]/70 p-2.5">
+            <div className="grid grid-cols-2 gap-2 border border-[#303641] bg-[#0C0E12]/70 p-2.5">
               <div>
                 <div className="text-[9px] text-[#9299A6]">{t.transferSource}</div>
-                <div className="font-semibold text-[#E8E9ED]">
+                <div className="font-semibold text-[#F3E6C9]">
                   {transferPreview.sourceRiderId
                     ? RIDER_BY_ID[transferPreview.sourceRiderId]?.name ?? transferPreview.sourceRiderId
                     : t.unequipped}
@@ -760,19 +1152,19 @@ export function EquipmentInventoryOverlay({
               </div>
               <div>
                 <div className="text-[9px] text-[#9299A6]">{t.transferTarget}</div>
-                <div className="font-semibold text-[#D4B477]">
+                <div className="font-semibold text-[#C9A353]">
                   {RIDER_BY_ID[transferPreview.targetRiderId]?.name ?? transferPreview.targetRiderId}
                 </div>
               </div>
               {transferPreview.displacedInstanceId && (
-                <div className="col-span-2 border-t border-[#303642] pt-1.5 text-[10px] text-[#9299A6]">
+                <div className="col-span-2 border-t border-[#303641] pt-1.5 text-[10px] text-[#9299A6]">
                   {t.transferDisplaced}: {transferPreview.displacedInstanceId}
                 </div>
               )}
             </div>
 
             {transferPreview.sourceSetBonusPreview && (
-              <div className="border border-[#303642] bg-[#0C0E12]/50 p-2.5 text-[11px]">
+              <div className="border border-[#303641] bg-[#0C0E12]/50 p-2.5 text-[11px]">
                 <div className="font-semibold text-[#9299A6]">
                   {t.transferSource} — {t.setBonusImpact}
                 </div>
@@ -792,8 +1184,8 @@ export function EquipmentInventoryOverlay({
               </div>
             )}
 
-            <div className="border border-[#303642] bg-[#0C0E12]/50 p-2.5 text-[11px]">
-              <div className="font-semibold text-[#D4B477]">
+            <div className="border border-[#303641] bg-[#0C0E12]/50 p-2.5 text-[11px]">
+              <div className="font-semibold text-[#C9A353]">
                 {t.transferTarget} — {t.setBonusImpact}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-emerald-400">
@@ -837,7 +1229,7 @@ export function EquipmentInventoryOverlay({
             <button
               type="button"
               onClick={() => setSellIds(null)}
-              className="cursor-pointer border border-[#303642] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#E8E9ED]"
+              className="cursor-pointer border border-[#303641] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#F3E6C9]"
             >
               {t.cancel}
             </button>
@@ -845,7 +1237,7 @@ export function EquipmentInventoryOverlay({
               type="button"
               onClick={handleConfirmSale}
               disabled={!salePreview?.allSellable}
-              className="cursor-pointer border border-rose-500 bg-rose-600 px-4 py-1.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+              className="cursor-pointer border border-rose-500 bg-[#8F3138] px-4 py-1.5 text-xs font-bold text-[#F3E6C9] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t.confirm}
             </button>
@@ -854,13 +1246,13 @@ export function EquipmentInventoryOverlay({
       >
         {salePreview && (
           <div className="space-y-2.5 text-xs tabular-nums">
-            <div className="flex justify-between border-b border-[#303642] pb-2">
+            <div className="flex justify-between border-b border-[#303641] pb-2">
               <span className="text-[#9299A6]">{t.sellCount}</span>
-              <span className="font-bold text-[#E8E9ED]">{salePreview.items.length}</span>
+              <span className="font-bold text-[#F3E6C9]">{salePreview.items.length}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#9299A6]">{t.goldProceeds}</span>
-              <span className="font-bold text-[#D4B477]">
+              <span className="font-bold text-[#C9A353]">
                 {salePreview.totalGold.toLocaleString()}
               </span>
             </div>
@@ -872,7 +1264,7 @@ export function EquipmentInventoryOverlay({
             </div>
             <div className="text-[10px] text-[#9299A6]">{t.sellNoGoldRefundNote}</div>
             {!salePreview.allSellable && (
-              <div className="border border-rose-500/60 bg-rose-950/40 px-2.5 py-1.5 text-[10px] text-rose-300">
+              <div className="border border-[#8F3138] bg-[#8F3138]/30 px-2.5 py-1.5 text-[10px] text-rose-200">
                 {salePreview.invalidCount} item(s) cannot be sold. Remove protected items and try again.
               </div>
             )}
@@ -890,7 +1282,7 @@ export function EquipmentInventoryOverlay({
             <button
               type="button"
               onClick={() => setExpandOpen(false)}
-              className="cursor-pointer border border-[#303642] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#E8E9ED]"
+              className="cursor-pointer border border-[#303641] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#F3E6C9]"
             >
               {t.cancel}
             </button>
@@ -901,7 +1293,7 @@ export function EquipmentInventoryOverlay({
                 !capacityStatus.canExpandMore ||
                 inventory.gold < EQUIPMENT_INVENTORY_CAPACITY_CONFIG.expansionCostGold
               }
-              className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12] disabled:cursor-not-allowed disabled:opacity-40"
+              className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t.confirm}
             </button>
@@ -911,7 +1303,7 @@ export function EquipmentInventoryOverlay({
         <div className="space-y-2 text-xs tabular-nums">
           <div className="flex justify-between">
             <span className="text-[#9299A6]">{t.capacity}</span>
-            <span className="font-semibold text-[#E8E9ED]">
+            <span className="font-semibold text-[#F3E6C9]">
               {capacityStatus.capacity} →{' '}
               {Math.min(
                 capacityStatus.maxCapacity,
@@ -925,13 +1317,13 @@ export function EquipmentInventoryOverlay({
           </div>
           <div className="flex justify-between">
             <span className="text-[#9299A6]">{t.expandCost}</span>
-            <span className="font-bold text-[#D4B477]">
+            <span className="font-bold text-[#C9A353]">
               {EQUIPMENT_INVENTORY_CAPACITY_CONFIG.expansionCostGold.toLocaleString()} Gold
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#9299A6]">{t.expandRemaining}</span>
-            <span className="text-[#E8E9ED]">{capacityStatus.expansionsRemaining}</span>
+            <span className="text-[#F3E6C9]">{capacityStatus.expansionsRemaining}</span>
           </div>
           {inventory.gold < EQUIPMENT_INVENTORY_CAPACITY_CONFIG.expansionCostGold && (
             <div className="text-[10px] font-semibold text-rose-400">{t.insufficientGold}</div>
@@ -953,7 +1345,7 @@ export function EquipmentInventoryOverlay({
           <button
             type="button"
             onClick={() => setRollHistoryOpen(false)}
-            className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+            className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
           >
             {t.close}
           </button>
@@ -967,16 +1359,16 @@ export function EquipmentInventoryOverlay({
               selectedInstance.subStats.map((sub) => (
                 <div
                   key={sub.statId}
-                  className="border border-[#303642] bg-[#0C0E12]/70 p-2.5"
+                  className="border border-[#303641] bg-[#0C0E12]/70 p-2.5"
                 >
                   <div className="flex items-center justify-between font-semibold">
-                    <span className="text-[#E8E9ED]">{getLocalizedStatLabel(sub.statId, lang)}</span>
-                    <span className="text-[#D4B477] tabular-nums">
+                    <span className="text-[#F3E6C9]">{getLocalizedStatLabel(sub.statId, lang)}</span>
+                    <span className="text-[#C9A353] tabular-nums">
                       {formatEquipmentStatValue(sub.statId, sub.value)}
                     </span>
                   </div>
                   {!Array.isArray(sub.rolls) || sub.rolls.length === 0 ? (
-                    <div className="mt-1 text-[10px] text-[#D4B477]/85">
+                    <div className="mt-1 text-[10px] text-[#C9A353]/85">
                       {t.legacyHistoryIncomplete}
                     </div>
                   ) : (
@@ -993,7 +1385,7 @@ export function EquipmentInventoryOverlay({
                               {roll.source === 'initial' ? t.rollSourceInitial : t.rollSourceMilestone}
                             </span>
                             <span className="flex items-center gap-2">
-                              <span className="text-[#E8E9ED]">
+                              <span className="text-[#F3E6C9]">
                                 +{formatEquipmentStatValue(sub.statId, roll.value)}
                               </span>
                               <span style={{ color: q.color }}>{q[lang]}</span>
@@ -1020,14 +1412,14 @@ export function EquipmentInventoryOverlay({
             <button
               type="button"
               onClick={() => setAdvFilters({})}
-              className="cursor-pointer border border-[#303642] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#9299A6]"
+              className="cursor-pointer border border-[#303641] bg-[#181C24] px-3 py-1.5 text-xs font-semibold text-[#9299A6]"
             >
               {t.resetFilters}
             </button>
             <button
               type="button"
               onClick={() => setFiltersOpen(false)}
-              className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+              className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
             >
               {t.apply}
             </button>
@@ -1036,7 +1428,7 @@ export function EquipmentInventoryOverlay({
       >
         <div className="space-y-3 text-[11px]">
           <div>
-            <div className="mb-1.5 text-[10px] font-semibold text-[#D4B477]">Rarity</div>
+            <div className="mb-1.5 text-[10px] font-semibold text-[#C9A353]">Rarity</div>
             <div className="flex flex-wrap gap-1.5">
               {RARITY_ORDER.map((r) => {
                 const active = Boolean(advFilters.rarities?.includes(r));
@@ -1047,8 +1439,8 @@ export function EquipmentInventoryOverlay({
                     onClick={() => toggleRarityFilter(r)}
                     className={`cursor-pointer border px-2.5 py-1 text-[10px] font-semibold ${
                       active
-                        ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
-                        : 'border-[#303642] bg-[#0C0E12] text-[#9299A6]'
+                        ? 'border-[#C9A353] bg-[#C9A353] text-[#0C0E12]'
+                        : 'border-[#303641] bg-[#0C0E12] text-[#9299A6]'
                     }`}
                   >
                     {r}
@@ -1059,7 +1451,7 @@ export function EquipmentInventoryOverlay({
           </div>
 
           <div>
-            <div className="mb-1.5 text-[10px] font-semibold text-[#D4B477]">Set</div>
+            <div className="mb-1.5 text-[10px] font-semibold text-[#C9A353]">Set</div>
             <div className="flex flex-wrap gap-1.5">
               {EQUIPMENT_SET_ORDER.map((s) => {
                 const active = Boolean(advFilters.setIds?.includes(s));
@@ -1070,8 +1462,8 @@ export function EquipmentInventoryOverlay({
                     onClick={() => toggleSetFilter(s)}
                     className={`cursor-pointer border px-2 py-1 text-[10px] font-medium ${
                       active
-                        ? 'border-[#D4B477] bg-[#D4B477] text-[#0C0E12]'
-                        : 'border-[#303642] bg-[#0C0E12] text-[#9299A6]'
+                        ? 'border-[#C9A353] bg-[#C9A353] text-[#0C0E12]'
+                        : 'border-[#303641] bg-[#0C0E12] text-[#9299A6]'
                     }`}
                   >
                     {getLocalizedSetName(s, lang)}
@@ -1092,7 +1484,7 @@ export function EquipmentInventoryOverlay({
                     equippedState: e.target.value as EquipmentInventoryFilters['equippedState'],
                   }))
                 }
-                className="w-full border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#E8E9ED]"
+                className="w-full border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9]"
               >
                 <option value="ALL">All</option>
                 <option value="EQUIPPED">Equipped</option>
@@ -1109,7 +1501,7 @@ export function EquipmentInventoryOverlay({
                     lockedState: e.target.value as EquipmentInventoryFilters['lockedState'],
                   }))
                 }
-                className="w-full border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#E8E9ED]"
+                className="w-full border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9]"
               >
                 <option value="ALL">All</option>
                 <option value="LOCKED">{t.locked}</option>
@@ -1126,7 +1518,7 @@ export function EquipmentInventoryOverlay({
                     sellableState: e.target.value as EquipmentInventoryFilters['sellableState'],
                   }))
                 }
-                className="w-full border border-[#303642] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#E8E9ED]"
+                className="w-full border border-[#303641] bg-[#0C0E12] px-2 py-1 text-[10px] text-[#F3E6C9]"
               >
                 <option value="ALL">All</option>
                 <option value="SELLABLE">Sellable</option>
@@ -1146,18 +1538,18 @@ export function EquipmentInventoryOverlay({
           <button
             type="button"
             onClick={() => setSetInfoOpen(false)}
-            className="cursor-pointer border border-[#D4B477] bg-[#D4B477] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
+            className="cursor-pointer border border-[#C9A353] bg-[#C9A353] px-4 py-1.5 text-xs font-bold text-[#0C0E12]"
           >
             {t.close}
           </button>
         }
       >
-        <div className="divide-y divide-[#303642]/70 text-[11px]">
+        <div className="divide-y divide-[#303641]/70 text-[11px]">
           {EQUIPMENT_SET_ORDER.map((setId) => (
             <div key={setId} className="flex items-start gap-2.5 py-2">
               <EquipmentSetEmblem setId={setId} className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="min-w-0">
-                <div className="font-semibold text-[#D4B477]">{getLocalizedSetName(setId, lang)}</div>
+                <div className="font-semibold text-[#C9A353]">{getLocalizedSetName(setId, lang)}</div>
                 <div className="mt-0.5 text-[10px] text-[#9299A6]">
                   {getLocalizedSetDesc(setId, lang)}
                 </div>

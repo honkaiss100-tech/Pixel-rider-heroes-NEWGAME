@@ -25,11 +25,17 @@ import { RIDER_BY_ID, savePlayerRoster } from '../riderDatabase';
 import type { PlayerRosterSaveData, RosterSaveResult } from '../riderDatabase';
 import type { BattleResultSnapshot } from '../combatState';
 import { getStageRewardTable, resolveNextStageDestination } from '../battleData';
-import type { BattleStageNextDestination, BattleStageRewardTable } from '../battleData';
+import type {
+  BattleStageEquipmentDropRule,
+  BattleStageNextDestination,
+  BattleStageRewardTable,
+  CampaignEquipmentRarityTier,
+} from '../battleData';
 import { PROGRESSION_CONFIG } from './progressionConfig';
 import { getRiderProgressionSnapshot, grantBattleExp } from './progressionEngine';
 import {
   STANDARD_EQUIPMENT_SLOTS,
+  createEquipmentSeededRng,
   generateInitialSubStats,
   resolveEquipmentMainStat,
   selectMainStatType,
@@ -786,7 +792,7 @@ export function resolveDropSlot(rng?: EquipmentRngInput): StandardEquipmentSlot 
 function generateSingleEquipmentInstance(params: {
   battleSessionId: string;
   dropIndex: number;
-  dungeonId: ResourceDungeonId;
+  dungeonId: string;
   rarity: EquipmentRarity;
   setId: EquipmentSetId;
   slot: StandardEquipmentSlot;
@@ -1426,6 +1432,17 @@ function buildSettlementSummaryMessage(
     const totalQty = receipt.itemsGranted.reduce((sum, i) => sum + i.quantity, 0);
     parts.push(`+${totalQty} Item${totalQty === 1 ? '' : 's'}`);
   }
+  if (receipt.equipmentGranted && receipt.equipmentGranted.length > 0) {
+    const eqCount = receipt.equipmentGranted.length;
+    parts.push(`+${eqCount} Equipment`);
+  }
+  if (receipt.equipmentDropsBlockedByCapacity && receipt.equipmentDropsBlockedByCapacity > 0) {
+    parts.push(
+      `Inventory full — ${receipt.equipmentDropsBlockedByCapacity} Equipment drop${
+        receipt.equipmentDropsBlockedByCapacity === 1 ? '' : 's'
+      } blocked`
+    );
+  }
   if (receipt.rewardConfigStatus === 'unconfigured') {
     parts.push(
       receipt.isFirstClear
@@ -1436,6 +1453,103 @@ function buildSettlementSummaryMessage(
     parts.push(replayed ? 'Settlement already saved.' : 'Stage cleared and saved.');
   }
   return parts.join(' · ');
+}
+
+const CAMPAIGN_RARITY_ORDER: readonly CampaignEquipmentRarityTier[] = Object.freeze([
+  'R',
+  'SR',
+  'SSR',
+  'UR',
+]);
+
+function deriveAttemptSeed(attemptId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < attemptId.length; i += 1) {
+    hash ^= attemptId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+
+function pickWeightedCampaignRarity(
+  rule: BattleStageEquipmentDropRule,
+  minRarity: CampaignEquipmentRarityTier | undefined,
+  rng: EquipmentRngInput
+): EquipmentRarity {
+  const minRank = minRarity ? CAMPAIGN_RARITY_ORDER.indexOf(minRarity) : 0;
+  const entries: { rarity: CampaignEquipmentRarityTier; weight: number }[] = [];
+  for (const rarity of CAMPAIGN_RARITY_ORDER) {
+    if (CAMPAIGN_RARITY_ORDER.indexOf(rarity) < minRank) continue;
+    const w = rule.rarityWeights[rarity] ?? 0;
+    if (w > 0 && Number.isFinite(w)) {
+      entries.push({ rarity, weight: w });
+    }
+  }
+  if (entries.length === 0) {
+    return minRarity ?? 'R';
+  }
+  const total = entries.reduce((sum, e) => sum + e.weight, 0);
+  let cursor = nextRandomUnit(rng) * total;
+  for (const entry of entries) {
+    cursor -= entry.weight;
+    if (cursor < 0) return entry.rarity;
+  }
+  return entries[entries.length - 1].rarity;
+}
+
+function rollCampaignEquipmentDrops(params: {
+  attemptId: string;
+  stageId: string;
+  rule: BattleStageEquipmentDropRule;
+  isFirstClear: boolean;
+  existingIds: Set<string>;
+  acquiredAt: number;
+}): EquipmentInstance[] {
+  const { attemptId, stageId, rule, isFirstClear, existingIds, acquiredAt } = params;
+  if (!rule.setPool || rule.setPool.length === 0 || rule.maxDrops <= 0) {
+    return [];
+  }
+
+  const rng = createEquipmentSeededRng(deriveAttemptSeed(`${attemptId}:${stageId}`));
+  const plannedRarities: EquipmentRarity[] = [];
+
+  if (isFirstClear && rule.firstClearGuaranteedCount > 0) {
+    const guaranteedCount = Math.min(rule.firstClearGuaranteedCount, rule.maxDrops);
+    for (let i = 0; i < guaranteedCount; i += 1) {
+      plannedRarities.push(pickWeightedCampaignRarity(rule, rule.firstClearMinRarity, rng));
+    }
+  }
+
+  if (plannedRarities.length < rule.maxDrops && rule.dropChance > 0) {
+    const chance = Math.min(1, rule.dropChance);
+    if (nextRandomUnit(rng) < chance) {
+      plannedRarities.push(pickWeightedCampaignRarity(rule, undefined, rng));
+    }
+  }
+
+  const drops: EquipmentInstance[] = [];
+  for (let i = 0; i < plannedRarities.length; i += 1) {
+    const setIdx = Math.min(
+      rule.setPool.length - 1,
+      Math.floor(nextRandomUnit(rng) * rule.setPool.length)
+    );
+    const setId = rule.setPool[setIdx];
+    const slot = resolveDropSlot(rng);
+    drops.push(
+      generateSingleEquipmentInstance({
+        battleSessionId: `camp_${attemptId}`,
+        dropIndex: i,
+        dungeonId: `campaign_${stageId}`,
+        rarity: plannedRarities[i],
+        setId,
+        slot,
+        acquiredAt,
+        existingIds,
+        rng,
+      })
+    );
+  }
+  return drops;
 }
 
 /**
@@ -1613,7 +1727,7 @@ export function settleAuthorizedBattleResult(
       error: 'INVALID_REWARD_DEFINITION',
     };
   }
-  for (const itemEntry of table.items) {
+  for (const itemEntry of [...table.items, ...(table.firstClearItems ?? [])]) {
     if (!itemEntry.itemId || !Number.isSafeInteger(itemEntry.quantity) || itemEntry.quantity < 0) {
       return {
         ok: false,
@@ -1675,12 +1789,17 @@ export function settleAuthorizedBattleResult(
       : table.goldReward
     : 0;
   const itemsGranted: BattleItemGrantRecord[] = [];
-  if (grantTableRewards && table.items.length > 0) {
+  const entriesToGrant = [
+    ...table.items,
+    ...(isFirstClear ? (table.firstClearItems ?? []) : []),
+  ];
+  if (grantTableRewards && entriesToGrant.length > 0) {
     const nextItems = { ...nextInventory.items };
-    for (const itemEntry of table.items) {
+    for (const itemEntry of entriesToGrant) {
       if (itemEntry.quantity > 0) {
         nextItems[itemEntry.itemId] =
-          getInventoryItemCount(nextInventory, itemEntry.itemId) + itemEntry.quantity;
+          (nextItems[itemEntry.itemId] ?? getInventoryItemCount(nextInventory, itemEntry.itemId)) +
+          itemEntry.quantity;
         itemsGranted.push({ itemId: itemEntry.itemId, quantity: itemEntry.quantity });
       }
     }
@@ -1694,6 +1813,40 @@ export function settleAuthorizedBattleResult(
       ...nextInventory,
       gold: nextInventory.gold + goldGranted,
     };
+  }
+
+  // Apply authoritative deterministic Campaign equipment drops (if configured)
+  const equipmentGranted: EquipmentInstance[] = [];
+  let equipmentDropsBlockedByCapacity = 0;
+  if (isVictory && grantTableRewards && table.equipmentDrop) {
+    const existingIds = new Set(Object.keys(nextInventory.equipmentInstances ?? {}));
+    const rolled = rollCampaignEquipmentDrops({
+      attemptId,
+      stageId: resultSnapshot.stageId,
+      rule: table.equipmentDrop,
+      isFirstClear,
+      existingIds,
+      acquiredAt: now,
+    });
+    if (rolled.length > 0) {
+      const nextEquipmentInstances = { ...nextInventory.equipmentInstances };
+      let addedCount = 0;
+      for (const piece of rolled) {
+        if (canAcquireStandardEquipment(nextInventory, addedCount + 1, piece.slot).allowed) {
+          nextEquipmentInstances[piece.instanceId] = piece;
+          equipmentGranted.push(piece);
+          addedCount += 1;
+        } else {
+          equipmentDropsBlockedByCapacity += 1;
+        }
+      }
+      if (addedCount > 0) {
+        nextInventory = {
+          ...nextInventory,
+          equipmentInstances: nextEquipmentInstances,
+        };
+      }
+    }
   }
 
   // 7. Apply Character EXP via EXISTING grantBattleExp (no replacement formula!)
@@ -1793,6 +1946,8 @@ export function settleAuthorizedBattleResult(
     goldGranted,
     expGranted,
     itemsGranted,
+    ...(equipmentGranted.length > 0 ? { equipmentGranted } : {}),
+    ...(equipmentDropsBlockedByCapacity > 0 ? { equipmentDropsBlockedByCapacity } : {}),
     dungeonUnlocksGranted,
     characterProgressions,
     clearedStageRecorded: isVictory,

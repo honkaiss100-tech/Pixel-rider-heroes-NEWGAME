@@ -4,12 +4,13 @@
  */
 
 /**
- * PIXEL RIDER HEROES — S Quality Adventure UI Rebirth
+ * PIXEL RIDER HEROES — S Quality Adventure UI V2 (Single-Column Illustrated Stage List)
  *
  * Original illustration-driven retro pixel-art campaign & stage selector:
  * - Obsidian #12151B · Steel #303641 · Ancient Gold #C9A353 · Crimson #8F3138 · Ivory #F3E6C9
- * - Two-region always-landscape expedition board (568×320 → 2560×1080)
- * - Uses existing authorized Burning Church backdrops with distinct temporary per-stage crops
+ * - Strict single-column vertical stage list (1 card per row on every landscape viewport)
+ * - Scrollable two-panel always-landscape expedition board (568×320 → 2560×1080)
+ * - Uses existing authorized Burning Church backdrops with gentle wide-banner framing
  * - Uses shared monster asset registry (resolveMonsterAssetEntry) for real wave encounter portraits
  *   (dedicated PNG portraits for Bat Monster & Spider Boss; controlled Pose 1 crops for regular monsters)
  * - Uses existing ProgressionItemIcon for authoritative Gold/EXP rewards
@@ -71,16 +72,16 @@ interface StageArtCropPreset {
 }
 
 const STAGE_ART_CROPS: Readonly<Record<string, StageArtCropPreset>> = Object.freeze({
-  '1-1': { position: '18% 62%', scale: 1.25, tintClass: 'bg-[#12151B]/22' },
-  '1-2': { position: '38% 58%', scale: 1.32, tintClass: 'bg-[#1B1618]/24' },
-  '1-3': { position: '62% 55%', scale: 1.28, tintClass: 'bg-[#161922]/24' },
-  '1-4': { position: '80% 48%', scale: 1.35, tintClass: 'bg-[#21151B]/26' },
-  '1-5': { useAltArt: true, position: '50% 42%', scale: 1.18, tintClass: 'bg-[#2A1018]/30' },
-  '1-6': { position: '28% 36%', scale: 1.38, tintClass: 'bg-[#18141A]/24' },
-  '1-7': { position: '74% 66%', scale: 1.32, tintClass: 'bg-[#1C1616]/26' },
-  '1-8': { position: '52% 28%', scale: 1.42, tintClass: 'bg-[#201319]/28' },
-  '1-9': { position: '48% 52%', scale: 1.24, tintClass: 'bg-[#2A1216]/32' },
-  '1-10': { useAltArt: true, position: '50% 24%', scale: 1.26, tintClass: 'bg-[#2D0F16]/34' },
+  '1-1': { position: '22% 62%', scale: 1.04, tintClass: 'bg-[#12151B]/10' },
+  '1-2': { position: '40% 56%', scale: 1.06, tintClass: 'bg-[#1B1618]/12' },
+  '1-3': { position: '62% 52%', scale: 1.05, tintClass: 'bg-[#161922]/12' },
+  '1-4': { position: '78% 46%', scale: 1.08, tintClass: 'bg-[#21151B]/14' },
+  '1-5': { useAltArt: true, position: '50% 42%', scale: 1.04, tintClass: 'bg-[#2A1018]/16' },
+  '1-6': { position: '32% 38%', scale: 1.08, tintClass: 'bg-[#18141A]/12' },
+  '1-7': { position: '72% 62%', scale: 1.06, tintClass: 'bg-[#1C1616]/14' },
+  '1-8': { position: '52% 30%', scale: 1.1, tintClass: 'bg-[#201319]/14' },
+  '1-9': { position: '48% 50%', scale: 1.05, tintClass: 'bg-[#2A1216]/16' },
+  '1-10': { useAltArt: true, position: '50% 28%', scale: 1.06, tintClass: 'bg-[#2D0F16]/18' },
 });
 
 function resolveStageArtCrop(stage: CampaignStageDefinition): StageArtCropPreset & { src: string } {
@@ -397,7 +398,7 @@ export default function AdventureScreen({
 
   return (
     <div
-      className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[#12151B] text-[#F3E6C9] select-none"
+      className="relative flex h-dvh w-full max-w-full flex-col overflow-hidden bg-[#12151B] text-[#F3E6C9] select-none"
       data-screen="adventure"
     >
       {/* Subtle Full-Scene Atmospheric Backdrop */}
@@ -458,10 +459,10 @@ export default function AdventureScreen({
 
       {/* Two-Region Illustrated Expedition Board (Always Landscape Side-by-Side) */}
       <main className="prh-safe-pad-x prh-safe-pad-bottom relative z-10 flex min-h-0 flex-1 flex-row gap-2.5 overflow-hidden pt-2 sm:gap-3 sm:pt-2.5">
-        {/* LEFT REGION: Illustrated Chapter Banner + Difficulty Rail + Scrollable Stage Cards */}
+        {/* LEFT REGION: Illustrated Chapter Banner + Difficulty Rail + Strict Single-Column Stage List */}
         <section className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden sm:gap-2.5">
           {/* Illustrated Chapter Banner */}
-          <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-2 overflow-hidden border-2 border-[#C9A353]/85 bg-[#12151B] px-3 py-2 shadow-[inset_0_0_0_1px_#303641,0_3px_0_#08090D]">
+          <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-1.5 overflow-hidden border-2 border-[#C9A353]/85 bg-[#12151B] px-2.5 py-1.5 shadow-[inset_0_0_0_1px_#303641,0_3px_0_#08090D] sm:gap-2 sm:px-3 sm:py-2">
             <div
               className="pointer-events-none absolute inset-0 bg-cover opacity-55"
               style={{
@@ -549,8 +550,11 @@ export default function AdventureScreen({
             </div>
           )}
 
-          {/* Illustrated Stage Card Grid */}
-          <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-1 pb-1 md:grid-cols-3 xl:grid-cols-5 lg:content-start">
+          {/* Strict Single-Column Illustrated Stage Banner List (1 Stage Per Row on All Viewports) */}
+          <div
+            className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto overscroll-contain pr-1 pb-2"
+            data-stage-list-layout="single-column"
+          >
             {chapterStages.map((stage) => {
               const status = evaluateStageStatus(stage.stageId, clearedStageIds);
               const badge = statusMeta(status);
@@ -560,8 +564,14 @@ export default function AdventureScreen({
               const isLocked = status === 'LOCKED' || status === 'UNAVAILABLE';
               const isBossStage =
                 stage.encounterType === 'CHAPTER_BOSS' || stage.encounterType === 'MINI_BOSS';
+              const isSpecialEncounter = isBossStage || stage.encounterType !== 'NORMAL';
               const featured = isBossStage ? resolveFeaturedStageMonster(stage) : null;
               const waveCount = stage.waves.length;
+              const cardPrereqCodes = isLocked
+                ? stage.prerequisiteStageIds
+                    .filter((id) => !clearedStageIds.includes(id))
+                    .map((id) => getCampaignStageById(id)?.stageCode.replace('STAGE ', '') ?? id)
+                : [];
 
               return (
                 <button
@@ -570,112 +580,183 @@ export default function AdventureScreen({
                   onClick={() => setSelectedStageId(stage.stageId)}
                   data-stage-card={stage.stageId}
                   data-stage-selected={isSelected ? 'true' : 'false'}
-                  className={`group relative flex cursor-pointer flex-col overflow-hidden border-2 text-left transition-colors ${
+                  data-stage-locked={isLocked ? 'true' : 'false'}
+                  className={`group relative flex h-[104px] w-full shrink-0 cursor-pointer overflow-hidden border-2 text-left transition-colors sm:h-[118px] md:h-[128px] lg:h-[138px] xl:h-[148px] ${
                     isSelected
                       ? 'border-[#C9A353] bg-[#1B1F29] shadow-[inset_0_0_0_1px_#C9A353,0_3px_0_#08090D]'
                       : isBossStage
-                        ? 'border-[#8F3138] bg-[#191217] hover:border-[#C9A353]'
+                        ? 'border-[#8F3138] bg-[#191217] shadow-[0_3px_0_#08090D] hover:border-[#C9A353]'
                         : isLocked
-                          ? 'border-[#2B313C] bg-[#101319] hover:border-[#C9A353]/60'
-                          : 'border-[#303641] bg-[#12151B] hover:border-[#C9A353]/85'
+                          ? 'border-[#2B313C] bg-[#101319] shadow-[0_2px_0_#08090D] hover:border-[#C9A353]/65'
+                          : 'border-[#303641] bg-[#12151B] shadow-[0_3px_0_#08090D] hover:border-[#C9A353]/85'
                   }`}
                 >
-                  {/* Illustrated Artwork Frame (large art, stays visible even when locked) */}
-                  <div className="relative h-22 w-full shrink-0 overflow-hidden border-b-2 border-[#303641] bg-[#0C0E12] sm:h-26 xl:h-30">
-                    <img
-                      src={art.src}
-                      alt={lang === 'th' ? stage.stageNameTh : stage.stageName}
-                      referrerPolicy="no-referrer"
-                      className={`h-full w-full object-cover transition-transform duration-300 ${
-                        isLocked
-                          ? 'opacity-72 brightness-75 saturate-75'
-                          : 'opacity-92 group-hover:scale-105'
-                      }`}
-                      style={{
-                        objectPosition: art.position,
-                        transform: `scale(${art.scale})`,
-                      }}
-                    />
-                    <div className={`pointer-events-none absolute inset-0 ${art.tintClass}`} />
+                  {/* Full-Width Illustrated Environment Banner (aspect ratio preserved via object-cover) */}
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0C0E12]">
                     <div
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#12151B]/95 via-transparent to-[#0C0E12]/50"
+                      className={`h-full w-full transition-transform duration-300 ${
+                        isLocked ? '' : 'group-hover:scale-[1.03]'
+                      }`}
+                    >
+                      <img
+                        src={art.src}
+                        alt={lang === 'th' ? stage.stageNameTh : stage.stageName}
+                        referrerPolicy="no-referrer"
+                        className={`h-full w-full object-cover ${
+                          isLocked
+                            ? 'opacity-80 brightness-[0.82] saturate-[0.7]'
+                            : 'opacity-95'
+                        }`}
+                        style={{
+                          objectPosition: art.position,
+                          transform: `scale(${art.scale})`,
+                        }}
+                      />
+                    </div>
+                    <div className={`absolute inset-0 ${art.tintClass}`} />
+                    {/* Directional scrim: readable text on left, bright unobstructed art on right */}
+                    <div
+                      className={`absolute inset-0 ${
+                        isBossStage
+                          ? 'bg-gradient-to-r from-[#12151B]/92 via-[#12151B]/52 to-[#190D11]/12'
+                          : 'bg-gradient-to-r from-[#12151B]/90 via-[#12151B]/46 to-transparent'
+                      }`}
                       aria-hidden="true"
                     />
-
-                    {/* Boss Portrait Spotlight directly inside Stage 1-5 & 1-10 cards */}
-                    {isBossStage && featured?.registry && (
-                      <div className="pointer-events-none absolute right-0.5 bottom-0 z-10 h-18 w-18 sm:h-22 sm:w-22 xl:h-24 xl:w-24">
-                        <MonsterEncounterPortrait
-                          registry={featured.registry}
-                          displayName={featured.displayName}
-                          sizeClass={`h-full w-full drop-shadow-[0_2px_0_#08090D] ${
-                            isLocked ? 'brightness-80 saturate-75' : ''
-                          }`}
-                          featured
-                        />
-                      </div>
-                    )}
-
-                    {/* Top Left: Stage Code */}
-                    <span className="absolute top-1 left-1 z-20 border border-[#C9A353]/70 bg-[#12151B]/95 px-1.5 py-0.5 font-pixel text-[8px] text-[#F3E6C9] tabular-nums">
-                      {stage.stageCode.replace('STAGE ', '')}
-                    </span>
-
-                    {/* Top Right: Status */}
-                    <span
-                      className={`absolute top-1 right-1 z-20 border px-1 py-0.5 font-pixel text-[7px] ${badge.cls}`}
-                    >
-                      {badge.label}
-                    </span>
-
-                    {/* Bottom Left: Encounter / Boss Badge */}
-                    {(isBossStage || stage.encounterType !== 'NORMAL') && (
-                      <span
-                        className={`absolute bottom-1 left-1 z-20 inline-flex items-center gap-1 border px-1 py-0.5 font-pixel text-[7px] ${encounter.cls}`}
-                      >
-                        {encounter.isBoss && <Skull className="h-2.5 w-2.5" />}
-                        {encounter.label}
-                      </span>
-                    )}
-
-                    {/* Controlled Locked Overlay (never obscures artwork completely) */}
-                    {isLocked && (
-                      <div
-                        className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0C0E12]/38"
-                        aria-hidden="true"
-                      >
-                        <div className="flex h-7 w-7 items-center justify-center border-2 border-[#303641] bg-[#12151B]/90">
-                          <Lock className="h-3.5 w-3.5 text-[#C9A353]/85" />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Selected Corner Pips */}
-                    {isSelected && (
-                      <>
-                        <span className="pointer-events-none absolute top-0 left-0 z-30 h-2 w-2 bg-[#C9A353]" aria-hidden="true" />
-                        <span className="pointer-events-none absolute top-0 right-0 z-30 h-2 w-2 bg-[#C9A353]" aria-hidden="true" />
-                      </>
-                    )}
+                    <div
+                      className="absolute inset-0 bg-gradient-to-t from-[#0C0E12]/65 via-transparent to-[#0C0E12]/28"
+                      aria-hidden="true"
+                    />
                   </div>
 
-                  {/* Stage Card Footer */}
-                  <div className="flex flex-1 flex-col gap-1 px-2 py-1.5">
+                  {/* Boss Radial Spotlight Glow (stages 1-5 & 1-10) */}
+                  {isBossStage && (
                     <div
-                      className={`truncate text-xs font-bold ${
-                        isSelected ? 'text-[#C9A353]' : 'text-[#F3E6C9]'
-                      }`}
-                    >
-                      {lang === 'th' ? stage.stageNameTh : stage.stageName}
+                      className="pointer-events-none absolute right-2 bottom-0 z-[5] h-full w-36 bg-[radial-gradient(ellipse_at_bottom_right,rgba(143,49,56,0.42),transparent_72%)] sm:w-44 lg:w-52"
+                      aria-hidden="true"
+                    />
+                  )}
+
+                  {/* Existing Boss Monster Artwork Spotlight on Right Side */}
+                  {isBossStage && featured?.registry && (
+                    <div className="pointer-events-none absolute right-1 bottom-0 z-10 h-[90px] w-[90px] sm:right-3 sm:h-[112px] sm:w-[112px] md:h-[124px] md:w-[124px] lg:h-[134px] lg:w-[134px] xl:h-[144px] xl:w-[144px]">
+                      <MonsterEncounterPortrait
+                        registry={featured.registry}
+                        displayName={featured.displayName}
+                        sizeClass={`h-full w-full drop-shadow-[0_3px_0_#08090D] ${
+                          isLocked ? 'opacity-90 brightness-[0.86] saturate-[0.75]' : ''
+                        }`}
+                        featured
+                      />
                     </div>
-                    <div className="mt-auto flex items-center justify-between text-[10px] text-[#9AA1AD] tabular-nums">
-                      <span className="inline-flex items-center gap-1">
+                  )}
+
+                  {/* Selected Left Accent Bar & Corner Pips */}
+                  {isSelected && (
+                    <>
+                      <span
+                        className="pointer-events-none absolute top-0 bottom-0 left-0 z-30 w-1.5 bg-[#C9A353]"
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="pointer-events-none absolute top-0 left-0 z-30 h-2.5 w-2.5 bg-[#C9A353]"
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="pointer-events-none absolute top-0 right-0 z-30 h-2 w-2 bg-[#C9A353]"
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="pointer-events-none absolute right-0 bottom-0 z-30 h-2 w-2 bg-[#C9A353]"
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+
+                  {/* Banner Foreground Information */}
+                  <div
+                    className={`relative z-20 flex h-full w-full min-w-0 flex-col justify-between py-2 sm:py-2.5 lg:py-3 ${
+                      isSelected ? 'pl-3.5 sm:pl-4.5' : 'pl-2.5 sm:pl-3.5'
+                    } ${
+                      isBossStage
+                        ? 'pr-[92px] sm:pr-[126px] md:pr-[140px] lg:pr-[154px] xl:pr-[166px]'
+                        : 'pr-2.5 sm:pr-3.5'
+                    }`}
+                  >
+                    {/* Top Row: Stage Number, Special Encounter Indicator, Unlock/Clear Status */}
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-1 sm:flex-nowrap sm:items-center sm:gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5">
+                        <span
+                          className={`inline-flex shrink-0 items-center border px-1.5 py-0.5 font-pixel text-[8px] whitespace-nowrap tabular-nums sm:px-2 sm:text-[9px] ${
+                            isSelected
+                              ? 'border-[#C9A353] bg-[#261E10]/95 text-[#C9A353]'
+                              : 'border-[#C9A353]/75 bg-[#12151B]/95 text-[#F3E6C9]'
+                          }`}
+                        >
+                          <span className="sm:hidden">{stage.stageCode.replace('STAGE ', '')}</span>
+                          <span className="hidden sm:inline">{stage.stageCode}</span>
+                        </span>
+
+                        {isSpecialEncounter && (
+                          <span
+                            className={`inline-flex shrink-0 items-center gap-1 border px-1.5 py-0.5 font-pixel text-[7px] whitespace-nowrap sm:text-[8px] ${encounter.cls}`}
+                          >
+                            {encounter.isBoss && <Skull className="h-2.5 w-2.5" />}
+                            <span>{encounter.label}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 border px-1.5 py-0.5 font-pixel text-[7px] whitespace-nowrap sm:px-2 sm:text-[8px] ${badge.cls}`}
+                      >
+                        {status === 'CLEARED' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                        {isLocked && <Lock className="h-2.5 w-2.5" />}
+                        <span>{badge.label}</span>
+                      </span>
+                    </div>
+
+                    {/* Center Row: Full Stage Name */}
+                    <div className="min-w-0 pr-1">
+                      <h3
+                        className={`line-clamp-2 text-sm font-bold leading-tight drop-shadow-[0_2px_0_#08090D] sm:line-clamp-1 sm:text-base md:text-lg lg:text-xl ${
+                          isSelected
+                            ? 'text-[#F6D585]'
+                            : isLocked
+                              ? 'text-[#D6D8DF]'
+                              : 'text-[#F3E6C9]'
+                        }`}
+                      >
+                        {lang === 'th' ? stage.stageNameTh : stage.stageName}
+                      </h3>
+                      <p className="hidden truncate text-[11px] text-[#E3DAC6]/80 drop-shadow-[0_1px_0_#08090D] lg:block">
+                        {lang === 'th' ? stage.descriptionTh : stage.description}
+                      </p>
+                    </div>
+
+                    {/* Bottom Row: Waves, Squad Limit / Boss Tag, and Compact Prerequisite Hint */}
+                    <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#E3DAC6]/90 drop-shadow-[0_1px_0_#08090D] tabular-nums sm:gap-3 sm:text-[11px]">
+                      <span className="inline-flex shrink-0 items-center gap-1 font-semibold">
                         <Shield className="h-3 w-3 text-[#C9A353]" />
                         {waveCount} {waveCount === 1 ? copy.waveSingularLabel : copy.wavesLabel}
                       </span>
-                      <span className={isBossStage ? 'font-bold text-[#E26D75]' : 'text-[#9AA1AD]'}>
-                        {isBossStage ? 'BOSS' : `${stage.supportedTeamSize.max} MAX`}
+                      <span aria-hidden="true" className="text-[#C9A353]/55">
+                        ·
                       </span>
+                      <span
+                        className={`truncate font-semibold ${
+                          isBossStage ? 'text-[#F59EA4]' : 'text-[#D3DAE6]'
+                        }`}
+                      >
+                        {isBossStage
+                          ? stage.bossDisplayName ?? copy.bossBadge
+                          : `${stage.supportedTeamSize.min}-${stage.supportedTeamSize.max} ${copy.teamSizeLabel}`}
+                      </span>
+                      {cardPrereqCodes.length > 0 && (
+                        <span className="hidden shrink-0 text-[#C2C8D4]/85 md:inline">
+                          · {copy.prereqPrefix} {cardPrereqCodes.join(', ')}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -685,12 +766,12 @@ export default function AdventureScreen({
         </section>
 
         {/* RIGHT REGION: Selected Stage Diorama + Real Monster Portraits + Rewards + Prepare Team */}
-        <aside className="prh-pixel-panel flex min-h-0 w-[230px] shrink-0 flex-col overflow-hidden sm:w-[270px] md:w-[300px] lg:w-[340px]">
+        <aside className="prh-pixel-panel flex min-h-0 w-[228px] shrink-0 flex-col overflow-hidden sm:w-[272px] md:w-[310px] lg:w-[356px] xl:w-[396px] 2xl:w-[420px]">
           {selectedStage && selectedArt ? (
             <>
               {/* Illustrated Selected-Stage Diorama Banner */}
               <div
-                className={`relative h-28 w-full shrink-0 overflow-hidden border-b-2 sm:h-34 lg:h-38 ${
+                className={`relative h-24 w-full shrink-0 overflow-hidden border-b-2 [@media(min-height:460px)]:h-32 lg:[@media(min-height:640px)]:h-40 ${
                   isSelectedBoss ? 'border-[#C9A353]' : 'border-[#303641]'
                 } bg-[#0C0E12]`}
               >
@@ -712,7 +793,7 @@ export default function AdventureScreen({
 
                 {/* Featured Monster Artwork Standing in Scene */}
                 {selectedFeaturedMonster?.registry && (
-                  <div className="pointer-events-none absolute right-1 bottom-0 z-10 h-26 w-26 sm:h-32 sm:w-32 lg:h-36 lg:w-36">
+                  <div className="pointer-events-none absolute right-1 bottom-0 z-10 h-22 w-22 [@media(min-height:460px)]:h-30 [@media(min-height:460px)]:w-30 lg:[@media(min-height:640px)]:h-38 lg:[@media(min-height:640px)]:w-38">
                     <MonsterEncounterPortrait
                       registry={selectedFeaturedMonster.registry}
                       displayName={selectedFeaturedMonster.displayName}

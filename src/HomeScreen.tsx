@@ -33,12 +33,26 @@ interface HomeScreenProps {
   onOpenGameModes?: () => void;
   onOpenTeam?: () => void;
   onOpenPreBattle?: () => void;
+  onOpenInventory?: () => void;
+  onOpenSummon?: () => void;
+  hasDevBackup?: boolean;
+  onDevUnlockAll?: (options: { maxAllRiders: boolean }) => {
+    ok: boolean;
+    messageTh: string;
+    messageEn: string;
+  };
+  onDevRestoreSave?: () => {
+    ok: boolean;
+    messageTh: string;
+    messageEn: string;
+  };
 }
 
 type ActiveModal =
   | null
   | { kind: 'customize' }
   | { kind: 'settings' }
+  | { kind: 'dev' }
   | { kind: 'notice'; title: string; bodyEn: string; bodyTh: string };
 
 interface EmberParticle {
@@ -209,12 +223,18 @@ export default function HomeScreen({
   onOpenGameModes,
   onOpenTeam,
   onOpenPreBattle,
+  onOpenInventory,
+  onOpenSummon,
+  hasDevBackup = false,
+  onDevUnlockAll,
+  onDevRestoreSave,
 }: HomeScreenProps) {
   const { lang, setLang } = useLanguage();
   const t = UI_STRINGS[lang];
   const [prefs, setPrefs] = useState<HomePreferences>(loadHomePreferences);
   const [activeNav, setActiveNav] = useState<LobbyNavId>('ADVENTURE');
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [devStatusMsg, setDevStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bgImgFailed, setBgImgFailed] = useState(false);
   const [riderImgFailed, setRiderImgFailed] = useState(false);
   const [isTabHidden, setIsTabHidden] = useState<boolean>(
@@ -291,6 +311,10 @@ export default function HomeScreen({
         onOpenPreBattle();
         return;
       }
+      if (id === 'SUMMON' && onOpenSummon) {
+        onOpenSummon();
+        return;
+      }
       setModal({
         kind: 'notice',
         title: label.toUpperCase(),
@@ -298,7 +322,7 @@ export default function HomeScreen({
         bodyTh: `เมนู ${label} เตรียมไว้สำหรับเฟสถัดไป ยังไม่เปิดใช้งานใน Phase 03.2`,
       });
     },
-    [onOpenGameModes, onOpenHeroes, onOpenPreBattle, onOpenTeam]
+    [onOpenGameModes, onOpenHeroes, onOpenPreBattle, onOpenSummon, onOpenTeam]
   );
 
   const handleNotice = useCallback((title: string, bodyEn: string, bodyTh: string) => {
@@ -531,15 +555,20 @@ export default function HomeScreen({
             <button
               type="button"
               className="lobby-icon-btn"
-              aria-label="Bag"
-              title="Bag"
-              onClick={() =>
-                handleNotice(
-                  'INVENTORY',
-                  'Inventory / Bag is reserved for a future phase.',
-                  'ระบบกระเป๋าไอเทมเตรียมไว้สำหรับเฟสถัดไป'
-                )
-              }
+              aria-label={lang === 'th' ? 'คลังอุปกรณ์' : 'Equipment Inventory'}
+              title={lang === 'th' ? 'คลังอุปกรณ์' : 'Equipment Inventory'}
+              data-action="open-home-inventory"
+              onClick={() => {
+                if (onOpenInventory) {
+                  onOpenInventory();
+                } else {
+                  handleNotice(
+                    'INVENTORY',
+                    'Inventory / Bag is reserved for a future phase.',
+                    'ระบบกระเป๋าไอเทมเตรียมไว้สำหรับเฟสถัดไป'
+                  );
+                }
+              }}
             >
               <PixelIcon name="bag" />
             </button>
@@ -558,6 +587,26 @@ export default function HomeScreen({
             >
               <PixelIcon name="mail" />
             </button>
+            {onDevUnlockAll && (
+              <button
+                type="button"
+                className={`lobby-icon-btn px-2 text-[9px] font-bold tracking-wider ${
+                  hasDevBackup
+                    ? '!border-[#C9A353] !bg-[#3B2E12] !text-[#F3E6C9]'
+                    : '!text-[#C9A353]'
+                }`}
+                style={{ width: 'auto', minWidth: '40px' }}
+                aria-label="DEV Mode"
+                title={lang === 'th' ? 'โหมด DEV ปลดล็อกทั้งหมด' : 'DEV Unlock All Mode'}
+                data-action="open-dev-modal"
+                onClick={() => {
+                  setDevStatusMsg(null);
+                  setModal({ kind: 'dev' });
+                }}
+              >
+                <span className="font-pixel">DEV</span>
+              </button>
+            )}
             <button
               type="button"
               className="lobby-icon-btn"
@@ -612,17 +661,17 @@ export default function HomeScreen({
 
         {/* BOTTOM LEFT — Lightweight Floating Rider Information */}
         <div className="lobby-rider-meta" aria-label="Active Rider details">
-          <div className="text-[10px] font-semibold tracking-[0.14em] text-[#FFC857] lobby-text-shadow">
+          <div className="text-[10px] font-semibold tracking-[0.14em] text-[#C9A353] lobby-text-shadow">
             {activeLobby.eraLabel}
           </div>
-          <h1 className="font-pixel mt-1 text-xs leading-snug tracking-wide text-[#F4F7FF] sm:text-sm lobby-text-shadow">
+          <h1 className="font-pixel mt-1 text-xs leading-snug tracking-wide text-[#F3E6C9] sm:text-sm lobby-text-shadow">
             {activeLobby.riderName}
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#C7D5E5] lobby-text-shadow">
-            <span className="font-semibold text-[#F4F7FF]">
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#C2C8D4] lobby-text-shadow">
+            <span className="font-semibold text-[#F3E6C9]">
               {activeLobby.formName}
             </span>
-            <span aria-hidden="true" className="text-[#FFC857]/70">
+            <span aria-hidden="true" className="text-[#C9A353]/75">
               ·
             </span>
             <span>{activeBackground.name}</span>
@@ -838,7 +887,21 @@ export default function HomeScreen({
                   </p>
                 </div>
 
-                <div className="mt-5 flex justify-end border-t border-[#C7D5E5]/20 pt-4">
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#C7D5E5]/20 pt-4">
+                  {onDevUnlockAll ? (
+                    <button
+                      type="button"
+                      className="home-mini-btn !border-[#C9A353] !text-[#C9A353]"
+                      onClick={() => {
+                        setDevStatusMsg(null);
+                        setModal({ kind: 'dev' });
+                      }}
+                    >
+                      {lang === 'th' ? 'โหมด DEV' : 'DEV MODE'}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
                   <button
                     type="button"
                     className="pixel-button"
@@ -849,6 +912,107 @@ export default function HomeScreen({
                   >
                     {t.returnToTitle}
                   </button>
+                </div>
+              </>
+            )}
+
+            {modal.kind === 'dev' && (
+              <>
+                <div className="flex items-center justify-between gap-4 border-b border-[#C9A353]/35 pb-3">
+                  <h2 className="font-pixel text-xs text-[#C9A353] sm:text-sm">
+                    {lang === 'th' ? 'โหมด DEV — ปลดล็อกทั้งหมด' : 'DEV MODE — UNLOCK ALL'}
+                  </h2>
+                  <button
+                    type="button"
+                    className="home-mini-btn"
+                    onClick={() => setModal(null)}
+                  >
+                    {t.close}
+                  </button>
+                </div>
+
+                <p className="mt-3 text-xs leading-relaxed text-[#F3E6C9]/90">
+                  {lang === 'th'
+                    ? 'ปลดล็อกไรเดอร์และฟอร์มทุกตัว ด่าน Chapter 1 ทั้งหมด ดันเจี้ยน 5 แห่งครบทุกระดับ Gold 99,999,999 ไอเทม/วัตถุดิบทุกชนิดอย่างละ 9,999 และอุปกรณ์ UR ครบ 12 เซ็ต (48 ชิ้น) + SECRET 4 ชิ้น พร้อมขยายคลัง 2,000 ช่อง ระบบจะสำรองเซฟเดิมไว้ให้อัตโนมัติ'
+                    : 'Unlocks all Riders & forms, all Chapter 1 stages, all 5 Resource Dungeons (EASY–MASTER), 99,999,999 Gold, 9,999 of every item/material, 48 UR gear (all 12 sets) + 4 SECRET weapons, and 2,000 inventory slots. Your original save is backed up automatically.'}
+                </p>
+
+                {hasDevBackup && (
+                  <div className="mt-2.5 border border-[#C9A353]/60 bg-[#241E12] px-2.5 py-1.5 text-[11px] text-[#F3E6C9]">
+                    {lang === 'th'
+                      ? 'มีข้อมูลสำรองเซฟเดิมก่อนเปิดโหมด DEV พร้อมกู้คืนได้ทุกเมื่อ'
+                      : 'Pre-DEV save backup detected — you can restore your original save anytime.'}
+                  </div>
+                )}
+
+                {devStatusMsg && (
+                  <div
+                    role="status"
+                    className={`mt-2.5 border px-2.5 py-1.5 text-[11px] ${
+                      devStatusMsg.ok
+                        ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200'
+                        : 'border-[#8F3138] bg-[#241315] text-rose-200'
+                    }`}
+                  >
+                    {devStatusMsg.text}
+                  </div>
+                )}
+
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    data-action="dev-unlock-all"
+                    className="pixel-button w-full justify-center text-center"
+                    onClick={() => {
+                      if (!onDevUnlockAll) return;
+                      const res = onDevUnlockAll({ maxAllRiders: false });
+                      setDevStatusMsg({
+                        ok: res.ok,
+                        text: lang === 'th' ? res.messageTh : res.messageEn,
+                      });
+                    }}
+                  >
+                    {lang === 'th'
+                      ? 'ปลดล็อกทั้งหมด + ทรัพยากรเต็ม'
+                      : 'UNLOCK ALL + FULL RESOURCES'}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-action="dev-max-all-riders"
+                    className="home-toggle-btn home-toggle-btn-active w-full justify-center py-2.5 text-center font-bold"
+                    onClick={() => {
+                      if (!onDevUnlockAll) return;
+                      const res = onDevUnlockAll({ maxAllRiders: true });
+                      setDevStatusMsg({
+                        ok: res.ok,
+                        text: lang === 'th' ? res.messageTh : res.messageEn,
+                      });
+                    }}
+                  >
+                    {lang === 'th'
+                      ? 'ปลดล็อกทั้งหมด + อัปไรเดอร์ทุกตัว Lv.100 สูงสุด'
+                      : 'UNLOCK ALL + MAX ALL RIDERS (LV.100 / UR / 5★)'}
+                  </button>
+
+                  {hasDevBackup && onDevRestoreSave && (
+                    <button
+                      type="button"
+                      data-action="dev-restore-save"
+                      className="home-mini-btn w-full justify-center border-[#8F3138] py-2 text-center text-[#FCA5A5] hover:bg-[#8F3138]/30"
+                      onClick={() => {
+                        const res = onDevRestoreSave();
+                        setDevStatusMsg({
+                          ok: res.ok,
+                          text: lang === 'th' ? res.messageTh : res.messageEn,
+                        });
+                      }}
+                    >
+                      {lang === 'th'
+                        ? 'กู้คืนเซฟเดิมก่อนเปิดโหมด DEV'
+                        : 'RESTORE ORIGINAL SAVE'}
+                    </button>
+                  )}
                 </div>
               </>
             )}
