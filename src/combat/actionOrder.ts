@@ -21,6 +21,7 @@ import {
   isUnitEligibleForAction,
 } from '../combatState';
 import type { CombatSession, CombatSide } from '../combatState';
+import { resolveMonsterAssetEntry } from '../monsterDatabase';
 import { selectActionOrderEntries } from './simulation/combatSimulation';
 
 // =============================================================================
@@ -45,6 +46,13 @@ export const ACTION_ORDER_UI_CONFIG = {
 // TYPES
 // =============================================================================
 
+export interface ActionPortraitSheetCrop {
+  readonly columns: number;
+  readonly rows: number;
+  /** 1-based pose index inside the sprite sheet (neutral idle Pose 1). */
+  readonly frameIndex: number;
+}
+
 export interface ActionPortraitReference {
   readonly assetId: string;
   /** Horizontal crop percentage (0..100). */
@@ -53,6 +61,8 @@ export interface ActionPortraitReference {
   readonly cropY?: number;
   /** Optional non-destructive zoom scale factor. */
   readonly cropScale?: number;
+  /** When set, assetId is a 4×4 sprite sheet and only this single frame cell is cropped for portrait display. */
+  readonly sheetCrop?: ActionPortraitSheetCrop;
 }
 
 export interface ActionOrderViewEntry {
@@ -138,35 +148,71 @@ function parseObjectPosition(focus: string): { cropX: number; cropY: number } {
   };
 }
 
+const portraitRefCache = new Map<string, ActionPortraitReference | null>();
+
 /**
- * Resolves Non-Chibi Full Art face/helmet crop metadata for Action Order cards.
- * Never uses Battle Chibi sprites as a default portrait.
+ * Resolves portrait metadata for Action Order cards.
+ * - Player Riders: prefers Non-Chibi Full Art face/helmet crop.
+ * - Enemy Monsters: prefers dedicated approved portrait PNG (Bat Monster, Spider Boss);
+ *   otherwise derives a controlled Pose 1 upper-body/face crop from the authoritative
+ *   4×4 monster sprite sheet registry (never displays the whole sheet, never uses generic dummy).
  */
 export function resolveActionPortraitReference(params: {
   riderId: string;
   side: CombatSide;
   fullArtAsset: string | null;
   portraitAsset: string | null;
+  battleSpriteAsset?: string | null;
 }): ActionPortraitReference | null {
-  // Strictly prefer Non-Chibi Full Art assets for player Riders;
-  // enemies may supply an explicit portrait/fullArt when Villain Rider art exists.
-  const src =
-    params.side === 'player'
-      ? params.fullArtAsset ?? params.portraitAsset
-      : params.portraitAsset ?? params.fullArtAsset;
-
-  if (!src) {
-    return null;
+  const cacheKey = `${params.side}|${params.riderId}|${params.portraitAsset ?? ''}|${params.fullArtAsset ?? ''}|${params.battleSpriteAsset ?? ''}`;
+  if (portraitRefCache.has(cacheKey)) {
+    return portraitRefCache.get(cacheKey) ?? null;
   }
 
-  const focus = FULL_ART_PORTRAIT_FOCUS[params.riderId] ?? '50% 6%';
-  const { cropX, cropY } = parseObjectPosition(focus);
-  return {
-    assetId: src,
-    cropX,
-    cropY,
-    cropScale: 1.08,
-  };
+  let ref: ActionPortraitReference | null = null;
+  if (params.side === 'player') {
+    const src = params.fullArtAsset ?? params.portraitAsset;
+    if (src) {
+      const focus = FULL_ART_PORTRAIT_FOCUS[params.riderId] ?? '50% 6%';
+      const { cropX, cropY } = parseObjectPosition(focus);
+      ref = {
+        assetId: src,
+        cropX,
+        cropY,
+        cropScale: 1.08,
+      };
+    }
+  } else {
+    const monsterEntry = resolveMonsterAssetEntry(params.riderId, params.battleSpriteAsset);
+    const dedicatedPortrait =
+      params.portraitAsset ?? monsterEntry?.portraitAsset ?? params.fullArtAsset ?? null;
+    if (dedicatedPortrait) {
+      const focus = FULL_ART_PORTRAIT_FOCUS[params.riderId] ?? '50% 18%';
+      const { cropX, cropY } = parseObjectPosition(focus);
+      ref = {
+        assetId: dedicatedPortrait,
+        cropX,
+        cropY,
+        cropScale: 1.08,
+      };
+    } else if (monsterEntry?.spriteSheetAsset) {
+      const crop = monsterEntry.portraitCrop;
+      ref = {
+        assetId: monsterEntry.spriteSheetAsset,
+        cropX: crop.cropX,
+        cropY: crop.cropY,
+        cropScale: crop.cropScale,
+        sheetCrop: {
+          columns: crop.columns,
+          rows: crop.rows,
+          frameIndex: crop.frameIndex,
+        },
+      };
+    }
+  }
+
+  portraitRefCache.set(cacheKey, ref);
+  return ref;
 }
 
 // =============================================================================
@@ -233,6 +279,7 @@ export function selectActionOrderViewModel(session: CombatSession): ActionOrderV
       side: unit.side,
       fullArtAsset: unit.assets.fullArt,
       portraitAsset: unit.assets.portrait,
+      battleSpriteAsset: unit.assets.battleSprite ?? null,
     });
 
     result.push({

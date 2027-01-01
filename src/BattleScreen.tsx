@@ -54,7 +54,6 @@ import ActionOrderPanel from './ActionOrderPanel';
 import { SkillCutsceneStage } from './UltimateCutIn';
 import {
   DEFAULT_READY_ASSET_VALIDATION,
-  KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE,
   KUUGA_SKILL_ANIMATION_CONFIG,
   getRiderSkillAnimationConfig,
   getSkillAnimationSequenceBySkillId,
@@ -477,6 +476,15 @@ export default function BattleScreen({
                     target?.assets.accentColor ?? enemyMeta?.accentColor ?? '#D74444',
                   targetVariant:
                     target?.assets.silhouetteVariant ?? enemyMeta?.silhouetteVariant ?? 'front',
+                  targetBattleUnitId: target?.battleUnitId ?? null,
+                  targetRiderId: target?.riderId ?? null,
+                  targetSpriteAsset: target?.assets.battleSprite ?? null,
+                  targetPortraitAsset: target?.assets.portrait ?? null,
+                  targetIsDefeated: target
+                    ? target.lifeState === 'defeated' || target.currentHp <= 0
+                    : false,
+                  targetFacing: actor.side === 'enemy' ? 'right' : 'left',
+                  isDeveloperPreview: false,
                   initialSpeed: nextSession.battleSpeed,
                   onFinalize: (reason) => finalizeBattleCutscene(holdToken, reason),
                 });
@@ -503,13 +511,10 @@ export default function BattleScreen({
             if (prevTimer !== undefined) {
               window.clearTimeout(prevTimer);
             }
-            const activeMode = cutsceneCtrlRef.current.pendingMode;
-            const passiveBaseMs =
-              activeMode === 'quick'
-                ? (KUUGA_ANCIENT_WARRIOR_PREVIEW_SEQUENCE.quickDurationMs ?? 800)
-                : KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs;
+            // Passive aura duration depends strictly on battleSpeed (×1 / ×2), never Quick Mode.
+            const passiveBaseMs = KUUGA_SKILL_ANIMATION_CONFIG.passive.previewDurationMs;
             const effectiveSpeed = resolveEffectiveAnimationSpeed(
-              activeMode,
+              'normal',
               nextSession.battleSpeed
             );
             const clearMs = Math.max(200, Math.round(passiveBaseMs / effectiveSpeed));
@@ -1196,6 +1201,7 @@ export default function BattleScreen({
         targetLabel: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy',
         targetAccentColor: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.accentColor ?? '#D74444',
         targetVariant: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.silhouetteVariant ?? 'front',
+        isDeveloperPreview: true,
         initialSpeed: previewSpeed,
         onFinalize: holdToken ? (reason) => finalizeBattleCutscene(holdToken, reason) : undefined,
       });
@@ -1551,6 +1557,18 @@ export default function BattleScreen({
           hasSkillSheet: hasSheet,
           hasFullArt: hasSheet || Boolean(activeRider?.assets?.fullArt),
         };
+        const liveTargetUnit = activeCutscene.targetBattleUnitId
+          ? [...combatSession.enemyUnits, ...combatSession.playerUnits].find(
+              (u) => u.battleUnitId === activeCutscene.targetBattleUnitId
+            )
+          : undefined;
+        const liveTargetDefeated =
+          !activeCutscene.isDeveloperPreview &&
+          Boolean(
+            liveTargetUnit
+              ? liveTargetUnit.lifeState === 'defeated' || liveTargetUnit.currentHp <= 0
+              : activeCutscene.targetIsDefeated
+          );
         return (
           <SkillCutsceneStage
             cutscene={activeCutscene}
@@ -1562,6 +1580,7 @@ export default function BattleScreen({
             layout="overlay"
             assetValidation={validation}
             pendingMode={cutsceneCtrl.pendingMode}
+            targetIsDefeated={liveTargetDefeated}
             onTogglePause={() => cutsceneCtrl.togglePause()}
             onToggleMode={() =>
               cutsceneCtrl.setMode(cutsceneCtrl.pendingMode === 'quick' ? 'normal' : 'quick')

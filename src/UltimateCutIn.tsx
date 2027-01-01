@@ -13,8 +13,11 @@ import {
   DEFAULT_SIGNATURE_CUTIN_PALETTE,
   KUUGA_FRAME_ANCHORS,
   KUUGA_SKILL_ANIMATION_CONFIG,
+  MONSTER_POSE_FRAMES,
   applyEasing,
   buildSpriteSheetFrameOverride,
+  getMonsterAnimationConfigByEnemyId,
+  getMonsterFrameSourceRect,
   getRiderSkillAnimationConfig,
   getSequencePlaybackDurationMs,
   resolveAnimationPlaybackProfile,
@@ -23,6 +26,7 @@ import {
   resolveSkillPresentation,
   resolveSpritePointToCanvasPercent,
   sampleSkillAnimationForMode,
+  validateMonsterSpriteSheetDimensions,
 } from './skillAnimation';
 import type {
   ActiveSkillCutsceneState,
@@ -1230,6 +1234,12 @@ function CutsceneEnemyTarget({
   delayedExplosionProgress = 0,
   paused = false,
   qualityTier,
+  targetRiderId,
+  targetSpriteAsset,
+  targetPortraitAsset,
+  targetIsDefeated = false,
+  targetFacing = 'left',
+  isDeveloperPreview = false,
 }: {
   accentColor: string;
   variant: 'front' | 'upper' | 'lower';
@@ -1241,8 +1251,27 @@ function CutsceneEnemyTarget({
   delayedExplosionProgress?: number;
   paused?: boolean;
   qualityTier?: AdaptiveVfxQualityTier;
+  targetRiderId?: string | null;
+  targetSpriteAsset?: string | null;
+  targetPortraitAsset?: string | null;
+  targetIsDefeated?: boolean;
+  targetFacing?: 'left' | 'right';
+  isDeveloperPreview?: boolean;
 }) {
-  const hornHeight = variant === 'front' ? 15 : variant === 'upper' ? 11 : 9;
+  const [sheetErrorPath, setSheetErrorPath] = useState<string | null>(null);
+  const [portraitErrorPath, setPortraitErrorPath] = useState<string | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{ path: string; w: number; h: number } | null>(
+    null
+  );
+
+  const monsterCfg = useMemo(
+    () =>
+      isDeveloperPreview
+        ? null
+        : getMonsterAnimationConfigByEnemyId(targetRiderId ?? null, targetSpriteAsset ?? null),
+    [isDeveloperPreview, targetRiderId, targetSpriteAsset]
+  );
+
   const maxShift = recoilStrength === 'heavy' ? 24 : recoilStrength === 'medium' ? 16 : 9;
   const maxRot = recoilStrength === 'heavy' ? 6 : recoilStrength === 'medium' ? 4 : 2;
   const tx = (recoilFactor * maxShift).toFixed(2);
@@ -1250,46 +1279,165 @@ function CutsceneEnemyTarget({
   const rot = (recoilFactor * maxRot).toFixed(2);
   const brightness = (1 + recoilFactor * (recoilStrength === 'heavy' ? 1.15 : 0.75)).toFixed(2);
 
+  // Immediately hide defeated live target sprite while keeping detached explosion VFX running.
+  const hideLiveTarget = targetIsDefeated && !isDeveloperPreview;
+
+  const renderApprovedMonster = () => {
+    if (!monsterCfg) return null;
+    const frameIndex =
+      recoilFactor > 0.05
+        ? MONSTER_POSE_FRAMES.HIT_REACTION
+        : MONSTER_POSE_FRAMES.NEUTRAL_IDLE;
+    const override = buildSpriteSheetFrameOverride(monsterCfg.sheet, frameIndex);
+    const isSheetFailed = sheetErrorPath === override.assetPath;
+
+    if (isSheetFailed) {
+      const fallbackPortrait = targetPortraitAsset ?? monsterCfg.portraitAsset;
+      if (fallbackPortrait && portraitErrorPath !== fallbackPortrait) {
+        const staticPx = Math.round(canvasPx * monsterCfg.targetHeightRatio * 0.85);
+        return (
+          <img
+            src={fallbackPortrait}
+            alt={monsterCfg.displayName}
+            draggable={false}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            data-cutscene-target-source="portrait_fallback"
+            data-monster-id={monsterCfg.monsterId}
+            onError={() => setPortraitErrorPath(fallbackPortrait)}
+            className="pixel-art block select-none object-contain"
+            style={{
+              width: `${staticPx}px`,
+              height: `${staticPx}px`,
+              transform: targetFacing === 'right' ? 'scaleX(-1)' : undefined,
+            }}
+          />
+        );
+      }
+      return null;
+    }
+
+    const frameRect = getMonsterFrameSourceRect(
+      monsterCfg,
+      frameIndex,
+      naturalSize?.path === override.assetPath ? naturalSize.w : undefined,
+      naturalSize?.path === override.assetPath ? naturalSize.h : undefined
+    );
+    const cellPx = canvasPx * override.renderScale;
+    const footOffsetFromTopPx = (override.baselineY / override.frameHeight) * cellPx;
+    const targetFootY = canvasPx * override.targetAnchorY;
+    const targetMidX = canvasPx * 0.5;
+    const leftPx = targetMidX - override.anchorX * cellPx;
+    const topPx = targetFootY - footOffsetFromTopPx;
+
+    return (
+      <div
+        className="pointer-events-none relative h-full w-full overflow-visible"
+        data-cutscene-target-source="monster_sheet"
+        data-monster-id={monsterCfg.monsterId}
+        data-sheet-frame={frameRect.frameIndex}
+        data-resolved-asset={override.assetPath}
+        data-facing={targetFacing}
+        style={{ transform: targetFacing === 'right' ? 'scaleX(-1)' : undefined }}
+      >
+        <div
+          className="pixel-art absolute overflow-hidden"
+          style={{
+            left: `${leftPx}px`,
+            top: `${topPx}px`,
+            width: `${cellPx}px`,
+            height: `${cellPx}px`,
+          }}
+        >
+          <img
+            src={override.assetPath}
+            alt={`${monsterCfg.displayName} Frame ${frameRect.frameIndex}`}
+            draggable={false}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              const dimCheck = validateMonsterSpriteSheetDimensions(
+                monsterCfg,
+                img.naturalWidth,
+                img.naturalHeight
+              );
+              if (!dimCheck.valid) {
+                setSheetErrorPath(override.assetPath);
+                return;
+              }
+              setNaturalSize({ path: override.assetPath, w: img.naturalWidth, h: img.naturalHeight });
+            }}
+            onError={() => setSheetErrorPath(override.assetPath)}
+            className="pixel-art block max-w-none select-none"
+            style={{
+              width: `${override.columns * 100}%`,
+              height: `${override.rows * 100}%`,
+              transform: `translate3d(-${(frameRect.col / override.columns) * 100}%, -${(frameRect.row / override.rows) * 100}%, 0)`,
+            }}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const renderDeveloperDummy = () => {
+    const hornHeight = variant === 'front' ? 15 : variant === 'upper' ? 11 : 9;
+    return (
+      <div
+        className="h-full w-full"
+        style={{ transform: 'scaleX(-1)' }}
+        data-cutscene-target-source="developer_dummy"
+      >
+        <svg viewBox="0 0 128 128" className="block h-full w-full">
+          <g shapeRendering="geometricPrecision">
+            <path d="M48 48 L30 62 L35 66 L44 58 L38 72 L46 68 L52 54 Z" fill="#17141C" stroke="#08090D" strokeWidth="1.5" />
+            <path d={`M54 ${26 - hornHeight + 9} L47 ${26 - hornHeight} L51 30 Z`} fill="#232833" stroke="#08090D" strokeWidth="1.5" />
+            <path d={`M70 ${26 - hornHeight + 10} L79 ${26 - hornHeight - 1} L74 31 Z`} fill="#2B303D" stroke="#08090D" strokeWidth="1.5" />
+            <path d="M48 80 L41 99 L35 111 L33 116 L51 116 L52 108 L57 93 L59 80 Z" fill="#14171F" stroke="#08090D" strokeWidth="1.8" />
+            <path d="M68 80 L76 99 L81 111 L85 116 L66 116 L64 109 L62 94 L61 80 Z" fill="#191D26" stroke="#08090D" strokeWidth="1.8" />
+            <path d="M49 52 L79 52 L76 78 L52 78 Z" fill="#181C24" stroke="#08090D" strokeWidth="1.8" />
+            <path d="M50 53 L64 56 L78 53 L75 68 L64 70 L53 68 Z" fill="#242936" stroke="#08090D" strokeWidth="1.4" />
+            <rect x="50" y="74" width="28" height="7" fill="#232833" stroke="#08090D" strokeWidth="1.4" />
+            <rect x="61" y="75" width="7" height="5" fill={accentColor} opacity="0.82" />
+            <path d="M46 34 C46 21 55 15 65 15 C76 15 84 22 84 35 C84 46 76 53 64 53 C53 53 46 46 46 34 Z" fill="#191D26" stroke="#08090D" strokeWidth="2" />
+            <path d="M52 33 Q57 29 63 34 Q61 42 54 41 Q51 39 52 33 Z" fill={accentColor} opacity="0.72" stroke="#08090D" strokeWidth="1.2" />
+            <path d="M68 33 Q76 28 82 32 Q82 40 74 42 Q69 41 68 33 Z" fill={accentColor} opacity="0.88" stroke="#08090D" strokeWidth="1.2" />
+            <path d="M54 43 L66 44 L76 42 L74 51 L65 53 L56 50 Z" fill="#232833" stroke="#08090D" strokeWidth="1.4" />
+          </g>
+        </svg>
+      </div>
+    );
+  };
+
+  // Never fall back to dummy silhouette for live combat targets.
+  const canRenderDummy = isDeveloperPreview || (!monsterCfg && !targetRiderId && !targetSpriteAsset);
+
   return (
     <div
       className="relative flex flex-col items-center justify-end"
       style={{ width: `${canvasPx}px`, height: `${canvasPx}px` }}
+      data-cutscene-target-defeated={hideLiveTarget ? 'true' : 'false'}
       aria-hidden="true"
     >
-      {showBurn && (
+      {!hideLiveTarget && showBurn && (
         <div className="absolute -top-3 z-20 whitespace-nowrap border border-[#F97316] bg-[#1C0F08]/95 px-2 py-0.5 font-pixel text-[8px] text-[#FDBA74]">
           BURN
         </div>
       )}
-      <div
-        className="h-full w-full"
-        style={{
-          transformOrigin: '50% 90%',
-          transform: recoilFactor > 0 ? `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg)` : undefined,
-          filter: recoilFactor > 0.05 ? `brightness(${brightness})` : undefined,
-          willChange: 'transform',
-        }}
-      >
-        <div className="h-full w-full" style={{ transform: 'scaleX(-1)' }}>
-          <svg viewBox="0 0 128 128" className="block h-full w-full">
-            <g shapeRendering="geometricPrecision">
-              <path d="M48 48 L30 62 L35 66 L44 58 L38 72 L46 68 L52 54 Z" fill="#17141C" stroke="#08090D" strokeWidth="1.5" />
-              <path d={`M54 ${26 - hornHeight + 9} L47 ${26 - hornHeight} L51 30 Z`} fill="#232833" stroke="#08090D" strokeWidth="1.5" />
-              <path d={`M70 ${26 - hornHeight + 10} L79 ${26 - hornHeight - 1} L74 31 Z`} fill="#2B303D" stroke="#08090D" strokeWidth="1.5" />
-              <path d="M48 80 L41 99 L35 111 L33 116 L51 116 L52 108 L57 93 L59 80 Z" fill="#14171F" stroke="#08090D" strokeWidth="1.8" />
-              <path d="M68 80 L76 99 L81 111 L85 116 L66 116 L64 109 L62 94 L61 80 Z" fill="#191D26" stroke="#08090D" strokeWidth="1.8" />
-              <path d="M49 52 L79 52 L76 78 L52 78 Z" fill="#181C24" stroke="#08090D" strokeWidth="1.8" />
-              <path d="M50 53 L64 56 L78 53 L75 68 L64 70 L53 68 Z" fill="#242936" stroke="#08090D" strokeWidth="1.4" />
-              <rect x="50" y="74" width="28" height="7" fill="#232833" stroke="#08090D" strokeWidth="1.4" />
-              <rect x="61" y="75" width="7" height="5" fill={accentColor} opacity="0.82" />
-              <path d="M46 34 C46 21 55 15 65 15 C76 15 84 22 84 35 C84 46 76 53 64 53 C53 53 46 46 46 34 Z" fill="#191D26" stroke="#08090D" strokeWidth="2" />
-              <path d="M52 33 Q57 29 63 34 Q61 42 54 41 Q51 39 52 33 Z" fill={accentColor} opacity="0.72" stroke="#08090D" strokeWidth="1.2" />
-              <path d="M68 33 Q76 28 82 32 Q82 40 74 42 Q69 41 68 33 Z" fill={accentColor} opacity="0.88" stroke="#08090D" strokeWidth="1.2" />
-              <path d="M54 43 L66 44 L76 42 L74 51 L65 53 L56 50 Z" fill="#232833" stroke="#08090D" strokeWidth="1.4" />
-            </g>
-          </svg>
+      {!hideLiveTarget && (
+        <div
+          className="flex h-full w-full items-end justify-center"
+          style={{
+            transformOrigin: '50% 90%',
+            transform: recoilFactor > 0 ? `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg)` : undefined,
+            filter: recoilFactor > 0.05 ? `brightness(${brightness})` : undefined,
+            willChange: 'transform',
+          }}
+        >
+          {monsterCfg ? renderApprovedMonster() : canRenderDummy ? renderDeveloperDummy() : null}
         </div>
-      </div>
+      )}
       {/* Delayed cosmetic explosion anchored on target (~1.3–1.5x target sprite height, zero extra damage) */}
       {delayedExplosion && (
         <div className="vfx-delayed-explosion" data-vfx-role="delayed-explosion" aria-hidden="true">
@@ -1338,6 +1486,8 @@ export interface SkillCutsceneStageProps {
   reducedFlash?: boolean;
   /** R9: Queued presentation mode that applies to the NEXT animation sequence. */
   pendingMode?: CinematicPlaybackMode;
+  /** Live authoritative defeat override so defeated targets disappear immediately mid-cinematic. */
+  targetIsDefeated?: boolean;
   onReplay?: () => void;
   onTogglePause?: () => void;
   onToggleSpeed?: () => void;
@@ -1466,6 +1616,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
   assetValidation = DEFAULT_READY_ASSET_VALIDATION,
   labels,
   pendingMode,
+  targetIsDefeated,
   onReplay,
   onTogglePause,
   onToggleSpeed,
@@ -1898,7 +2049,7 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
             </div>
           </div>
 
-          {/* Participating Locked Target Enemy Silhouette (omitted in isolated Ancient Warrior passive demo) */}
+          {/* Participating Locked Target Enemy (real approved monster sheet in live combat; dummy only in developer preview) */}
           {!isPassive && (
             <CutsceneEnemyTarget
               accentColor={cutscene.targetAccentColor}
@@ -1911,6 +2062,12 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
               delayedExplosionProgress={sampled.delayedExplosionProgress}
               paused={paused}
               qualityTier={vfxQuality.tier}
+              targetRiderId={cutscene.targetRiderId}
+              targetSpriteAsset={cutscene.targetSpriteAsset}
+              targetPortraitAsset={cutscene.targetPortraitAsset}
+              targetIsDefeated={targetIsDefeated ?? cutscene.targetIsDefeated ?? false}
+              targetFacing={cutscene.targetFacing ?? (facing === 'right' ? 'left' : 'right')}
+              isDeveloperPreview={cutscene.isDeveloperPreview ?? false}
             />
           )}
         </div>
@@ -2013,11 +2170,10 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
               aria-pressed={queuedMode === 'quick'}
               title={
                 hasQueuedModeChange
-                  ? `${labels?.nextModePrefix ?? 'NEXT'}: ${queuedMode === 'quick' ? quickLabel : normalLabel} — applies on next animation sequence`
+                  ? `${labels?.nextModePrefix ?? 'NEXT'}: ${queuedMode === 'quick' ? quickLabel : normalLabel} — applies on next Ultimate cinematic`
                   : queuedMode === 'quick'
-                    ? labels?.speedLimitedHint ??
-                      'Quick Mode uses a 1.25× cinematic speed limiter when ×2 is enabled.'
-                    : 'Normal/Quick changes apply to the next animation sequence.'
+                    ? 'Quick Mode: short Ultimate cinematic only. Does not affect battle speed or non-Ultimate animations.'
+                    : 'Normal/Quick changes Ultimate cinematic length only (applies to the next sequence).'
               }
             >
               {mode === 'quick' ? quickLabel : normalLabel}
@@ -2032,22 +2188,11 @@ export const SkillCutsceneStage = memo(function SkillCutsceneStage({
             <button
               type="button"
               onClick={onToggleSpeed}
-              className={`skill-cutscene-ctrl-btn ${isSpeedLimited ? 'is-highlight' : ''}`}
-              aria-label={
-                isSpeedLimited
-                  ? `Speed ${speed}x (${effectiveSpeed}x cinematic limiter)`
-                  : `Speed ${speed}x`
-              }
-              title={
-                isSpeedLimited
-                  ? labels?.speedLimitedHint ??
-                    'Quick Mode uses a 1.25× cinematic speed limiter when ×2 is enabled.'
-                  : mode === 'quick'
-                    ? 'Quick Mode limits ×2 speed to 1.25× to protect cinematic readability.'
-                    : 'Toggle playback speed (×1 / ×2)'
-              }
+              className="skill-cutscene-ctrl-btn"
+              aria-label={`Speed ${speed}x`}
+              title="Toggle battle speed (×1 / ×2). Independent of Quick Mode."
             >
-              {isSpeedLimited ? `×${speed} (${effectiveSpeed}×)` : `×${speed}`}
+              ×{speed}
             </button>
           )}
           {onTogglePause && !isComplete && (

@@ -184,6 +184,8 @@ export interface BattleStageRewardTable {
   readonly rewardsConfigured: boolean;
   readonly unconfiguredReason: string | null;
   readonly goldReward: number;
+  /** Total Gold paid on first clear (replaces `goldReward`; NOT stacked on top of repeat payout). */
+  readonly firstClearGoldReward?: number;
   readonly characterExpReward: number;
   readonly items: readonly BattleStageRewardItemEntry[];
   readonly firstClearUnlocksResourceDungeonsEasy: boolean;
@@ -192,12 +194,68 @@ export interface BattleStageRewardTable {
   readonly nextDestination: BattleStageNextDestination | null;
 }
 
+// =============================================================================
+// CHAPTER 01 BALANCE V1.0 (PHASE 05.9-E) — STAGE SCALING & REWARD ECONOMY
+// =============================================================================
+
+export const CHAPTER_01_STAGE_STAT_MULTIPLIERS: Readonly<Record<string, number>> = Object.freeze({
+  [BURNING_CHURCH_STAGE.stageId]: 1.0,
+  stage_ch01_02: 1.06,
+  stage_ch01_03: 1.12,
+  stage_ch01_04: 1.18,
+  stage_ch01_05: 1.24,
+  stage_ch01_06: 1.28,
+  stage_ch01_07: 1.34,
+  stage_ch01_08: 1.4,
+  stage_ch01_09: 1.46,
+  stage_ch01_10: 1.52,
+});
+
+export const CHAPTER_01_REPEAT_REWARD_BASE_GOLD = 100 as const;
+
+export const CHAPTER_01_STAGE_REWARD_MULTIPLIERS: Readonly<Record<string, number>> = Object.freeze({
+  [BURNING_CHURCH_STAGE.stageId]: 1.0,
+  stage_ch01_02: 1.12,
+  stage_ch01_03: 1.24,
+  stage_ch01_04: 1.36,
+  stage_ch01_05: 1.55,
+  stage_ch01_06: 1.65,
+  stage_ch01_07: 1.78,
+  stage_ch01_08: 1.91,
+  stage_ch01_09: 2.05,
+  stage_ch01_10: 2.25,
+});
+
+export const CHAPTER_01_FIRST_CLEAR_TOTAL_MULTIPLIERS: Readonly<Record<string, number>> = Object.freeze({
+  [BURNING_CHURCH_STAGE.stageId]: 2.0,
+  stage_ch01_02: 2.0,
+  stage_ch01_03: 2.0,
+  stage_ch01_04: 2.0,
+  stage_ch01_05: 2.5,
+  stage_ch01_06: 2.0,
+  stage_ch01_07: 2.0,
+  stage_ch01_08: 2.0,
+  stage_ch01_09: 2.0,
+  stage_ch01_10: 3.0,
+});
+
+function makeChapter01GoldRewards(stageId: string): {
+  readonly goldReward: number;
+  readonly firstClearGoldReward: number;
+} {
+  const repeatMult = CHAPTER_01_STAGE_REWARD_MULTIPLIERS[stageId] ?? 1.0;
+  const firstMult = CHAPTER_01_FIRST_CLEAR_TOTAL_MULTIPLIERS[stageId] ?? 2.0;
+  const goldReward = Math.round(CHAPTER_01_REPEAT_REWARD_BASE_GOLD * repeatMult);
+  const firstClearGoldReward = Math.round(goldReward * firstMult);
+  return { goldReward, firstClearGoldReward };
+}
+
 export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable>> = Object.freeze({
   [BURNING_CHURCH_STAGE.stageId]: Object.freeze({
     stageId: BURNING_CHURCH_STAGE.stageId,
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-1 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards(BURNING_CHURCH_STAGE.stageId),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: true,
@@ -212,9 +270,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_02: Object.freeze({
     stageId: 'stage_ch01_02',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-2 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_02'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -229,9 +287,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_03: Object.freeze({
     stageId: 'stage_ch01_03',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-3 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_03'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -246,9 +304,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_04: Object.freeze({
     stageId: 'stage_ch01_04',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-4 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_04'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -263,9 +321,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_05: Object.freeze({
     stageId: 'stage_ch01_05',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-5 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_05'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -280,9 +338,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_06: Object.freeze({
     stageId: 'stage_ch01_06',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-6 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_06'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -297,9 +355,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_07: Object.freeze({
     stageId: 'stage_ch01_07',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-7 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_07'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -314,9 +372,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_08: Object.freeze({
     stageId: 'stage_ch01_08',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-8 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_08'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -331,9 +389,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_09: Object.freeze({
     stageId: 'stage_ch01_09',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-9 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_09'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -348,9 +406,9 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
   }),
   stage_ch01_10: Object.freeze({
     stageId: 'stage_ch01_10',
-    rewardsConfigured: false,
-    unconfiguredReason: 'Stage 1-10 Gold/EXP drop table not yet configured.',
-    goldReward: 0,
+    rewardsConfigured: true,
+    unconfiguredReason: null,
+    ...makeChapter01GoldRewards('stage_ch01_10'),
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
     firstClearUnlocksResourceDungeonsEasy: false,
@@ -973,9 +1031,8 @@ function makePlaceholderEnemy(params: {
 
 /**
  * Authoritative Chapter 01 monster roster (6 original archetypes).
- * Four regular archetypes are clearly marked `temporary_placeholder` until
- * Phase 05.9-C delivers approved monster artwork. Bat Monster and Spider Boss
- * reference their approved master sprite sheets and portraits verbatim.
+ * All six archetypes reference their approved 1024×1024 RGBA 4×4 master sprite
+ * sheets (plus portraits for Bat Monster and Spider Boss) verbatim.
  */
 export const CHAPTER_01_MONSTER_ROSTER: Readonly<
   Record<ChapterMonsterArchetypeId, MonsterArchetypeDefinition>
@@ -1094,14 +1151,26 @@ export function getMonsterArchetypeById(
   return CHAPTER_01_MONSTER_ROSTER[archetypeId];
 }
 
-function scaleArchetypeStats(base: CombatStats, level: number): CombatStats {
-  const safeLevel = Math.max(1, Math.floor(level));
-  const mult = 1 + (safeLevel - 1) * 0.08;
+function resolveStageIdFromEnemyId(enemyId: string): string | null {
+  const m = /^ch01_(\d{2})_/.exec(enemyId);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (num === 1) return BURNING_CHURCH_STAGE.stageId;
+  if (num >= 2 && num <= 10) return `stage_ch01_${String(num).padStart(2, '0')}`;
+  return null;
+}
+
+/**
+ * Applies the authoritative Phase 05.9-E stage difficulty multiplier ONCE to
+ * HP, ATK, and DEF only. SPD remains purely role-based (no stage scaling).
+ */
+function scaleArchetypeStatsForStage(base: CombatStats, stageId: string | null): CombatStats {
+  const mult = (stageId && CHAPTER_01_STAGE_STAT_MULTIPLIERS[stageId]) || 1.0;
   return {
     hp: Math.round(base.hp * mult),
     attack: Math.round(base.attack * mult),
     defense: Math.round(base.defense * mult),
-    speed: Math.round(base.speed + (safeLevel - 1) * 1.5),
+    speed: base.speed,
     criticalRate: base.criticalRate,
     criticalDamage: base.criticalDamage,
     effectHitRate: base.effectHitRate,
@@ -1117,10 +1186,12 @@ function spawnMonsterFromArchetype(params: {
   slotId: Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>;
   position: CombatPosition;
   level: number;
+  stageId?: string;
   overrideStats?: CombatStats;
   displayNameOverride?: string;
 }): EnemyEncounterDefinition {
   const archetype = CHAPTER_01_MONSTER_ROSTER[params.archetypeId];
+  const resolvedStageId = params.stageId ?? resolveStageIdFromEnemyId(params.enemyId);
   return makePlaceholderEnemy({
     enemyId: params.enemyId,
     displayName: params.displayNameOverride ?? archetype.displayName,
@@ -1128,7 +1199,7 @@ function spawnMonsterFromArchetype(params: {
     position: params.position,
     level: params.level,
     classId: archetype.classId,
-    stats: params.overrideStats ?? scaleArchetypeStats(archetype.baseStats, params.level),
+    stats: params.overrideStats ?? scaleArchetypeStatsForStage(archetype.baseStats, resolvedStageId),
     skillIds: archetype.skillIds,
     silhouetteVariant: archetype.silhouetteVariant,
     accentColor: archetype.accentColor,
@@ -1339,7 +1410,7 @@ const STAGE_1_5_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
         slotId: 'E1',
         position: 'front',
         level: 5,
-        overrideStats: CHAPTER_01_MONSTER_ROSTER.bat_monster.baseStats,
+        stageId: 'stage_ch01_05',
       }),
     ]),
   }),
@@ -1679,7 +1750,7 @@ const STAGE_1_10_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
         slotId: 'E1',
         position: 'front',
         level: 10,
-        overrideStats: CHAPTER_01_MONSTER_ROSTER.spider_boss.baseStats,
+        stageId: 'stage_ch01_10',
       }),
     ]),
   }),

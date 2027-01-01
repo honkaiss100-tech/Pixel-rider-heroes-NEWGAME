@@ -738,8 +738,8 @@ export function runAllPhase045ATests(): Phase045ATestSuiteReport {
     return 'x1 (15s left) vs x2 (5s left) after 10s real; exact parity at 25000ms sim time.';
   });
 
-  // CD-08: Normal and Quick (R9 Smart Quick Limiter) equivalence
-  run('CD-08', 'Normal and Quick (R9 Smart Quick Limiter) do not alter cooldown values', () => {
+  // CD-08: Normal and Quick (Short Ultimate Cinematic only) equivalence
+  run('CD-08', 'Normal and Quick (Short Ultimate Cinematic only) do not alter battle speed or cooldown values', () => {
     const pNorm1 = resolveAnimationPlaybackProfile('normal', 1);
     const pQuick1 = resolveAnimationPlaybackProfile('quick', 1);
     const pNorm2 = resolveAnimationPlaybackProfile('normal', 2);
@@ -747,7 +747,7 @@ export function runAllPhase045ATests(): Phase045ATestSuiteReport {
 
     assert(pNorm1.effectiveSpeed === 1.0 && pQuick1.effectiveSpeed === 1.0, 'Normal/Quick x1 effectiveSpeed must be 1.0.');
     assert(pNorm2.effectiveSpeed === 2.0 && !pNorm2.isSpeedLimited, 'Normal x2 effectiveSpeed must be 2.0 without limiter.');
-    assert(pQuick2.effectiveSpeed === 1.25 && pQuick2.isSpeedLimited, 'Quick x2 R9 limiter must cap animation playback at 1.25x.');
+    assert(pQuick2.effectiveSpeed === 2.0 && !pQuick2.isSpeedLimited, 'Quick x2 must remain 2.0 without speed multiplier override (Quick = Short Ultimate Cinematic only).');
 
     // Verify simulation cooldowns are identical regardless of presentation style metadata
     const { session } = createRunningSession(['heisei_01_kuuga']);
@@ -761,10 +761,10 @@ export function runAllPhase045ATests(): Phase045ATestSuiteReport {
     const entry = selectSkillCooldownEntry(req.session, kuuga.battleUnitId, kuuga.skills.activeSkill.skillId!);
     assert(
       entry?.totalDurationMs === 25000 && entry.readyAtSimulationMs === 25000,
-      'Cooldown duration must stay 25000ms independent of R9 Normal/Quick presentation.'
+      'Cooldown duration must stay 25000ms independent of Normal/Quick presentation.'
     );
 
-    return `Normal x2 (${pNorm2.effectiveSpeed}x) vs Quick x2 R9 (${pQuick2.effectiveSpeed}x limited) share identical 25000ms sim CD.`;
+    return `Normal x2 (${pNorm2.effectiveSpeed}x) and Quick x2 (${pQuick2.effectiveSpeed}x) share identical 25000ms sim CD.`;
   });
 
   // CD-09: Pause, resume & presentation hold suspension

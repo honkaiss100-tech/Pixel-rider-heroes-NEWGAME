@@ -97,6 +97,7 @@ import {
   initializeBattlePassives,
   popNextPendingCounterattack,
   processPeriodicPassivesAt,
+  registerPassiveSubscriptionsForUnits,
   syncTeamAurasAndContinuousPassives,
 } from '../skills/passiveEngine';
 import {
@@ -792,7 +793,9 @@ export function advanceWaveTransition(
     next = cleanupInvalidSkillReservations(next, options).session;
   }
 
-  next = syncTeamAurasAndContinuousPassives(next, { emittedCollector: emitted });
+  next = registerPassiveSubscriptionsForUnits(next, spawnedEnemies, {
+    emittedCollector: emitted,
+  });
   next = syncAllUnitActionTimers(next);
   next = appendEvent(
     next,

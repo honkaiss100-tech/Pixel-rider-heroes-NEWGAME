@@ -134,17 +134,17 @@ export const Batch02InspectorModal = memo(function Batch02InspectorModal({
 
   return (
     <div
-      className="fixed inset-0 flex items-center justify-center bg-[#000000]/80 p-3 backdrop-blur-sm"
+      className="fixed inset-0 flex items-center justify-center bg-[#0C0E12]/88 p-3"
       style={{ zIndex: BATTLE_LAYER_Z_INDEX.overlayModal }}
       role="dialog"
       aria-modal="true"
       aria-label="Phase 03.4.3 Batch 02 Developer Inspector"
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden border border-[#303642] bg-[#0C0E12] text-[#E8E9ED] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden border-2 border-[#303641] bg-[#12151B] text-[#F3E6C9] shadow-[0_8px_0_#08090D]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#303642] bg-[#181C24] px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b-2 border-[#303641] bg-[#181C24] px-4 py-2.5">
           <div>
-            <h2 className="font-pixel text-[10px] tracking-wider text-[#D4B477]">
+            <h2 className="font-pixel text-[10px] tracking-wider text-[#C9A353]">
               PHASE 03.4.3 · BATCH 02 INSPECTOR
             </h2>
             <p className="text-[10px] text-[#9299A6]">

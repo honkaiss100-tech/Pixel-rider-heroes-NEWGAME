@@ -9,15 +9,23 @@
   --color-arcade-silver: #c7d5e5;
   --color-arcade-white: #f4f7ff;
 
-  /* Dark Premium Pixel RPG Design Foundation (Phase 03.1) */
+  /* Global Pixel Design System (Batch 02 — Revised) */
+  --color-obsidian: #12151b;
+  --color-steel: #303641;
+  --color-ancient-gold: #c9a353;
+  --color-crimson: #8f3138;
+  --color-ivory: #f3e6c9;
+
+  /* Dark Premium Pixel RPG Design Foundation (synced aliases) */
   --color-dprpg-bg: #0c0e12;
   --color-dprpg-bg-secondary: #12151b;
   --color-dprpg-panel: #181c24;
   --color-dprpg-elevated: #222731;
-  --color-dprpg-border: #303642;
-  --color-dprpg-gold: #d4b477;
-  --color-dprpg-text: #e8e9ed;
-  --color-dprpg-text-muted: #9299a6;
+  --color-dprpg-border: #303641;
+  --color-dprpg-gold: #c9a353;
+  --color-dprpg-crimson: #8f3138;
+  --color-dprpg-text: #f3e6c9;
+  --color-dprpg-text-muted: #9aa1ad;
 
   /* Five Primary Attribute Accent Tokens (Phase 03.4.2-C) */
   --color-attr-force: #ef4444;
@@ -7640,45 +7648,51 @@
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
   padding: 16px 20px;
-  border: 2px solid #d4b477;
-  background-color: rgba(18, 21, 27, 0.96);
+  border: 2px solid #c9a353;
+  background-color: #12151b;
+  color: #f3e6c9;
   text-align: center;
   box-shadow:
-    inset 0 1px 0 rgba(243, 213, 141, 0.25),
-    0 12px 32px rgba(0, 0, 0, 0.78);
+    inset 0 0 0 2px #303641,
+    inset 0 2px 0 rgba(201, 163, 83, 0.25),
+    0 8px 0 #08090d;
 }
 
 .battle-outcome-card.is-defeat {
-  border-color: #b84a4a;
-  background-color: rgba(22, 16, 18, 0.96);
+  border-color: #8f3138;
+  background-color: #161013;
   box-shadow:
-    inset 0 1px 0 rgba(229, 135, 135, 0.16),
-    0 12px 32px rgba(0, 0, 0, 0.8);
+    inset 0 0 0 2px #421b20,
+    inset 0 2px 0 rgba(143, 49, 56, 0.28),
+    0 8px 0 #08090d;
 }
 
 .battle-outcome-card.is-draw,
 .battle-outcome-card.is-abandoned {
-  border-color: #64748b;
-  background-color: rgba(18, 21, 27, 0.96);
+  border-color: #303641;
+  background-color: #12151b;
+  box-shadow:
+    inset 0 0 0 2px #1e232c,
+    0 8px 0 #08090d;
 }
 
 .battle-outcome-title {
   font-size: 20px;
   letter-spacing: 0.16em;
-  color: #f3d58d;
+  color: #c9a353;
   text-shadow:
     0 2px 0 #08090d,
     0 4px 0 #3a2a12;
 }
 
 .battle-outcome-card.is-defeat .battle-outcome-title {
-  color: #e06c6c;
+  color: #e26d75;
   text-shadow: 0 2px 0 #08090d;
 }
 
 .battle-outcome-card.is-draw .battle-outcome-title,
 .battle-outcome-card.is-abandoned .battle-outcome-title {
-  color: #c7d5e5;
+  color: #f3e6c9;
   text-shadow: 0 2px 0 #08090d;
 }
 
@@ -7806,38 +7820,38 @@
 }
 
 .battle-unit-anchor[data-side='PLAYER'] .battle-anim-windup {
-  transform: translate3d(var(--windup-dx, -10px), -2px, 0) rotate(-2deg);
-  transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  transform: translate3d(var(--windup-dx, -10px), -1px, 0);
+  transition: transform 150ms cubic-bezier(0.32, 0.08, 0.24, 1);
 }
 
 .battle-unit-anchor[data-side='ENEMY'] .battle-anim-windup {
-  transform: translate3d(var(--windup-dx, 10px), -2px, 0) rotate(2deg);
-  transition: transform 180ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  transform: translate3d(var(--windup-dx, 10px), -1px, 0);
+  transition: transform 150ms cubic-bezier(0.32, 0.08, 0.24, 1);
 }
 
 .battle-unit-anchor[data-side='PLAYER'] .battle-anim-lunge {
-  transform: translate3d(var(--attack-dx, 34px), var(--attack-dy, -3px), 0) scale(1.03);
-  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(var(--attack-dx, 34px), var(--attack-dy, 0px), 0);
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .battle-unit-anchor[data-side='ENEMY'] .battle-anim-lunge {
-  transform: translate3d(var(--attack-dx, -34px), var(--attack-dy, -3px), 0) scale(1.03);
-  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(var(--attack-dx, -34px), var(--attack-dy, 0px), 0);
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .battle-unit-anchor .battle-anim-recovery {
   transform: translate3d(0, 0, 0);
-  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 460ms cubic-bezier(0.42, 0, 0.25, 1);
 }
 
 .battle-unit-anchor .battle-anim-ranged-cast {
-  transform: translate3d(0, -3px, 0) scale(1.02);
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, -2px, 0);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .battle-unit-anchor .battle-anim-support-cast {
-  transform: translate3d(0, -2px, 0) scale(1.015);
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, -2px, 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes battleHitRecoilRight {
@@ -10581,4 +10595,110 @@
     display: none !important;
   }
 }
+
+/* =============================================================================
+   GLOBAL PIXEL DESIGN SYSTEM (BATCH 02 — REVISED)
+   Obsidian #12151B · Steel #303641 · Ancient Gold #C9A353 · Crimson #8F3138 · Ivory #F3E6C9
+   Sharp rectangular pixel borders, zero glassmorphism, keyboard focus clarity.
+   ============================================================================= */
+
+.prh-pixel-panel {
+  border: 2px solid var(--color-steel);
+  background-color: var(--color-obsidian);
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(243, 230, 201, 0.08),
+    0 4px 0 #08090d;
+}
+
+.prh-pixel-panel-gold {
+  border: 2px solid var(--color-ancient-gold);
+  background-color: var(--color-obsidian);
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow:
+    inset 0 0 0 2px var(--color-steel),
+    inset 0 2px 0 rgba(201, 163, 83, 0.22),
+    0 4px 0 #08090d;
+}
+
+.prh-pixel-header {
+  border-bottom: 2px solid var(--color-steel);
+  background-color: #0e1015;
+  box-shadow: inset 0 -1px 0 rgba(201, 163, 83, 0.14);
+}
+
+.prh-pixel-btn {
+  border: 2px solid var(--color-steel);
+  background-color: #191d26;
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(243, 230, 201, 0.1),
+    0 2px 0 #08090d;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease;
+}
+
+.prh-pixel-btn:hover:not(:disabled) {
+  border-color: var(--color-ancient-gold);
+  background-color: #222731;
+}
+
+.prh-pixel-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #08090d;
+}
+
+.prh-pixel-btn-gold {
+  border: 2px solid #e6c67c;
+  background-color: var(--color-ancient-gold);
+  color: #12151b;
+  border-radius: 0;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 244, 210, 0.4),
+    inset 0 -2px 0 rgba(105, 78, 28, 0.45),
+    0 3px 0 #08090d;
+  transition: filter 120ms ease, transform 80ms ease;
+}
+
+.prh-pixel-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.prh-pixel-btn-gold:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #08090d;
+}
+
+.prh-pixel-btn-crimson {
+  border: 2px solid #c95860;
+  background-color: var(--color-crimson);
+  color: var(--color-ivory);
+  border-radius: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(243, 230, 201, 0.2),
+    0 3px 0 #08090d;
+}
+
+/* Clear keyboard focus ring across all interactive pixel UI controls */
+:where(button, a, [role='button'], [role='tab'], input, select):focus-visible {
+  outline: 2px solid var(--color-ancient-gold);
+  outline-offset: 2px;
+}
+
+/* Compact safe-area helpers for landscape phones & tablets */
+.prh-safe-pad-x {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+.prh-safe-pad-top {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+
+.prh-safe-pad-bottom {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
 

@@ -4,20 +4,21 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Phase 05.9-B Authoritative Monster Role, Stat & Skill Registry
+ * PIXEL RIDER HEROES — Phase 05.9-E Authoritative Monster Role, Stat & Skill Registry
  *
- * Single authoritative source for Chapter 01 monster combat roles, preliminary
- * baseline-relative stat multipliers, monster skill definitions (kept strictly
- * separate from the 80 Rider skills in `SKILL_DATABASE`), and universal 4×4
- * monster sprite asset registry metadata.
+ * Single authoritative source for Chapter 01 monster combat roles, baseline-relative
+ * stat multipliers, owner-turn-equivalent cooldown conversions, all 20 monster skill
+ * definitions (strictly isolated from the 80 Rider skills in `SKILL_DATABASE`), and
+ * universal 4×4 monster sprite asset registry metadata.
+ *
+ * Balance Version: V1.0 (Chapter 01: Burning Church)
  *
  * STRICT CONSTRAINTS:
  *  - Zero mutation of `SKILL_DATABASE` (Rider skills remain exactly 80).
  *  - Every monster skill binds exclusively to supported authoritative effectTypes
  *    and canonical status IDs from `skillDatabase.ts` / `effectRegistry.ts`.
  *  - Universal Character Scale = 100% (`targetHeightRatio = 1.0`) for all 6 monsters.
- *  - No new monster artwork is generated in this phase; 4 regular archetypes are
- *    explicitly marked `temporary_placeholder` pending Phase 05.9-C.
+ *  - No duplicate combat formulas, schedulers, or competing cooldown clocks.
  */
 
 import type { CombatStats } from './combatState';
@@ -68,6 +69,19 @@ export interface MonsterStatMultipliers {
   readonly speed: number;
 }
 
+export interface MonsterPortraitCropMetadata {
+  readonly columns: 4;
+  readonly rows: 4;
+  /** 1-based neutral idle frame used for Turn Order portrait crop. */
+  readonly frameIndex: 1;
+  /** Horizontal focal point percentage inside Pose 1 cell (0..100). */
+  readonly cropX: number;
+  /** Vertical focal point percentage inside Pose 1 cell (0..100). */
+  readonly cropY: number;
+  /** Controlled zoom scale isolating monster face & upper body inside portrait frame. */
+  readonly cropScale: number;
+}
+
 export interface MonsterAssetRegistryEntry {
   readonly archetypeId: MonsterArchetypeKey;
   readonly canonicalEnemyId: string | null;
@@ -90,6 +104,8 @@ export interface MonsterAssetRegistryEntry {
   }>;
   readonly spriteSheetAsset: string | null;
   readonly portraitAsset: string | null;
+  /** Controlled Pose 1 face/upper-body crop metadata used when no standalone portrait PNG exists. */
+  readonly portraitCrop: MonsterPortraitCropMetadata;
   readonly notes: string;
 }
 
@@ -214,7 +230,61 @@ export function computeMonsterBaseStats(archetypeId: MonsterArchetypeKey): Comba
 }
 
 // =============================================================================
-// AUTHORITATIVE MONSTER SKILL DEFINITIONS
+// AUTHORITATIVE COOLDOWN CONVERSION (OWNER-TURN EQUIVALENTS -> SIMULATION SEC)
+// Uses the existing SPD scheduler constant: Action Interval = 300_000 / SPD ms
+// Formula: seconds = round((ownerTurns * 300) / baseSpeed, 2)
+// =============================================================================
+
+export const MONSTER_ACTION_INTERVAL_CONSTANT = 300 as const;
+
+export function convertOwnerTurnsToCooldownSeconds(
+  ownerTurnEquivalents: number,
+  baseSpeed: number
+): number {
+  const safeSpd = Math.max(1, baseSpeed);
+  return Math.round(((ownerTurnEquivalents * MONSTER_ACTION_INTERVAL_CONSTANT) / safeSpd) * 100) / 100;
+}
+
+export interface MonsterCooldownConversionRecord {
+  readonly archetypeId: MonsterArchetypeKey;
+  readonly skillId: string;
+  readonly slotKey: 'activeSkill' | 'ultimateSkill';
+  readonly baseSpeed: number;
+  readonly ownerActionIntervalSeconds: number;
+  readonly targetOwnerTurns: number;
+  readonly cooldownSeconds: number;
+  readonly cooldownMs: number;
+  readonly initialOwnerTurns: number;
+  readonly initialCooldownSeconds: number;
+}
+
+function makeCooldownConversion(
+  archetypeId: MonsterArchetypeKey,
+  skillId: string,
+  slotKey: 'activeSkill' | 'ultimateSkill',
+  targetOwnerTurns: number,
+  initialOwnerTurns: number
+): MonsterCooldownConversionRecord {
+  const baseSpeed = computeMonsterBaseStats(archetypeId).speed;
+  const intervalSec = Math.round((MONSTER_ACTION_INTERVAL_CONSTANT / baseSpeed) * 100) / 100;
+  const cooldownSeconds = convertOwnerTurnsToCooldownSeconds(targetOwnerTurns, baseSpeed);
+  const initialCooldownSeconds = convertOwnerTurnsToCooldownSeconds(initialOwnerTurns, baseSpeed);
+  return Object.freeze({
+    archetypeId,
+    skillId,
+    slotKey,
+    baseSpeed,
+    ownerActionIntervalSeconds: intervalSec,
+    targetOwnerTurns,
+    cooldownSeconds,
+    cooldownMs: Math.round(cooldownSeconds * 1000),
+    initialOwnerTurns,
+    initialCooldownSeconds,
+  });
+}
+
+// =============================================================================
+// AUTHORITATIVE MONSTER SKILL DEFINITIONS (BALANCE V1.0 — PHASE 05.9-E)
 // Isolated from SKILL_DATABASE (preserves exactly 80 Rider skill records).
 // Every effect strictly uses supported authoritative effectType & StatusId values.
 // =============================================================================
@@ -266,8 +336,19 @@ function makeMonsterSkill(def: SkillDefinition): SkillDefinition {
   });
 }
 
+export const MONSTER_COOLDOWN_CONVERSIONS: Readonly<Record<string, MonsterCooldownConversionRecord>> = Object.freeze({
+  [MONSTER_SKILL_IDS.ancient_grunt.activeSkill]: makeCooldownConversion('ancient_grunt', MONSTER_SKILL_IDS.ancient_grunt.activeSkill, 'activeSkill', 3, 1),
+  [MONSTER_SKILL_IDS.mantis_stalker.activeSkill]: makeCooldownConversion('mantis_stalker', MONSTER_SKILL_IDS.mantis_stalker.activeSkill, 'activeSkill', 3, 1),
+  [MONSTER_SKILL_IDS.beetle_guardian.activeSkill]: makeCooldownConversion('beetle_guardian', MONSTER_SKILL_IDS.beetle_guardian.activeSkill, 'activeSkill', 4, 1),
+  [MONSTER_SKILL_IDS.moth_shaman.activeSkill]: makeCooldownConversion('moth_shaman', MONSTER_SKILL_IDS.moth_shaman.activeSkill, 'activeSkill', 4, 1),
+  [MONSTER_SKILL_IDS.bat_monster.activeSkill]: makeCooldownConversion('bat_monster', MONSTER_SKILL_IDS.bat_monster.activeSkill, 'activeSkill', 3, 1),
+  [MONSTER_SKILL_IDS.bat_monster.ultimateSkill]: makeCooldownConversion('bat_monster', MONSTER_SKILL_IDS.bat_monster.ultimateSkill, 'ultimateSkill', 6, 3),
+  [MONSTER_SKILL_IDS.spider_boss.activeSkill]: makeCooldownConversion('spider_boss', MONSTER_SKILL_IDS.spider_boss.activeSkill, 'activeSkill', 4, 1),
+  [MONSTER_SKILL_IDS.spider_boss.ultimateSkill]: makeCooldownConversion('spider_boss', MONSTER_SKILL_IDS.spider_boss.ultimateSkill, 'ultimateSkill', 7, 3),
+});
+
 export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze([
-  // ── ANCIENT GRUNT (Fighter) ────────────────────────────────────────────────
+  // ── ANCIENT GRUNT (Fighter | Base SPD 80 | Interval 3.75s) ─────────────────
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.ancient_grunt.basicAttack,
     riderId: 'monster_archetype_ancient_grunt',
@@ -294,7 +375,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.ancient_grunt.activeSkill,
@@ -305,8 +386,8 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     description: 'Heavy melee blow dealing 145% ATK damage to one enemy.',
     iconAsset: null,
     targetType: 'SINGLE_ENEMY',
-    cooldownSeconds: 14,
-    initialCooldownSeconds: 4,
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.ancient_grunt.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.ancient_grunt.activeSkill].initialCooldownSeconds,
     effects: [
       {
         effectType: 'DAMAGE',
@@ -322,7 +403,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.ancient_grunt.passiveSkill,
@@ -330,230 +411,38 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Primal Instinct',
     skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants self ATK Up (+10%) for 20s.',
+    description: 'Grants ATK +12% while current HP is at or below 35%. Non-stacking; removed when above 35%.',
     iconAsset: null,
     targetType: 'SELF',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
     effects: [
       {
-        effectType: 'APPLY_BUFF',
+        effectType: 'MODIFY_STAT',
         target: 'SELF',
-        statusEffectId: 'ATK_UP',
-        activationProbability: 100,
-        durationSeconds: 20,
+        modifierCategory: 'ATK_UP',
+        flatValue: 12,
         stackLimit: 1,
-        note: 'Compatible existing ATK_UP buff behavior (Phase 05.9-B).',
+        activationCondition: 'HP <= 35%',
+        note: 'Conditional non-stacking ATK +12% while HP <= 35% (Balance V1.0).',
       },
     ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
+    passiveTrigger: 'ON_HP_THRESHOLD',
+    activationConditions: ['HP_LTE_35_PERCENT'],
     internalCooldownSeconds: null,
-    maximumActivations: 1,
+    maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
 
-  // ── MANTIS STALKER (Assassin) ──────────────────────────────────────────────
+  // ── MANTIS STALKER (Assassin | Base SPD 108 | Interval 2.78s) ──────────────
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.mantis_stalker.basicAttack,
     riderId: 'monster_archetype_mantis_stalker',
     formId: 'monster_base',
     skillName: 'Swift Slash',
     skillType: 'BASIC_ATTACK',
-    description: 'Quick single-target slash dealing 100% ATK damage.',
-    iconAsset: null,
-    targetType: 'SINGLE_ENEMY',
-    cooldownSeconds: null,
-    initialCooldownSeconds: null,
-    effects: [
-      {
-        effectType: 'DAMAGE',
-        target: 'SINGLE_ENEMY',
-        damageType: 'DIRECT',
-        scalingStat: 'ATK',
-        scalingMultiplier: 1.0,
-        hitCount: 1,
-      },
-    ],
-    passiveTrigger: null,
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: null,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.mantis_stalker.activeSkill,
-    riderId: 'monster_archetype_mantis_stalker',
-    formId: 'monster_base',
-    skillName: 'Phantom Slice',
-    skillType: 'ACTIVE_SKILL',
-    description: 'Two rapid slashes dealing 80% ATK each (160% total) with a 30% chance to inflict Bleed for 6s.',
-    iconAsset: null,
-    targetType: 'SINGLE_ENEMY',
-    cooldownSeconds: 16,
-    initialCooldownSeconds: 5,
-    effects: [
-      {
-        effectType: 'DAMAGE',
-        target: 'SINGLE_ENEMY',
-        damageType: 'DIRECT',
-        scalingStat: 'ATK',
-        scalingMultiplier: 0.8,
-        hitCount: 2,
-      },
-      {
-        effectType: 'APPLY_DEBUFF',
-        target: 'SINGLE_ENEMY',
-        statusEffectId: 'BLEED',
-        activationProbability: 30,
-        durationSeconds: 6,
-        stackLimit: 1,
-        appliesAfterDamage: true,
-      },
-    ],
-    passiveTrigger: null,
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: null,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.mantis_stalker.passiveSkill,
-    riderId: 'monster_archetype_mantis_stalker',
-    formId: 'monster_base',
-    skillName: 'Predator Instinct',
-    skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants self CRIT Rate Up for 20s.',
-    iconAsset: null,
-    targetType: 'SELF',
-    cooldownSeconds: null,
-    initialCooldownSeconds: null,
-    effects: [
-      {
-        effectType: 'APPLY_BUFF',
-        target: 'SELF',
-        statusEffectId: 'CRIT_RATE_UP',
-        activationProbability: 100,
-        durationSeconds: 20,
-        stackLimit: 1,
-        note: 'Compatible existing CRIT_RATE_UP buff behavior (Phase 05.9-B).',
-      },
-    ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: 1,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-
-  // ── BEETLE GUARDIAN (Tank) ─────────────────────────────────────────────────
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.beetle_guardian.basicAttack,
-    riderId: 'monster_archetype_beetle_guardian',
-    formId: 'monster_base',
-    skillName: 'Heavy Blow',
-    skillType: 'BASIC_ATTACK',
-    description: 'Sturdy armored bash dealing 100% ATK damage to one enemy.',
-    iconAsset: null,
-    targetType: 'SINGLE_ENEMY',
-    cooldownSeconds: null,
-    initialCooldownSeconds: null,
-    effects: [
-      {
-        effectType: 'DAMAGE',
-        target: 'SINGLE_ENEMY',
-        damageType: 'DIRECT',
-        scalingStat: 'ATK',
-        scalingMultiplier: 1.0,
-        hitCount: 1,
-      },
-    ],
-    passiveTrigger: null,
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: null,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.beetle_guardian.activeSkill,
-    riderId: 'monster_archetype_beetle_guardian',
-    formId: 'monster_base',
-    skillName: 'Iron Shell',
-    skillType: 'ACTIVE_SKILL',
-    description: 'Grants self a Shield equal to 22% of Max HP and DEF Up for 8s.',
-    iconAsset: null,
-    targetType: 'SELF',
-    cooldownSeconds: 18,
-    initialCooldownSeconds: 4,
-    effects: [
-      {
-        effectType: 'SHIELD',
-        target: 'SELF',
-        statusEffectId: 'SHIELD',
-        scalingStat: 'HP',
-        scalingMultiplier: 0.22,
-        durationSeconds: 8,
-        activationProbability: 100,
-      },
-      {
-        effectType: 'APPLY_BUFF',
-        target: 'SELF',
-        statusEffectId: 'DEF_UP',
-        durationSeconds: 8,
-        activationProbability: 100,
-        stackLimit: 1,
-      },
-    ],
-    passiveTrigger: null,
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: null,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.beetle_guardian.passiveSkill,
-    riderId: 'monster_archetype_beetle_guardian',
-    formId: 'monster_base',
-    skillName: 'Fortified Armor',
-    skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants self Damage Reduction for 20s.',
-    iconAsset: null,
-    targetType: 'SELF',
-    cooldownSeconds: null,
-    initialCooldownSeconds: null,
-    effects: [
-      {
-        effectType: 'APPLY_BUFF',
-        target: 'SELF',
-        statusEffectId: 'DAMAGE_REDUCTION',
-        activationProbability: 100,
-        durationSeconds: 20,
-        stackLimit: 1,
-        note: 'Compatible existing DAMAGE_REDUCTION buff behavior (Phase 05.9-B).',
-      },
-    ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
-    internalCooldownSeconds: null,
-    maximumActivations: 1,
-    levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
-  }),
-
-  // ── MOTH SHAMAN (Support) ──────────────────────────────────────────────────
-  makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.moth_shaman.basicAttack,
-    riderId: 'monster_archetype_moth_shaman',
-    formId: 'monster_base',
-    skillName: 'Mystic Dust',
-    skillType: 'BASIC_ATTACK',
-    description: 'Ranged spore bolt dealing 95% ATK damage to one enemy.',
+    description: 'Quick single-target melee slash dealing 95% ATK damage.',
     iconAsset: null,
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
@@ -573,38 +462,27 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.moth_shaman.activeSkill,
-    riderId: 'monster_archetype_moth_shaman',
+    skillId: MONSTER_SKILL_IDS.mantis_stalker.activeSkill,
+    riderId: 'monster_archetype_mantis_stalker',
     formId: 'monster_base',
-    skillName: 'Ancient Blessing',
+    skillName: 'Phantom Slice',
     skillType: 'ACTIVE_SKILL',
-    description: 'Heals the lowest-HP living ally for 22% of caster Max HP and grants ATK Up for 8s.',
+    description: 'Three rapid melee hits dealing 50% ATK each (150% total) to one enemy. Stops remaining hits if target dies.',
     iconAsset: null,
-    targetType: 'LOWEST_HP_ALLY',
-    cooldownSeconds: 18,
-    initialCooldownSeconds: 5,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.mantis_stalker.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.mantis_stalker.activeSkill].initialCooldownSeconds,
     effects: [
       {
-        effectType: 'HEAL',
-        target: 'LOWEST_HP_ALLY',
-        scalingStat: 'HP',
-        scalingSource: 'CASTER_MAX_HP',
-        scalingMultiplier: 0.22,
-        livingTargetsOnly: true,
-        noRevive: true,
-        lowestHpMode: 'HP_RATIO',
-      },
-      {
-        effectType: 'APPLY_BUFF',
-        target: 'LOWEST_HP_ALLY',
-        statusEffectId: 'ATK_UP',
-        durationSeconds: 8,
-        activationProbability: 100,
-        stackLimit: 1,
-        livingTargetsOnly: true,
+        effectType: 'DAMAGE',
+        target: 'SINGLE_ENEMY',
+        damageType: 'DIRECT',
+        scalingStat: 'ATK',
+        scalingMultiplier: 0.5,
+        hitCount: 3,
       },
     ],
     passiveTrigger: null,
@@ -612,47 +490,46 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.moth_shaman.passiveSkill,
-    riderId: 'monster_archetype_moth_shaman',
+    skillId: MONSTER_SKILL_IDS.mantis_stalker.passiveSkill,
+    riderId: 'monster_archetype_mantis_stalker',
     formId: 'monster_base',
-    skillName: 'Moonlit Aura',
+    skillName: 'Predator Instinct',
     skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants all living allies DEF Up for 15s.',
+    description: 'Grants SPD +10% while current HP is above 70%. Non-stacking; removed at or below 70%.',
     iconAsset: null,
-    targetType: 'ALL_ALLIES',
+    targetType: 'SELF',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
     effects: [
       {
-        effectType: 'APPLY_BUFF',
-        target: 'ALL_ALLIES',
-        statusEffectId: 'DEF_UP',
-        activationProbability: 100,
-        durationSeconds: 15,
+        effectType: 'MODIFY_STAT',
+        target: 'SELF',
+        modifierCategory: 'SPD_UP',
+        flatValue: 10,
         stackLimit: 1,
-        livingTargetsOnly: true,
-        note: 'Uses ON_BATTLE_START all-ally DEF_UP (non-stacking; avoids continuous aura drift).',
+        activationCondition: 'HP > 70%',
+        note: 'Conditional non-stacking SPD +10% while HP > 70% via authoritative SPD recalculation (Balance V1.0).',
       },
     ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
+    passiveTrigger: 'ON_HP_THRESHOLD',
+    activationConditions: ['HP_GT_70_PERCENT'],
     internalCooldownSeconds: null,
-    maximumActivations: 1,
+    maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
 
-  // ── BAT MONSTER (Mini Boss) ────────────────────────────────────────────────
+  // ── BEETLE GUARDIAN (Tank | Base SPD 60 | Interval 5.00s) ──────────────────
   makeMonsterSkill({
-    skillId: MONSTER_SKILL_IDS.bat_monster.basicAttack,
-    riderId: 'ch01_02_w2_shield',
+    skillId: MONSTER_SKILL_IDS.beetle_guardian.basicAttack,
+    riderId: 'monster_archetype_beetle_guardian',
     formId: 'monster_base',
-    skillName: 'Night Claw',
+    skillName: 'Heavy Blow',
     skillType: 'BASIC_ATTACK',
-    description: 'Fast nocturnal slash dealing 100% ATK damage to one enemy.',
+    description: 'Sturdy armored melee bash dealing 100% ATK damage to one enemy.',
     iconAsset: null,
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
@@ -672,7 +549,188 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
+  }),
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.beetle_guardian.activeSkill,
+    riderId: 'monster_archetype_beetle_guardian',
+    formId: 'monster_base',
+    skillName: 'Iron Shell',
+    skillType: 'ACTIVE_SKILL',
+    description: 'Grants self a Shield equal to 18% of Max HP for 2 owner-turn equivalents (10s). Non-stacking refresh.',
+    iconAsset: null,
+    targetType: 'SELF',
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.beetle_guardian.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.beetle_guardian.activeSkill].initialCooldownSeconds,
+    effects: [
+      {
+        effectType: 'SHIELD',
+        target: 'SELF',
+        statusEffectId: 'SHIELD',
+        scalingStat: 'HP',
+        scalingSource: 'CASTER_MAX_HP',
+        scalingMultiplier: 0.18,
+        durationSeconds: convertOwnerTurnsToCooldownSeconds(2, computeMonsterBaseStats('beetle_guardian').speed),
+        activationProbability: 100,
+        note: 'Duration 2 owner-turn eq converted at Beetle base SPD 60 -> 10.0s.',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
+  }),
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.beetle_guardian.passiveSkill,
+    riderId: 'monster_archetype_beetle_guardian',
+    formId: 'monster_base',
+    skillName: 'Fortified Armor',
+    skillType: 'PASSIVE_SKILL',
+    description: 'Reduces incoming damage by 8% while alive.',
+    iconAsset: null,
+    targetType: 'SELF',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'MODIFY_STAT',
+        target: 'SELF',
+        modifierCategory: 'DAMAGE_RECEIVED_REDUCTION',
+        flatValue: 8,
+        stackLimit: 1,
+        note: 'Single-source 8% incoming damage reduction via DAMAGE_TAKEN_REDUCTION (Balance V1.0).',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
+  }),
+
+  // ── MOTH SHAMAN (Support | Base SPD 92 | Interval 3.26s) ───────────────────
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.moth_shaman.basicAttack,
+    riderId: 'monster_archetype_moth_shaman',
+    formId: 'monster_base',
+    skillName: 'Mystic Dust',
+    skillType: 'BASIC_ATTACK',
+    description: 'Ranged spore bolt dealing 85% ATK damage to one enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        target: 'SINGLE_ENEMY',
+        damageType: 'DIRECT',
+        scalingStat: 'ATK',
+        scalingMultiplier: 0.85,
+        hitCount: 1,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
+  }),
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.moth_shaman.activeSkill,
+    riderId: 'monster_archetype_moth_shaman',
+    formId: 'monster_base',
+    skillName: 'Ancient Blessing',
+    skillType: 'ACTIVE_SKILL',
+    description: "Heals one eligible living ally for 12% of the target's Max HP (clamped to missing HP).",
+    iconAsset: null,
+    targetType: 'LOWEST_HP_ALLY',
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.moth_shaman.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.moth_shaman.activeSkill].initialCooldownSeconds,
+    effects: [
+      {
+        effectType: 'HEAL',
+        target: 'LOWEST_HP_ALLY',
+        scalingStat: 'HP',
+        scalingSource: 'RECIPIENT_MAX_HP',
+        scalingMultiplier: 0.12,
+        livingTargetsOnly: true,
+        noRevive: true,
+        lowestHpMode: 'HP_RATIO',
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
+  }),
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.moth_shaman.passiveSkill,
+    riderId: 'monster_archetype_moth_shaman',
+    formId: 'monster_base',
+    skillName: 'Moonlit Aura',
+    skillType: 'PASSIVE_SKILL',
+    description: 'Grants DEF +6% to other living allied units while Moth Shaman remains alive. Multiple auras do not stack.',
+    iconAsset: null,
+    targetType: 'ALL_ALLIES',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'TEAM_AURA',
+        target: 'ALL_ALLIES',
+        modifierCategory: 'DEF_UP',
+        flatValue: 6,
+        stackLimit: 1,
+        includeCaster: false,
+        excludeCaster: true,
+        auraSourceBound: true,
+        livingTargetsOnly: true,
+        note: 'Non-stacking shared team aura excluding caster; removed when last Moth Shaman dies (Balance V1.0).',
+      },
+    ],
+    passiveTrigger: 'WHILE_SOURCE_ALIVE',
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
+  }),
+
+  // ── BAT MONSTER (Mini Boss | Base SPD 100 | Interval 3.00s) ────────────────
+  makeMonsterSkill({
+    skillId: MONSTER_SKILL_IDS.bat_monster.basicAttack,
+    riderId: 'ch01_02_w2_shield',
+    formId: 'monster_base',
+    skillName: 'Night Claw',
+    skillType: 'BASIC_ATTACK',
+    description: 'Nocturnal melee slash dealing 110% ATK damage to one enemy.',
+    iconAsset: null,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: null,
+    initialCooldownSeconds: null,
+    effects: [
+      {
+        effectType: 'DAMAGE',
+        target: 'SINGLE_ENEMY',
+        damageType: 'DIRECT',
+        scalingStat: 'ATK',
+        scalingMultiplier: 1.1,
+        hitCount: 1,
+      },
+    ],
+    passiveTrigger: null,
+    activationConditions: [],
+    internalCooldownSeconds: null,
+    maximumActivations: null,
+    levelScaling: null,
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.bat_monster.activeSkill,
@@ -680,28 +738,19 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Sonic Wave',
     skillType: 'ACTIVE_SKILL',
-    description: 'Ranged sonic shriek hitting all enemies for 115% ATK with a 45% chance to inflict Slow for 6s.',
+    description: 'Ranged sonic shriek dealing 125% ATK damage to one enemy.',
     iconAsset: null,
-    targetType: 'ALL_ENEMIES',
-    cooldownSeconds: 16,
-    initialCooldownSeconds: 4,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.bat_monster.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.bat_monster.activeSkill].initialCooldownSeconds,
     effects: [
       {
         effectType: 'DAMAGE',
-        target: 'ALL_ENEMIES',
+        target: 'SINGLE_ENEMY',
         damageType: 'DIRECT',
         scalingStat: 'ATK',
-        scalingMultiplier: 1.15,
+        scalingMultiplier: 1.25,
         hitCount: 1,
-      },
-      {
-        effectType: 'APPLY_DEBUFF',
-        target: 'ALL_ENEMIES',
-        statusEffectId: 'SLOW',
-        activationProbability: 45,
-        durationSeconds: 6,
-        stackLimit: 1,
-        appliesAfterDamage: true,
       },
     ],
     passiveTrigger: null,
@@ -709,7 +758,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.bat_monster.ultimateSkill,
@@ -717,28 +766,19 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Nightfall Assault',
     skillType: 'ULTIMATE_SKILL',
-    description: 'Aerial 3-hit swoop dealing 75% ATK per hit (225% total) and 55% chance to inflict ATK Down for 8s.',
+    description: 'Aerial cinematic assault dealing 220% ATK damage to one enemy.',
     iconAsset: null,
     targetType: 'SINGLE_ENEMY',
-    cooldownSeconds: 34,
-    initialCooldownSeconds: 12,
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.bat_monster.ultimateSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.bat_monster.ultimateSkill].initialCooldownSeconds,
     effects: [
       {
         effectType: 'DAMAGE',
         target: 'SINGLE_ENEMY',
         damageType: 'DIRECT',
         scalingStat: 'ATK',
-        scalingMultiplier: 0.75,
-        hitCount: 3,
-      },
-      {
-        effectType: 'APPLY_DEBUFF',
-        target: 'SINGLE_ENEMY',
-        statusEffectId: 'ATK_DOWN',
-        activationProbability: 55,
-        durationSeconds: 8,
-        stackLimit: 1,
-        appliesAfterDamage: true,
+        scalingMultiplier: 2.2,
+        hitCount: 1,
       },
     ],
     passiveTrigger: null,
@@ -746,7 +786,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.bat_monster.passiveSkill,
@@ -754,7 +794,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Night Hunter',
     skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants self SPD Up for 20s.',
+    description: 'After successfully using its Active Skill, grants SPD +8% for 2 owner actions. Refreshes without stacking.',
     iconAsset: null,
     targetType: 'SELF',
     cooldownSeconds: null,
@@ -764,28 +804,30 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
         effectType: 'APPLY_BUFF',
         target: 'SELF',
         statusEffectId: 'SPD_UP',
+        flatValue: 8,
         activationProbability: 100,
-        durationSeconds: 20,
+        durationActions: 2,
+        durationSeconds: convertOwnerTurnsToCooldownSeconds(2, computeMonsterBaseStats('bat_monster').speed),
         stackLimit: 1,
-        note: 'Compatible existing SPD_UP buff behavior (Phase 05.9-B).',
+        note: 'Triggered strictly on completed activeSkill; ACTIONS duration = 2 owner turns (Balance V1.0).',
       },
     ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
+    passiveTrigger: 'AFTER_SKILL_USE',
+    activationConditions: ['ACTIVE_SKILL_COMPLETED'],
     internalCooldownSeconds: null,
-    maximumActivations: 1,
+    maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
 
-  // ── SPIDER BOSS (Chapter Boss) ─────────────────────────────────────────────
+  // ── SPIDER BOSS (Chapter Boss | Base SPD 76 | Interval 3.95s) ──────────────
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.spider_boss.basicAttack,
     riderId: 'ch01_03_boss_sanctum_warden',
     formId: 'monster_base',
     skillName: 'Venom Claw',
     skillType: 'BASIC_ATTACK',
-    description: 'Venomous strike dealing 105% ATK damage with a 40% chance to inflict Bleed for 6s.',
+    description: 'Vicious melee strike dealing 110% ATK damage to one enemy.',
     iconAsset: null,
     targetType: 'SINGLE_ENEMY',
     cooldownSeconds: null,
@@ -796,17 +838,8 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
         target: 'SINGLE_ENEMY',
         damageType: 'DIRECT',
         scalingStat: 'ATK',
-        scalingMultiplier: 1.05,
+        scalingMultiplier: 1.1,
         hitCount: 1,
-      },
-      {
-        effectType: 'APPLY_DEBUFF',
-        target: 'SINGLE_ENEMY',
-        statusEffectId: 'BLEED',
-        activationProbability: 40,
-        durationSeconds: 6,
-        stackLimit: 1,
-        appliesAfterDamage: true,
       },
     ],
     passiveTrigger: null,
@@ -814,7 +847,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.spider_boss.activeSkill,
@@ -822,15 +855,15 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Ancient Web',
     skillType: 'ACTIVE_SKILL',
-    description: 'Snaring web sweep hitting all enemies for 110% ATK with a 60% chance to inflict Slow for 8s.',
+    description: 'Snaring web strike dealing 110% ATK damage to one enemy and reducing SPD by 15% for 2 target actions.',
     iconAsset: null,
-    targetType: 'ALL_ENEMIES',
-    cooldownSeconds: 18,
-    initialCooldownSeconds: 5,
+    targetType: 'SINGLE_ENEMY',
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.spider_boss.activeSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.spider_boss.activeSkill].initialCooldownSeconds,
     effects: [
       {
         effectType: 'DAMAGE',
-        target: 'ALL_ENEMIES',
+        target: 'SINGLE_ENEMY',
         damageType: 'DIRECT',
         scalingStat: 'ATK',
         scalingMultiplier: 1.1,
@@ -838,12 +871,14 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
       },
       {
         effectType: 'APPLY_DEBUFF',
-        target: 'ALL_ENEMIES',
+        target: 'SINGLE_ENEMY',
         statusEffectId: 'SLOW',
-        activationProbability: 60,
-        durationSeconds: 8,
+        flatValue: 15,
+        activationProbability: 100,
+        durationActions: 2,
         stackLimit: 1,
         appliesAfterDamage: true,
+        note: 'Uses authoritative EHR/ERes check and ACTIONS duration (2 target actions).',
       },
     ],
     passiveTrigger: null,
@@ -851,7 +886,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.spider_boss.ultimateSkill,
@@ -859,28 +894,19 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Abyssal Web Assault',
     skillType: 'ULTIMATE_SKILL',
-    description: 'Two-hit abyssal barrage across all enemies (92% ATK per hit, 184% total) with a 65% chance to inflict DEF Down for 8s.',
+    description: 'Chapter boss barrage dealing 150% ATK damage to all living enemies.',
     iconAsset: null,
     targetType: 'ALL_ENEMIES',
-    cooldownSeconds: 38,
-    initialCooldownSeconds: 14,
+    cooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.spider_boss.ultimateSkill].cooldownSeconds,
+    initialCooldownSeconds: MONSTER_COOLDOWN_CONVERSIONS[MONSTER_SKILL_IDS.spider_boss.ultimateSkill].initialCooldownSeconds,
     effects: [
       {
         effectType: 'DAMAGE',
         target: 'ALL_ENEMIES',
         damageType: 'DIRECT',
         scalingStat: 'ATK',
-        scalingMultiplier: 0.92,
-        hitCount: 2,
-      },
-      {
-        effectType: 'APPLY_DEBUFF',
-        target: 'ALL_ENEMIES',
-        statusEffectId: 'DEF_DOWN',
-        activationProbability: 65,
-        durationSeconds: 8,
-        stackLimit: 1,
-        appliesAfterDamage: true,
+        scalingMultiplier: 1.5,
+        hitCount: 1,
       },
     ],
     passiveTrigger: null,
@@ -888,7 +914,7 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     internalCooldownSeconds: null,
     maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
   makeMonsterSkill({
     skillId: MONSTER_SKILL_IDS.spider_boss.passiveSkill,
@@ -896,28 +922,28 @@ export const MONSTER_SKILL_DATABASE: readonly SkillDefinition[] = Object.freeze(
     formId: 'monster_base',
     skillName: 'Ancient Predator',
     skillType: 'PASSIVE_SKILL',
-    description: 'At battle start, grants self ATK Up for 25s.',
+    description: 'Grants ATK +12% while current HP is at or below 45%. Non-stacking; removed when above 45%.',
     iconAsset: null,
     targetType: 'SELF',
     cooldownSeconds: null,
     initialCooldownSeconds: null,
     effects: [
       {
-        effectType: 'APPLY_BUFF',
+        effectType: 'MODIFY_STAT',
         target: 'SELF',
-        statusEffectId: 'ATK_UP',
-        activationProbability: 100,
-        durationSeconds: 25,
+        modifierCategory: 'ATK_UP',
+        flatValue: 12,
         stackLimit: 1,
-        note: 'Compatible existing ATK_UP buff behavior (Phase 05.9-B).',
+        activationCondition: 'HP <= 45%',
+        note: 'Conditional non-stacking ATK +12% while HP <= 45% (Balance V1.0).',
       },
     ],
-    passiveTrigger: 'BATTLE_START',
-    activationConditions: [],
+    passiveTrigger: 'ON_HP_THRESHOLD',
+    activationConditions: ['HP_LTE_45_PERCENT'],
     internalCooldownSeconds: null,
-    maximumActivations: 1,
+    maximumActivations: null,
     levelScaling: null,
-    developmentStatus: 'PROVISIONAL',
+    developmentStatus: 'CONFIRMED',
   }),
 ]);
 
@@ -1007,6 +1033,7 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/1F58C159-D244-4E8A-B631-BFC8B63EE858_9376067b.png',
     portraitAsset: null,
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 50, cropY: 39, cropScale: 2.0 }),
     notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet; normalized to Universal Character Scale = 100% (renderScale 0.998).',
   }),
   mantis_stalker: Object.freeze({
@@ -1023,6 +1050,7 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/D8665D94-3E9E-403A-AF29-9C342B0B4413_d1f979ab.png',
     portraitAsset: null,
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 47, cropY: 38, cropScale: 2.05 }),
     notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet (dual curved forearm blades intact across all 16 poses); normalized to 100% (renderScale 0.955).',
   }),
   beetle_guardian: Object.freeze({
@@ -1039,6 +1067,7 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/1D32A616-15C4-4456-A6AA-E55A7D8ADEE0_6cf6aa44.png',
     portraitAsset: null,
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 49, cropY: 35, cropScale: 1.95 }),
     notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet; normalized to Universal Character Scale = 100% (renderScale 0.900).',
   }),
   moth_shaman: Object.freeze({
@@ -1055,6 +1084,7 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/8A4DD3BA-701A-4711-92CB-8DDA87817161_bf9d8f78.png',
     portraitAsset: null,
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 46, cropY: 34, cropScale: 1.95 }),
     notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet (stationary ranged/support caster); normalized to 100% (renderScale 0.942).',
   }),
   bat_monster: Object.freeze({
@@ -1071,7 +1101,8 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
     portraitAsset: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
-    notes: 'Approved 4×4 master sprite sheet & portrait; normalized to Universal Character Scale = 100%.',
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 50, cropY: 30, cropScale: 1.9 }),
+    notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet & portrait; normalized to Universal Character Scale = 100% (renderScale 0.888).',
   }),
   spider_boss: Object.freeze({
     archetypeId: 'spider_boss',
@@ -1087,9 +1118,40 @@ export const MONSTER_ASSET_REGISTRY_ENTRIES: Readonly<
     frameMapping: STANDARD_FRAME_MAPPING,
     spriteSheetAsset: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
     portraitAsset: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
-    notes: 'Approved 4×4 master sprite sheet & portrait; normalized to Universal Character Scale = 100%.',
+    portraitCrop: Object.freeze({ columns: 4, rows: 4, frameIndex: 1, cropX: 50, cropY: 32, cropScale: 1.9 }),
+    notes: 'Approved 1024×1024 RGBA 4×4 master sprite sheet & portrait; normalized to Universal Character Scale = 100% (renderScale 0.876).',
   }),
 });
+
+/**
+ * Single authoritative lookup resolving a monster asset registry entry from a
+ * combat instance's `riderId`/enemyId or sprite sheet path.
+ * Preserves battle instance ID separation (never mutates instance identities).
+ */
+export function resolveMonsterAssetEntry(
+  enemyId: string | null | undefined,
+  spriteAsset?: string | null | undefined
+): MonsterAssetRegistryEntry | null {
+  if (!enemyId && !spriteAsset) return null;
+  for (const entry of Object.values(MONSTER_ASSET_REGISTRY_ENTRIES)) {
+    if (enemyId && (entry.canonicalEnemyId === enemyId || entry.archetypeId === enemyId)) {
+      return entry;
+    }
+    if (spriteAsset && entry.spriteSheetAsset === spriteAsset) {
+      return entry;
+    }
+  }
+  if (enemyId) {
+    const id = enemyId.toLowerCase();
+    if (id.includes('spider')) return MONSTER_ASSET_REGISTRY_ENTRIES.spider_boss;
+    if (id.includes('bat')) return MONSTER_ASSET_REGISTRY_ENTRIES.bat_monster;
+    if (id.includes('mantis')) return MONSTER_ASSET_REGISTRY_ENTRIES.mantis_stalker;
+    if (id.includes('beetle')) return MONSTER_ASSET_REGISTRY_ENTRIES.beetle_guardian;
+    if (id.includes('moth')) return MONSTER_ASSET_REGISTRY_ENTRIES.moth_shaman;
+    if (id.includes('grunt')) return MONSTER_ASSET_REGISTRY_ENTRIES.ancient_grunt;
+  }
+  return null;
+}
 
 // =============================================================================
 // VALIDATION
@@ -1101,6 +1163,8 @@ const ALLOWED_MONSTER_EFFECT_TYPES: ReadonlySet<SkillEffectType> = new Set<Skill
   'SHIELD',
   'APPLY_BUFF',
   'APPLY_DEBUFF',
+  'MODIFY_STAT',
+  'TEAM_AURA',
 ]);
 
 const ALLOWED_MONSTER_STATUS_IDS: ReadonlySet<StatusId> = new Set<StatusId>([

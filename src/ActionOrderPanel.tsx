@@ -161,19 +161,56 @@ const ActionOrderCard = memo(function ActionOrderCard({
       {/* Thin persistent side indicator (#60B5E5 Player / #EF4444 Enemy) */}
       <span className="action-order-side-bar" aria-hidden="true" />
 
-      {/* Non-Chibi Full Art face crop (or neutral dark Villain Rider silhouette) */}
+      {/* Non-Chibi Full Art face crop, dedicated monster portrait, or controlled Pose 1 monster sheet crop */}
       <div className="action-order-portrait-wrap">
         {entry.portraitAsset && !imgFailed ? (
-          <img
-            src={entry.portraitAsset}
-            alt=""
-            draggable={false}
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="action-order-portrait-img"
-            style={portraitStyle}
-          />
+          entry.portraitRef?.sheetCrop ? (
+            (() => {
+              const sc = entry.portraitRef.sheetCrop;
+              const idx = Math.max(1, Math.min(sc.columns * sc.rows, sc.frameIndex)) - 1;
+              const col = idx % sc.columns;
+              const row = Math.floor(idx / sc.columns);
+              const focusX = entry.portraitRef.cropX ?? 50;
+              const focusY = entry.portraitRef.cropY ?? 36;
+              const zoom = entry.portraitRef.cropScale ?? 2.0;
+              const cellW = Math.round(metrics.height * zoom);
+              const offsetX = Math.round(metrics.width * 0.5 - (focusX / 100) * cellW);
+              const offsetY = Math.round(metrics.height * 0.52 - (focusY / 100) * cellW);
+              return (
+                <div
+                  className="pointer-events-none relative h-full w-full overflow-hidden bg-[#0E1117]"
+                  data-portrait-source="sheet_crop"
+                  data-portrait-frame={sc.frameIndex}
+                >
+                  <img
+                    src={entry.portraitAsset}
+                    alt=""
+                    draggable={false}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgFailed(true)}
+                    className="pixel-art pointer-events-none absolute top-0 left-0 max-w-none select-none"
+                    style={{
+                      width: `${cellW * sc.columns}px`,
+                      height: `${cellW * sc.rows}px`,
+                      transform: `translate3d(${offsetX - col * cellW}px, ${offsetY - row * cellW}px, 0)`,
+                    }}
+                  />
+                </div>
+              );
+            })()
+          ) : (
+            <img
+              src={entry.portraitAsset}
+              alt=""
+              draggable={false}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="action-order-portrait-img pixel-art"
+              style={portraitStyle}
+            />
+          )
         ) : (
           <EnemyPortraitSilhouette accentColor={entry.accentColor} />
         )}

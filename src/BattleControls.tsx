@@ -229,35 +229,25 @@ export const AutoBattleControl = memo(function AutoBattleControl({
 export interface BattleSpeedControlProps {
   speed: BattleSpeedMode;
   onToggle: () => void;
-  /** R9: True when Quick cinematic profile is selected (shows 1.25× limiter note for ×2). */
+  /** Retained optional prop; battle speed (×1 / ×2) is independent of Quick Mode. */
   quickModeActive?: boolean;
 }
 
 export const BattleSpeedControl = memo(function BattleSpeedControl({
   speed,
   onToggle,
-  quickModeActive = false,
 }: BattleSpeedControlProps) {
-  const isLimited = quickModeActive && speed === 2;
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-label={
-        isLimited
-          ? 'Battle speed x2 (Quick Mode 1.25x cinematic limiter)'
-          : `Battle speed x${speed}`
-      }
-      title={
-        quickModeActive
-          ? 'Battle speed (×1 / ×2). Quick Mode caps ×2 cinematics at 1.25× to preserve readability.'
-          : 'Toggle simulation speed (×1 / ×2)'
-      }
-      data-speed-limited={isLimited ? 'true' : 'false'}
+      aria-label={`Battle speed x${speed}`}
+      title="Toggle battle speed (×1 / ×2). Independent of Quick Mode."
+      data-speed-limited="false"
       className={`battle-util-btn battle-speed-btn ${speed === 2 ? 'battle-util-btn-active' : ''}`}
     >
       <span className="font-pixel battle-util-label tabular-nums">
-        {isLimited ? '×2·1.25' : `×${speed}`}
+        ×{speed}
       </span>
     </button>
   );
@@ -278,11 +268,11 @@ export const PlaybackModeControl = memo(function PlaybackModeControl({
       type="button"
       onClick={onToggle}
       aria-pressed={isQuick}
-      aria-label={`Animation playback ${isQuick ? 'Quick' : 'Normal'} mode`}
+      aria-label={`Ultimate cinematic ${isQuick ? 'Quick' : 'Normal'} mode`}
       title={
         isQuick
-          ? 'Quick Mode active: condensed cinematics with 1.25× speed limiter when ×2 is enabled.'
-          : 'Normal Mode active: full cinematic sequences at ×1 or ×2.'
+          ? 'Quick Mode active: short Ultimate cinematic only. Non-Ultimate animations and battle speed are unaffected.'
+          : 'Normal Mode active: full Ultimate cinematic sequences.'
       }
       data-playback-mode={mode}
       className={`battle-util-btn ${isQuick ? 'battle-util-btn-active' : ''}`}
@@ -1695,9 +1685,9 @@ export const BattleBossHPBar = memo(function BattleBossHPBar({
       className="pointer-events-none fixed top-12 left-1/2 z-30 w-[min(92vw,420px)] -translate-x-1/2"
       data-boss-hud="true"
     >
-      <div className="flex items-center gap-2 rounded border border-[#D97706]/85 bg-[#0D0B0A]/92 px-3 py-1.5 shadow-[0_6px_22px_rgba(0,0,0,0.65)] backdrop-blur-sm">
+      <div className="flex items-center gap-2 border-2 border-[#C9A353] bg-[#12151B]/95 px-3 py-1.5 shadow-[inset_0_0_0_1px_#303641,0_4px_0_#08090D]">
         {showPortrait && portraitAsset && (
-          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-sm border border-[#F59E0B]/70 bg-[#1A1210]">
+          <div className="h-10 w-10 shrink-0 overflow-hidden border-2 border-[#C9A353] bg-[#0C0E12]">
             <img
               src={portraitAsset}
               alt={name}
@@ -1712,62 +1702,62 @@ export const BattleBossHPBar = memo(function BattleBossHPBar({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 rounded border border-[#F59E0B]/90 bg-[#3E1C0C] px-1.5 py-0.5 font-mono text-[9px] font-black tracking-[0.16em] text-[#FCD34D] uppercase">
+              <span className="shrink-0 border border-[#C9A353] bg-[#8F3138] px-1.5 py-0.5 font-pixel text-[7px] text-[#F3E6C9]">
                 BOSS
               </span>
-              <span className="truncate font-mono text-xs font-black tracking-wide text-[#F9EFE0]">
+              <span className="truncate font-pixel text-[9px] text-[#F3E6C9]">
                 {name}
               </span>
               {showPhase && (
-                <span className="shrink-0 rounded border border-[#C89B3C]/60 bg-[#231B0E] px-1 py-0.5 font-mono text-[9px] font-bold text-[#F3D27A]">
+                <span className="shrink-0 border border-[#C9A353]/80 bg-[#231B0E] px-1 py-0.5 font-pixel text-[7px] text-[#C9A353] tabular-nums">
                   P{phaseCurrent}/{phaseTotal}
                 </span>
               )}
             </div>
-            <span className="shrink-0 font-mono text-[10px] font-bold text-[#F6E4C5] tabular-nums">
+            <span className="shrink-0 font-mono text-[10px] font-bold text-[#F3E6C9] tabular-nums">
               {safeCurrent.toLocaleString()} / {safeMax.toLocaleString()}
               {shieldAmount > 0 ? ` (+${Math.round(shieldAmount)})` : ''}
             </span>
           </div>
 
           {title && (
-            <div className="mt-0.5 truncate font-mono text-[9px] tracking-wider text-[#B89D7A] uppercase">
+            <div className="mt-0.5 truncate text-[9px] tracking-wider text-[#C9A353]">
               {title}
             </div>
           )}
 
-          <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-sm border border-[#4A2E1A] bg-[#1D120F]">
-          <div
-            className="h-full bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#F59E0B] transition-[width] duration-150 ease-out"
-            style={{ width: `${hpPct}%` }}
-          />
-          {shieldAmount > 0 && (
+          <div className="relative mt-1 h-2.5 w-full overflow-hidden border border-[#303641] bg-[#0C0E12]">
             <div
-              className="absolute inset-y-0 right-0 bg-[#93C5FD]/55"
-              style={{ width: `${shieldPct}%` }}
+              className="h-full bg-[#8F3138] transition-[width] duration-150 ease-out"
+              style={{ width: `${hpPct}%`, boxShadow: 'inset 0 2px 0 rgba(243,230,201,0.22)' }}
             />
-          )}
-        </div>
-
-        {statuses.length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {statuses.slice(0, 6).map((st, idx) => (
-              <span
-                key={st.instanceId ?? `${st.statusId}_${idx}`}
-                className={`rounded border px-1 py-0.2 font-mono text-[8px] font-bold uppercase ${
-                  st.category === 'DEBUFF' || st.category === 'CONTROL'
-                    ? 'border-[#B91C1C]/70 bg-[#2E1111] text-[#FCA5A5]'
-                    : st.category === 'SHIELD'
-                      ? 'border-[#60A5FA]/70 bg-[#112033] text-[#BFDBFE]'
-                      : 'border-[#34D399]/70 bg-[#0F2A20] text-[#A7F3D0]'
-                }`}
-              >
-                {st.displayName ?? st.statusId}
-                {st.stacks && st.stacks > 1 ? ` ×${st.stacks}` : ''}
-              </span>
-            ))}
+            {shieldAmount > 0 && (
+              <div
+                className="absolute inset-y-0 right-0 bg-[#69B9EF]/65"
+                style={{ width: `${shieldPct}%` }}
+              />
+            )}
           </div>
-        )}
+
+          {statuses.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {statuses.slice(0, 6).map((st, idx) => (
+                <span
+                  key={st.instanceId ?? `${st.statusId}_${idx}`}
+                  className={`border px-1 py-0.5 font-pixel text-[7px] ${
+                    st.category === 'DEBUFF' || st.category === 'CONTROL'
+                      ? 'border-[#8F3138] bg-[#281316] text-[#F2B1B5]'
+                      : st.category === 'SHIELD'
+                        ? 'border-[#69B9EF] bg-[#112033] text-[#CFE7FA]'
+                        : 'border-[#35B966] bg-[#10261A] text-[#7BE3A1]'
+                  }`}
+                >
+                  {st.displayName ?? st.statusId}
+                  {st.stacks && st.stacks > 1 ? ` ×${st.stacks}` : ''}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1785,16 +1775,16 @@ export const BattleWaveTransitionBanner = memo(function BattleWaveTransitionBann
 }: BattleWaveTransitionBannerProps) {
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#06070A]/35"
+      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#0C0E12]/45"
       data-wave-transition="true"
     >
-      <div className="flex min-w-[260px] flex-col items-center gap-1 rounded-md border border-[#C89B3C]/90 bg-gradient-to-b from-[#171921]/95 to-[#0D0F14]/95 px-7 py-4 text-center shadow-[0_12px_40px_rgba(0,0,0,0.75)]">
+      <div className="prh-pixel-panel-gold flex min-w-[260px] flex-col items-center gap-1.5 px-7 py-4 text-center">
         {completedLabel && (
-          <span className="font-mono text-[10px] font-black tracking-[0.2em] text-[#6EE7A8] uppercase">
+          <span className="font-pixel text-[8px] tracking-widest text-[#7BE3A1]">
             {completedLabel}
           </span>
         )}
-        <span className="font-mono text-lg font-black tracking-[0.16em] text-[#F7DC8C] uppercase sm:text-xl">
+        <span className="font-pixel text-sm tracking-widest text-[#C9A353] sm:text-base">
           {nextLabel ?? 'NEXT WAVE'}
         </span>
       </div>

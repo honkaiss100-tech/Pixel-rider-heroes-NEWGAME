@@ -290,6 +290,8 @@ export interface SkillEffectDefinition {
   /** Percentage points 0..100 (e.g., 60 = 60% base application chance) */
   readonly activationProbability?: number | null;
   readonly durationSeconds?: number | null;
+  /** Duration in owner/target completed actions (uses existing ACTIONS duration mode). */
+  readonly durationActions?: number | null;
   readonly durationLabel?: string | null;
   readonly stackLimit?: number | null;
   /** Number of status stacks applied in a single application attempt (e.g. Kiva Active = 2). */

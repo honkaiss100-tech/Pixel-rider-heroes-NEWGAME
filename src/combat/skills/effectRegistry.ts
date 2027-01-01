@@ -361,8 +361,12 @@ function classifySingleEffect(
         reasons.push(`${prefix}: unknown statusEffectId "${String(effect.statusEffectId ?? '')}" for APPLY_BUFF.`);
       }
       const dur = effect.durationSeconds ?? def?.duration ?? null;
-      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
-        reasons.push(`${prefix}: missing positive durationSeconds for APPLY_BUFF (${normalizedId}).`);
+      const durActions = effect.durationActions ?? null;
+      const hasValidDuration =
+        (dur !== null && typeof dur === 'number' && Number.isFinite(dur) && dur > 0) ||
+        (durActions !== null && typeof durActions === 'number' && Number.isFinite(durActions) && durActions > 0);
+      if (!hasValidDuration) {
+        reasons.push(`${prefix}: missing positive durationSeconds or durationActions for APPLY_BUFF (${normalizedId}).`);
       }
       if (
         effect.activationProbability !== undefined &&
@@ -386,8 +390,12 @@ function classifySingleEffect(
         reasons.push(`${prefix}: MODIFY_STAT requires modifierCategory or statusEffectId.`);
       }
       const dur = effect.durationSeconds ?? null;
-      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
-        reasons.push(`${prefix}: missing positive durationSeconds for MODIFY_STAT.`);
+      const durActions = effect.durationActions ?? null;
+      const hasValidDuration =
+        (dur !== null && typeof dur === 'number' && Number.isFinite(dur) && dur > 0) ||
+        (durActions !== null && typeof durActions === 'number' && Number.isFinite(durActions) && durActions > 0);
+      if (!hasValidDuration) {
+        reasons.push(`${prefix}: missing positive durationSeconds or durationActions for MODIFY_STAT.`);
       }
       const hasVal =
         typeof effect.flatValue === 'number' ||
@@ -432,8 +440,12 @@ function classifySingleEffect(
         );
       }
       const dur = effect.durationSeconds ?? def?.duration ?? null;
-      if (dur === null || typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
-        reasons.push(`${prefix}: missing positive durationSeconds for APPLY_DEBUFF (${normalizedId}).`);
+      const durActions = effect.durationActions ?? null;
+      const hasValidDuration =
+        (dur !== null && typeof dur === 'number' && Number.isFinite(dur) && dur > 0) ||
+        (durActions !== null && typeof durActions === 'number' && Number.isFinite(durActions) && durActions > 0);
+      if (!hasValidDuration) {
+        reasons.push(`${prefix}: missing positive durationSeconds or durationActions for APPLY_DEBUFF (${normalizedId}).`);
       }
       return;
     }
@@ -675,6 +687,7 @@ const ALLOWED_EFFECT_NUMERIC_OVERLAY_KEYS = new Set<string>([
   'defIgnorePercent',
   'activationProbability',
   'durationSeconds',
+  'durationActions',
   'stackLimit',
   'healingBonusPoints',
   'damageDealtBonusPoints',
@@ -1076,6 +1089,10 @@ function executeStatusStepHandler(
     actionId: ctx.actionId,
     sourceEffectKey,
     effect,
+    durationActionsOverride:
+      typeof effect.durationActions === 'number' && effect.durationActions > 0
+        ? effect.durationActions
+        : undefined,
     randomSource: ctx.randomSource,
   });
   return {

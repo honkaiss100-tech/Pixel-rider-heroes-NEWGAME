@@ -1595,6 +1595,8 @@ export function settleAuthorizedBattleResult(
   if (
     !Number.isSafeInteger(table.goldReward) ||
     table.goldReward < 0 ||
+    (table.firstClearGoldReward !== undefined &&
+      (!Number.isSafeInteger(table.firstClearGoldReward) || table.firstClearGoldReward < 0)) ||
     !Number.isSafeInteger(table.characterExpReward) ||
     table.characterExpReward < 0
   ) {
@@ -1667,7 +1669,11 @@ export function settleAuthorizedBattleResult(
   }
 
   // Apply Gold & explicitly defined items
-  const goldGranted = grantTableRewards ? table.goldReward : 0;
+  const goldGranted = grantTableRewards
+    ? isFirstClear
+      ? (table.firstClearGoldReward ?? table.goldReward)
+      : table.goldReward
+    : 0;
   const itemsGranted: BattleItemGrantRecord[] = [];
   if (grantTableRewards && table.items.length > 0) {
     const nextItems = { ...nextInventory.items };

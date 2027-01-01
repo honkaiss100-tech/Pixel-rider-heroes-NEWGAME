@@ -867,7 +867,48 @@ export function syncTeamAurasAndContinuousPassives(
     const runtime = getOrCreateRuntimeState(next, sub.subscriptionId);
     let anyChanged = false;
 
+    const isSharedUniqueAura = sub.isTeamAura && sub.skillId === 'monster_moth_moonlit_aura';
+
     for (const target of targetPool) {
+      if (isSharedUniqueAura) {
+        const sourceEffectKey = `passive_aura_shared:${sub.ownerSide}:${sub.skillId}:${target.battleUnitId}`;
+        const activeOtherSub = subs.find((otherSub) => {
+          if (otherSub.ownerSide !== sub.ownerSide || otherSub.skillId !== sub.skillId) {
+            return false;
+          }
+          if (otherSub.ownerBattleUnitId === target.battleUnitId) {
+            return false;
+          }
+          const otherOwner = getCombatUnitById(next, otherSub.ownerBattleUnitId);
+          return Boolean(otherOwner && isUnitAlive(otherOwner));
+        });
+        const shouldHaveShared = isUnitAlive(target) && Boolean(activeOtherSub);
+        if (shouldHaveShared && activeOtherSub) {
+          const res = upsertPassiveModifierStatus(next, target.battleUnitId, {
+            sourceEffectKey,
+            statusId: `AURA_${sub.skillId.toUpperCase()}`,
+            displayName: sub.skillName,
+            description: passiveDef.description,
+            sourceBattleUnitId: activeOtherSub.ownerBattleUnitId,
+            sourceSkillId: sub.skillId,
+            category: 'BUFF',
+            modifierStat: spec.stat,
+            modifierUnit: spec.unit,
+            magnitude: spec.value,
+            stacks: 1,
+            maxStacks: 1,
+            sourceKind: 'passive_aura',
+          });
+          next = res.session;
+          if (res.changed) anyChanged = true;
+        } else {
+          const rem = removePassiveModifierStatus(next, target.battleUnitId, sourceEffectKey);
+          next = rem.session;
+          if (rem.removed) anyChanged = true;
+        }
+        continue;
+      }
+
       const sourceEffectKey = `passive_aura:${sub.subscriptionId}:${target.battleUnitId}`;
       const shouldHave =
         sourceAlive &&
@@ -1083,6 +1124,92 @@ export function initializeBattlePassives(
     depth: 0,
     emittedCollector: options?.emittedCollector,
   }).session;
+
+  for (const unit of getAllCombatUnits(next)) {
+    if (!isUnitAlive(unit)) continue;
+    next = evaluateHpThresholdPassivesForUnit(
+      next,
+      unit.battleUnitId,
+      `battle_start_hp:${next.sessionId}:${unit.battleUnitId}`,
+      `battle_start:${next.sessionId}`,
+      options?.emittedCollector
+    );
+  }
+
+  return next;
+}
+
+/**
+ * Registers passive subscriptions for newly spawned units (e.g. Wave 2+ enemies),
+ * syncs continuous/team auras, and evaluates their initial HP-threshold passives.
+ * Idempotent by `subscriptionId`.
+ */
+export function registerPassiveSubscriptionsForUnits(
+  session: CombatSession,
+  units: readonly CombatUnit[],
+  options?: { readonly emitEvents?: boolean; readonly emittedCollector?: CombatEventRecord[] }
+): CombatSession {
+  if (isTerminalOrDisposed(session) || units.length === 0) {
+    return session;
+  }
+
+  const existingSubs = session.passiveSubscriptions ?? [];
+  const existingSubIds = new Set(existingSubs.map((s) => s.subscriptionId));
+  const nextSubs = [...existingSubs];
+  const nextStates: Record<string, PassiveRuntimeState> = { ...(session.passiveStates ?? {}) };
+  let addedAny = false;
+  const addedUnitIds: string[] = [];
+
+  for (const unit of units) {
+    const sub = buildSubscriptionFromUnit(unit);
+    if (!sub || existingSubIds.has(sub.subscriptionId)) continue;
+    existingSubIds.add(sub.subscriptionId);
+    nextSubs.push(sub);
+    nextStates[sub.subscriptionId] = {
+      subscriptionId: sub.subscriptionId,
+      activationCount: 0,
+      lastActivatedAtMs: null,
+      cooldownUntilMs: null,
+      nextPeriodicAtMs:
+        sub.periodicIntervalMs !== null
+          ? session.simulationTimeMs + sub.periodicIntervalMs
+          : null,
+      conditionActive: false,
+      thresholdCrossedOnce: false,
+      consumedExecutionIds: [],
+      stackCount: 0,
+    };
+    addedAny = true;
+    addedUnitIds.push(unit.battleUnitId);
+  }
+
+  let next: CombatSession = session;
+  if (addedAny) {
+    nextSubs.sort((a, b) => a.priority - b.priority || a.subscriptionId.localeCompare(b.subscriptionId));
+    next = {
+      ...next,
+      passiveSubscriptions: nextSubs,
+      passiveStates: nextStates,
+    };
+  }
+
+  next = syncTeamAurasAndContinuousPassives(next, {
+    emitAuraEvents: options?.emitEvents ?? false,
+    emittedCollector: options?.emittedCollector,
+  });
+
+  const waveTag = `wave_${next.waveCurrent ?? 1}`;
+  for (const unitId of addedUnitIds) {
+    const unit = getCombatUnitById(next, unitId);
+    if (!unit || !isUnitAlive(unit)) continue;
+    next = evaluateHpThresholdPassivesForUnit(
+      next,
+      unitId,
+      `wave_start_hp:${next.sessionId}:${waveTag}:${unitId}`,
+      `wave_start:${next.sessionId}:${waveTag}`,
+      options?.emittedCollector
+    );
+  }
 
   return next;
 }
@@ -1818,6 +1945,80 @@ function evaluateSingleSubscription(
     return { session: next, committed: true };
   }
 
+  // --- Monster Passives (Balance V1.0 — Phase 05.9-E) ---
+
+  // Ancient Grunt — Primal Instinct: ATK +12% while HP <= 35% (non-stacking conditional)
+  if (sub.skillId === 'monster_grunt_primal_instinct') {
+    return evaluateMonsterHpThresholdModifier(next, sub, owner, runtime, ctx, {
+      keySuffix: 'atk_up',
+      statusId: 'ATK_UP',
+      modifierStat: 'ATK',
+      magnitude: firstEff.flatValue ?? 12,
+      conditionLabel: 'HP <= 35%',
+      isSatisfied: (hpRatio) => hpRatio <= 0.35 + 1e-9,
+    });
+  }
+
+  // Mantis Stalker — Predator Instinct: SPD +10% while HP > 70% (non-stacking conditional)
+  if (sub.skillId === 'monster_mantis_predator_instinct') {
+    return evaluateMonsterHpThresholdModifier(next, sub, owner, runtime, ctx, {
+      keySuffix: 'spd_up',
+      statusId: 'SPD_UP',
+      modifierStat: 'SPD',
+      magnitude: firstEff.flatValue ?? 10,
+      conditionLabel: 'HP > 70%',
+      isSatisfied: (hpRatio) => hpRatio > 0.70 + 1e-9,
+    });
+  }
+
+  // Spider Boss — Ancient Predator: ATK +12% while HP <= 45% (non-stacking conditional)
+  if (sub.skillId === 'monster_spider_ancient_predator') {
+    return evaluateMonsterHpThresholdModifier(next, sub, owner, runtime, ctx, {
+      keySuffix: 'atk_up',
+      statusId: 'ATK_UP',
+      modifierStat: 'ATK',
+      magnitude: firstEff.flatValue ?? 12,
+      conditionLabel: 'HP <= 45%',
+      isSatisfied: (hpRatio) => hpRatio <= 0.45 + 1e-9,
+    });
+  }
+
+  // Bat Monster — Night Hunter: after successfully using Active Skill, SPD +8% for 2 owner actions (refresh without stacking)
+  if (sub.skillId === 'monster_bat_night_hunter') {
+    if (ctx.skillSlot !== 'activeSkill') {
+      return { session, committed: false };
+    }
+    const res = applyStatusEffect(next, {
+      casterBattleUnitId: owner.battleUnitId,
+      targetBattleUnitId: owner.battleUnitId,
+      sourceEffectKey: `passive:${sub.subscriptionId}:spd_up:${ctx.eventId}`,
+      skillId: sub.skillId,
+      actionId: ctx.rootActionId,
+      statusIdOverride: 'SPD_UP',
+      magnitudeOverride: firstEff.flatValue ?? 8,
+      stackCountOverride: 1,
+      maxStacksOverride: 1,
+      durationModeOverride: 'ACTIONS',
+      durationActionsOverride: firstEff.durationActions ?? 2,
+      stackingRuleOverride: 'UNIQUE',
+      refreshRuleOverride: 'REFRESH_DURATION',
+      forceGuaranteed: true,
+      bypassResistance: true,
+      emittedEvents: ctx.emittedCollector,
+    });
+    if (res.outcome !== 'applied' && res.outcome !== 'refreshed') {
+      return { session, committed: false };
+    }
+    next = commitActivation(
+      res.session,
+      sub,
+      runtime,
+      ctx,
+      `${owner.displayName}: ${sub.skillName} (+${firstEff.flatValue ?? 8}% SPD, 2 actions)`
+    );
+    return { session: next, committed: true };
+  }
+
   // 12. Generic Counterattack Subscription (schema-driven, scheduled through Action Scheduler)
   if (sub.category === 'COUNTERATTACK') {
     if (!ctx.actorBattleUnitId || ctx.actorBattleUnitId === owner.battleUnitId) {
@@ -1882,6 +2083,87 @@ function evaluateSingleSubscription(
   }
 
   return { session, committed: false };
+}
+
+function evaluateMonsterHpThresholdModifier(
+  session: CombatSession,
+  sub: PassiveSubscription,
+  owner: CombatUnit,
+  runtime: PassiveRuntimeState,
+  ctx: PassiveDispatchContext,
+  config: {
+    readonly keySuffix: string;
+    readonly statusId: string;
+    readonly modifierStat: 'ATK' | 'SPD';
+    readonly magnitude: number;
+    readonly conditionLabel: string;
+    readonly isSatisfied: (hpRatio: number) => boolean;
+  }
+): { readonly session: CombatSession; readonly committed: boolean } {
+  const maxHp = getUnitMaxHp(owner);
+  if (maxHp <= 0 || !isUnitAlive(owner)) return { session, committed: false };
+
+  const hpRatio = owner.currentHp / maxHp;
+  const satisfied = config.isSatisfied(hpRatio);
+  const sourceEffectKey = `passive_cond:${sub.subscriptionId}:${config.keySuffix}`;
+  let next = session;
+  let committed = false;
+
+  if (satisfied && !runtime.conditionActive) {
+    const res = upsertPassiveModifierStatus(next, owner.battleUnitId, {
+      sourceEffectKey,
+      statusId: config.statusId,
+      displayName: sub.skillName,
+      description: `While ${config.conditionLabel}: +${config.magnitude}% ${config.modifierStat}`,
+      sourceBattleUnitId: owner.battleUnitId,
+      sourceSkillId: sub.skillId,
+      category: 'BUFF',
+      modifierStat: config.modifierStat,
+      modifierUnit: 'PERCENT_POINTS',
+      magnitude: config.magnitude,
+      stacks: 1,
+      maxStacks: 1,
+      sourceKind: 'passive_continuous',
+    });
+    next = res.session;
+    committed = res.changed;
+    next = setRuntimeState(next, sub.subscriptionId, {
+      ...runtime,
+      conditionActive: true,
+      activationCount: runtime.activationCount + (res.changed ? 1 : 0),
+      lastActivatedAtMs: res.changed ? next.simulationTimeMs : runtime.lastActivatedAtMs,
+    });
+    if (res.changed) {
+      next = appendPassiveEvent(
+        next,
+        'CONDITIONAL_EFFECT_APPLIED',
+        {
+          actorBattleUnitId: owner.battleUnitId,
+          targetBattleUnitId: owner.battleUnitId,
+          skillId: sub.skillId,
+          message: `${owner.displayName}: ${sub.skillName} (+${config.magnitude}% ${config.modifierStat} while ${config.conditionLabel})`,
+          payload: {
+            skillName: sub.skillName,
+            condition: config.conditionLabel,
+            stat: config.modifierStat,
+            value: config.magnitude,
+            active: true,
+          },
+        },
+        ctx.emittedCollector
+      ).session;
+    }
+  } else if (!satisfied && runtime.conditionActive) {
+    const remRes = removePassiveModifierStatus(next, owner.battleUnitId, sourceEffectKey);
+    next = remRes.session;
+    committed = remRes.removed;
+    next = setRuntimeState(next, sub.subscriptionId, {
+      ...runtime,
+      conditionActive: false,
+    });
+  }
+
+  return { session: next, committed };
 }
 
 function evaluateAgitoHpThreshold(

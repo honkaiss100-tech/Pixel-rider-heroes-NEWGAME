@@ -4,11 +4,15 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Phase 05.6 Premium Adventure Campaign Screen
+ * PIXEL RIDER HEROES — S Quality Adventure UI Rebirth
  *
- * Dark Premium Pixel RPG chapter/stage selector reusing the Burning Church
- * backdrop, authoritative `clearedStageIds` progression, honest reward status,
- * wave counts, Boss indicator, and locked difficulty rail.
+ * Original illustration-driven retro pixel-art campaign & stage selector:
+ * - Obsidian #12151B · Steel #303641 · Ancient Gold #C9A353 · Crimson #8F3138 · Ivory #F3E6C9
+ * - Two-region always-landscape expedition board (568×320 → 2560×1080)
+ * - Uses existing authorized Burning Church backdrops with distinct temporary per-stage crops
+ * - Uses shared monster asset registry (resolveMonsterAssetEntry) for real wave encounter portraits
+ *   (dedicated PNG portraits for Bat Monster & Spider Boss; controlled Pose 1 crops for regular monsters)
+ * - Uses existing ProgressionItemIcon for authoritative Gold/EXP rewards
  */
 
 import { useMemo, useState } from 'react';
@@ -20,7 +24,6 @@ import {
   Shield,
   Skull,
   Swords,
-  Users,
 } from 'lucide-react';
 import {
   CAMPAIGN_CHAPTERS,
@@ -32,10 +35,19 @@ import {
   getStageRewardTable,
   isStageEnterable,
 } from '../battleData';
-import type { CampaignDifficultyId, CampaignStageDefinition } from '../battleData';
+import type {
+  CampaignDifficultyId,
+  CampaignStageDefinition,
+} from '../battleData';
+import type { EnemyEncounterDefinition } from '../combatState';
 import { LanguageToggle, useLanguage } from '../i18n';
+import { GOLD_ITEM_ID } from '../progression/itemDatabase';
 import type { PlayerInventoryState } from '../progression/itemDatabase';
+import { ProgressionItemIcon } from '../ProgressionItemIcon';
+import { resolveMonsterAssetEntry } from '../monsterDatabase';
+import type { MonsterAssetRegistryEntry } from '../monsterDatabase';
 import { MODE_UI_TEXT } from './modeI18n';
+import burningChurchAltBg from '../assets/images/kuuga_burning_church_bg_1798126402455.jpg';
 
 export interface AdventureScreenProps {
   inventory: PlayerInventoryState;
@@ -46,6 +58,189 @@ export interface AdventureScreenProps {
 }
 
 const DIFFICULTY_ORDER: readonly CampaignDifficultyId[] = ['NORMAL', 'HARD', 'HELL'];
+
+/**
+ * Temporary per-stage visual crop presets derived solely from the two authorized
+ * Chapter 01 Burning Church artworks until dedicated per-stage illustrations exist.
+ */
+interface StageArtCropPreset {
+  readonly useAltArt?: boolean;
+  readonly position: string;
+  readonly scale: number;
+  readonly tintClass: string;
+}
+
+const STAGE_ART_CROPS: Readonly<Record<string, StageArtCropPreset>> = Object.freeze({
+  '1-1': { position: '18% 62%', scale: 1.25, tintClass: 'bg-[#12151B]/22' },
+  '1-2': { position: '38% 58%', scale: 1.32, tintClass: 'bg-[#1B1618]/24' },
+  '1-3': { position: '62% 55%', scale: 1.28, tintClass: 'bg-[#161922]/24' },
+  '1-4': { position: '80% 48%', scale: 1.35, tintClass: 'bg-[#21151B]/26' },
+  '1-5': { useAltArt: true, position: '50% 42%', scale: 1.18, tintClass: 'bg-[#2A1018]/30' },
+  '1-6': { position: '28% 36%', scale: 1.38, tintClass: 'bg-[#18141A]/24' },
+  '1-7': { position: '74% 66%', scale: 1.32, tintClass: 'bg-[#1C1616]/26' },
+  '1-8': { position: '52% 28%', scale: 1.42, tintClass: 'bg-[#201319]/28' },
+  '1-9': { position: '48% 52%', scale: 1.24, tintClass: 'bg-[#2A1216]/32' },
+  '1-10': { useAltArt: true, position: '50% 24%', scale: 1.26, tintClass: 'bg-[#2D0F16]/34' },
+});
+
+function resolveStageArtCrop(stage: CampaignStageDefinition): StageArtCropPreset & { src: string } {
+  const shortCode = stage.stageCode.replace('STAGE ', '').trim();
+  const preset = STAGE_ART_CROPS[shortCode] ?? {
+    position: '50% 50%',
+    scale: 1.15,
+    tintClass: 'bg-[#12151B]/25',
+  };
+  return {
+    ...preset,
+    src: preset.useAltArt ? burningChurchAltBg : stage.backgroundAsset,
+  };
+}
+
+interface GroupedMonsterEntry {
+  readonly key: string;
+  readonly displayName: string;
+  readonly count: number;
+  readonly registry: MonsterAssetRegistryEntry | null;
+}
+
+/** Groups duplicate monster archetypes within a single wave preserving order & exact quantities. */
+function groupWaveEnemies(enemies: readonly EnemyEncounterDefinition[]): GroupedMonsterEntry[] {
+  const map = new Map<string, GroupedMonsterEntry>();
+  for (const spawn of enemies) {
+    const registry = resolveMonsterAssetEntry(spawn.enemyId, spawn.battleSpriteAsset ?? null);
+    const key = registry?.archetypeId ?? spawn.displayName.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      map.set(key, { ...existing, count: existing.count + 1 });
+    } else {
+      map.set(key, {
+        key,
+        displayName: registry?.displayName ?? spawn.displayName,
+        count: 1,
+        registry,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Renders an approved monster portrait from the shared registry.
+ * Uses standalone portrait PNGs for Bat Monster & Spider Boss, and controlled
+ * Pose 1 single-frame upper-body crops for the 4 regular monster sprite sheets.
+ * Never displays the entire 4×4 sheet and never renders dummy silhouettes.
+ */
+function MonsterEncounterPortrait({
+  registry,
+  displayName,
+  sizeClass,
+  featured = false,
+}: {
+  registry: MonsterAssetRegistryEntry | null;
+  displayName: string;
+  sizeClass: string;
+  featured?: boolean;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const dedicatedPortrait = registry?.portraitAsset ?? null;
+  const sheetSrc = registry?.spriteSheetAsset ?? null;
+  const src = dedicatedPortrait ?? sheetSrc;
+
+  if (!src || failedSrc === src) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center border border-[#303641] bg-[#0C0E12] text-[#9AA1AD] ${sizeClass}`}
+        aria-label={displayName}
+      >
+        <Skull className="h-4 w-4" />
+      </div>
+    );
+  }
+
+  // Standalone approved portrait (Bat Monster & Spider Boss)
+  if (dedicatedPortrait) {
+    return (
+      <img
+        src={dedicatedPortrait}
+        alt={displayName}
+        draggable={false}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedSrc(dedicatedPortrait)}
+        data-monster-portrait-source="dedicated"
+        data-monster-archetype={registry?.archetypeId}
+        className={`pixel-art block shrink-0 select-none ${
+          featured ? 'object-contain object-bottom' : 'object-cover object-top'
+        } ${sizeClass}`}
+      />
+    );
+  }
+
+  // Controlled single-frame Pose 1 crop from 4×4 RGBA master sheet
+  const crop = registry?.portraitCrop ?? {
+    columns: 4,
+    rows: 4,
+    frameIndex: 1,
+    cropX: 50,
+    cropY: 36,
+    cropScale: 2.0,
+  };
+  const zeroIdx = Math.max(0, crop.frameIndex - 1);
+  const col = zeroIdx % crop.columns;
+  const row = Math.floor(zeroIdx / crop.columns);
+
+  return (
+    <div
+      className={`relative shrink-0 overflow-hidden select-none ${sizeClass}`}
+      data-monster-portrait-source="sheet_crop"
+      data-monster-archetype={registry?.archetypeId}
+      data-portrait-frame={crop.frameIndex}
+      aria-label={displayName}
+    >
+      <div
+        className="h-full w-full"
+        style={{
+          transformOrigin: `${crop.cropX}% ${crop.cropY}%`,
+          transform: featured ? `scale(1.25)` : `scale(${crop.cropScale})`,
+        }}
+      >
+        <img
+          src={src}
+          alt={displayName}
+          draggable={false}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(src)}
+          className="pixel-art block max-w-none select-none"
+          style={{
+            width: `${crop.columns * 100}%`,
+            height: `${crop.rows * 100}%`,
+            transform: `translate3d(-${(col / crop.columns) * 100}%, -${(row / crop.rows) * 100}%, 0)`,
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Resolves the featured monster to spotlight inside the illustrated card/diorama. */
+function resolveFeaturedStageMonster(stage: CampaignStageDefinition): GroupedMonsterEntry | null {
+  const bossWave = stage.waves.find((w) => w.isBossWave);
+  if (bossWave && bossWave.enemies.length > 0) {
+    const grouped = groupWaveEnemies(bossWave.enemies);
+    const bossMatch = grouped.find(
+      (g) => g.registry?.roleId === 'CHAPTER_BOSS' || g.registry?.roleId === 'MINI_BOSS'
+    );
+    return bossMatch ?? grouped[0] ?? null;
+  }
+  const lastWave = stage.waves[stage.waves.length - 1];
+  if (lastWave && lastWave.enemies.length > 0) {
+    const grouped = groupWaveEnemies(lastWave.enemies);
+    return grouped[grouped.length - 1] ?? grouped[0] ?? null;
+  }
+  return null;
+}
 
 export default function AdventureScreen({
   inventory,
@@ -87,6 +282,11 @@ export default function AdventureScreen({
     [activeChapter, clearedStageIds]
   );
 
+  const totalChapterWaves = useMemo(
+    () => chapterStages.reduce((sum, s) => sum + s.waves.length, 0),
+    [chapterStages]
+  );
+
   const [selectedStageId, setSelectedStageId] = useState<string>(() => {
     if (initialStageId && getCampaignStageById(initialStageId)) {
       return initialStageId;
@@ -117,6 +317,11 @@ export default function AdventureScreen({
   const selectedRewardTable = selectedStage
     ? getStageRewardTable(selectedStage.rewardTableId)
     : null;
+  const selectedArt = selectedStage ? resolveStageArtCrop(selectedStage) : null;
+  const selectedFeaturedMonster = useMemo(
+    () => (selectedStage ? resolveFeaturedStageMonster(selectedStage) : null),
+    [selectedStage]
+  );
 
   const missingPrereqCodes = useMemo(() => {
     if (!selectedStage) return [];
@@ -126,27 +331,27 @@ export default function AdventureScreen({
       .map((id) => getCampaignStageById(id)?.stageCode ?? id);
   }, [selectedStage, clearedStageIds]);
 
-  const statusBadge = (status: ReturnType<typeof evaluateStageStatus>) => {
+  const statusMeta = (status: ReturnType<typeof evaluateStageStatus>) => {
     switch (status) {
       case 'CLEARED':
         return {
           label: copy.stageClearedBadge,
-          cls: 'border-[#3D8B62]/80 bg-[#132C20]/90 text-[#6EE7A8]',
+          cls: 'border-[#35B966] bg-[#0F2418]/95 text-[#7BE3A1]',
         };
       case 'UNLOCKED':
         return {
           label: copy.stageUnlockedBadge,
-          cls: 'border-[#C89B3C]/80 bg-[#2C2210]/90 text-[#F3D27A]',
+          cls: 'border-[#C9A353] bg-[#241C0F]/95 text-[#F3E6C9]',
         };
       case 'LOCKED':
         return {
           label: copy.stageLockedBadge,
-          cls: 'border-[#3A404D] bg-[#14171E]/90 text-[#7F8796]',
+          cls: 'border-[#303641] bg-[#12151B]/95 text-[#9AA1AD]',
         };
       default:
         return {
           label: copy.stageUnavailableBadge,
-          cls: 'border-[#3A404D] bg-[#14171E]/90 text-[#6B7280]',
+          cls: 'border-[#303641] bg-[#12151B]/95 text-[#7B8291]',
         };
     }
   };
@@ -156,58 +361,65 @@ export default function AdventureScreen({
       case 'CHAPTER_BOSS':
         return {
           label: copy.chapterBossBadge,
-          cls: 'border-[#D97706]/90 bg-[#3B180B]/95 text-[#FBBF24]',
+          cls: 'border-[#C9A353] bg-[#4A171C]/95 text-[#F3E6C9]',
           isBoss: true,
         };
       case 'MINI_BOSS':
         return {
           label: copy.miniBossBadge,
-          cls: 'border-[#A855F7]/85 bg-[#2A1240]/95 text-[#E9D5FF]',
+          cls: 'border-[#8F3138] bg-[#2F131B]/95 text-[#F3E6C9]',
           isBoss: true,
         };
       case 'PRE_BOSS':
         return {
           label: copy.encounterPreBoss,
-          cls: 'border-[#DC2626]/75 bg-[#311216]/90 text-[#FCA5A5]',
+          cls: 'border-[#8F3138] bg-[#241215]/95 text-[#F2B1B5]',
           isBoss: false,
         };
       case 'ELITE':
         return {
           label: copy.encounterElite,
-          cls: 'border-[#2563EB]/75 bg-[#10203F]/90 text-[#93C5FD]',
+          cls: 'border-[#C9A353]/85 bg-[#1B1E28]/95 text-[#F3E6C9]',
           isBoss: false,
         };
       default:
         return {
           label: copy.encounterNormal,
-          cls: 'border-[#3D4352] bg-[#151923]/90 text-[#B6BECA]',
+          cls: 'border-[#303641] bg-[#12151B]/90 text-[#C2C8D4]',
           isBoss: stage.hasBossEncounter,
         };
     }
   };
 
+  const isSelectedBoss =
+    selectedStage?.encounterType === 'CHAPTER_BOSS' ||
+    selectedStage?.encounterType === 'MINI_BOSS';
+
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0F] text-[#F1ECE1] select-none">
-      {/* Chapter Backdrop Layer */}
+    <div
+      className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[#12151B] text-[#F3E6C9] select-none"
+      data-screen="adventure"
+    >
+      {/* Subtle Full-Scene Atmospheric Backdrop */}
       {activeChapter && (
         <div
-          className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-28"
-          style={{ backgroundImage: `url(${activeChapter.backgroundAsset})` }}
+          className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-20"
+          style={{ backgroundImage: `url(${burningChurchAltBg})` }}
           aria-hidden="true"
         />
       )}
       <div
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0A0B0F]/88 via-[#0A0B0F]/76 to-[#07080B]/96"
+        className="pointer-events-none absolute inset-0 bg-[#12151B]/78"
         aria-hidden="true"
       />
 
-      {/* Top Navigation Bar */}
-      <header className="relative z-20 flex shrink-0 items-center justify-between border-b border-[#2B303A]/90 bg-[#0D1016]/90 px-4 py-2.5 backdrop-blur-sm sm:px-6">
-        <div className="flex items-center gap-2.5">
+      {/* Compact Pixel Top Bar */}
+      <header className="prh-pixel-header prh-safe-pad-x prh-safe-pad-top relative z-20 flex shrink-0 items-center justify-between gap-2 pb-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="flex cursor-pointer items-center gap-1.5 rounded border border-[#3A404D] bg-[#161A23] px-2.5 py-1.5 text-xs font-bold tracking-wider text-[#E5DFD2] uppercase transition hover:border-[#C89B3C]/70 hover:text-white"
+            className="prh-pixel-btn flex cursor-pointer items-center gap-1 px-2.5 py-1.5 font-pixel text-[8px] whitespace-nowrap shrink-0"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
             <span>{copy.back}</span>
@@ -215,31 +427,26 @@ export default function AdventureScreen({
           <button
             type="button"
             onClick={onHome}
-            className="flex cursor-pointer items-center gap-1.5 rounded border border-[#2F3542] bg-[#13161E] px-2.5 py-1.5 text-xs font-bold tracking-wider text-[#B6BCC8] uppercase transition hover:border-[#C89B3C]/60 hover:text-white"
+            className="prh-pixel-btn flex cursor-pointer items-center justify-center px-2 py-1.5 shrink-0"
             aria-label={copy.home}
+            title={copy.home}
           >
-            <Home className="h-3.5 w-3.5" />
+            <Home className="h-3.5 w-3.5 text-[#C9A353]" />
           </button>
-          <div className="ml-1">
-            <h1 className="font-mono text-sm font-black tracking-[0.14em] text-[#F5E8C7] uppercase sm:text-base">
-              {copy.adventureTitle}
-            </h1>
-            <p className="hidden text-[11px] text-[#98A0AE] sm:block">
-              {copy.adventureSubtitle}
-            </p>
-          </div>
+          <h1 className="truncate font-pixel text-[10px] tracking-wider text-[#F3E6C9] sm:text-xs">
+            {copy.adventureTitle}
+          </h1>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
           {progressSummary && (
-            <div className="hidden items-center gap-2 rounded border border-[#2F3542] bg-[#13161E]/90 px-3 py-1 sm:flex">
-              <span className="font-mono text-[10px] font-bold tracking-wider text-[#9BA3B1] uppercase">
-                {progressSummary.clearedCount}/{progressSummary.totalStages}{' '}
-                {copy.chapterProgressLabel}
+            <div className="hidden items-center gap-2 border-2 border-[#303641] bg-[#12151B] px-2.5 py-1 sm:flex">
+              <span className="font-pixel text-[8px] text-[#C9A353] tabular-nums whitespace-nowrap">
+                {progressSummary.clearedCount}/{progressSummary.totalStages} {copy.chapterProgressLabel}
               </span>
-              <div className="h-1.5 w-16 overflow-hidden rounded-sm bg-[#252A35]">
+              <div className="h-2 w-16 border border-[#303641] bg-[#0C0E12]">
                 <div
-                  className="h-full bg-gradient-to-r from-[#C89B3C] to-[#F3D27A] transition-all duration-300"
+                  className="h-full bg-[#C9A353] transition-[width] duration-200"
                   style={{ width: `${progressSummary.completionPercent}%` }}
                 />
               </div>
@@ -249,43 +456,53 @@ export default function AdventureScreen({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
-        {/* Left Column: Chapter Banner + Difficulty Rail + Stage Cards */}
-        <section className="flex min-h-0 flex-1 flex-col gap-3">
-          {/* Chapter Selector & Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#3A3528] bg-[#12141B]/90 px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded border border-[#C89B3C]/60 bg-[#251E10] text-[#F3D27A]">
-                <Swords className="h-5 w-5" />
+      {/* Two-Region Illustrated Expedition Board (Always Landscape Side-by-Side) */}
+      <main className="prh-safe-pad-x prh-safe-pad-bottom relative z-10 flex min-h-0 flex-1 flex-row gap-2.5 overflow-hidden pt-2 sm:gap-3 sm:pt-2.5">
+        {/* LEFT REGION: Illustrated Chapter Banner + Difficulty Rail + Scrollable Stage Cards */}
+        <section className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden sm:gap-2.5">
+          {/* Illustrated Chapter Banner */}
+          <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-2 overflow-hidden border-2 border-[#C9A353]/85 bg-[#12151B] px-3 py-2 shadow-[inset_0_0_0_1px_#303641,0_3px_0_#08090D]">
+            <div
+              className="pointer-events-none absolute inset-0 bg-cover opacity-55"
+              style={{
+                backgroundImage: `url(${burningChurchAltBg})`,
+                backgroundPosition: '68% 36%',
+              }}
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#12151B]/95 via-[#12151B]/72 to-[#12151B]/35"
+              aria-hidden="true"
+            />
+
+            <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center border-2 border-[#C9A353] bg-[#211A0E]/90 text-[#C9A353] sm:flex">
+                <Swords className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[10px] font-black tracking-[0.16em] text-[#C89B3C] uppercase">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+                  <span className="font-pixel text-[8px] tracking-wider text-[#C9A353]">
                     {activeChapter?.chapterCode}
                   </span>
+                  <span aria-hidden="true" className="text-[#C9A353]/50">·</span>
+                  <span className="font-medium text-[#F3E6C9]/85 tabular-nums">
+                    {chapterStages.length} Stages · {totalChapterWaves} {copy.wavesLabel}
+                  </span>
                   {progressSummary?.isCompleted && (
-                    <span className="inline-flex items-center gap-1 rounded border border-[#3D8B62]/80 bg-[#132C20] px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-[#6EE7A8] uppercase">
+                    <span className="inline-flex items-center gap-1 border border-[#35B966] bg-[#0F2418]/95 px-1.5 py-0.5 font-pixel text-[7px] text-[#7BE3A1]">
                       <CheckCircle2 className="h-2.5 w-2.5" />
                       {copy.chapterClearedBadge}
                     </span>
                   )}
                 </div>
-                <div className="truncate font-mono text-base font-black tracking-wide text-[#F6EFE2] sm:text-lg">
-                  {lang === 'th'
-                    ? activeChapter?.chapterNameTh
-                    : activeChapter?.chapterName}
-                </div>
-                <div className="text-[11px] text-[#969EAE]">
-                  {lang === 'th'
-                    ? activeChapter?.themeLabelTh
-                    : activeChapter?.themeLabel}
+                <div className="truncate text-sm font-bold text-[#F3E6C9] drop-shadow-[0_2px_0_#08090D] sm:text-base">
+                  {lang === 'th' ? activeChapter?.chapterNameTh : activeChapter?.chapterName}
                 </div>
               </div>
             </div>
 
-            {/* Difficulty Rail */}
-            <div className="flex items-center gap-1.5">
+            {/* Difficulty Controls */}
+            <div className="relative z-10 flex shrink-0 items-center gap-1">
               {DIFFICULTY_ORDER.map((diffId) => {
                 const profile = CAMPAIGN_DIFFICULTY_PROFILES[diffId];
                 const isSelected = selectedDifficulty === diffId;
@@ -296,12 +513,12 @@ export default function AdventureScreen({
                     disabled={!profile.available}
                     onClick={() => setSelectedDifficulty(diffId)}
                     title={profile.unconfiguredReason ?? undefined}
-                    className={`flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-[10px] font-black tracking-wider uppercase transition ${
+                    className={`flex items-center gap-1 border-2 px-2 py-1 font-pixel text-[8px] whitespace-nowrap ${
                       isSelected && profile.available
-                        ? 'cursor-pointer border-[#C89B3C] bg-[#2D2310] text-[#F7DC8C]'
+                        ? 'cursor-pointer border-[#C9A353] bg-[#261E10] text-[#F3E6C9]'
                         : profile.available
-                          ? 'cursor-pointer border-[#343A46] bg-[#161922] text-[#AEB6C4] hover:border-[#C89B3C]/60'
-                          : 'cursor-not-allowed border-[#262A34] bg-[#101218] text-[#5B6270]'
+                          ? 'cursor-pointer border-[#303641] bg-[#12151B]/95 text-[#C2C8D4] hover:border-[#C9A353]'
+                          : 'cursor-not-allowed border-[#242832] bg-[#0D1016]/90 text-[#697080]'
                     }`}
                   >
                     {!profile.available && <Lock className="h-2.5 w-2.5" />}
@@ -312,18 +529,18 @@ export default function AdventureScreen({
             </div>
           </div>
 
-          {/* Chapter Pills (if multiple chapters are added in future) */}
+          {/* Chapter Switcher (rendered automatically when >1 chapter exists) */}
           {CAMPAIGN_CHAPTERS.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex shrink-0 gap-1.5 overflow-x-auto">
               {CAMPAIGN_CHAPTERS.map((chap) => (
                 <button
                   key={chap.chapterId}
                   type="button"
                   onClick={() => setSelectedChapterId(chap.chapterId)}
-                  className={`shrink-0 cursor-pointer rounded border px-3 py-1 font-mono text-[10px] font-bold tracking-wider uppercase ${
+                  className={`shrink-0 cursor-pointer border-2 px-2.5 py-1 font-pixel text-[8px] whitespace-nowrap ${
                     chap.chapterId === activeChapter?.chapterId
-                      ? 'border-[#C89B3C] bg-[#251E10] text-[#F3D27A]'
-                      : 'border-[#2E3440] bg-[#13161E] text-[#9BA3B1]'
+                      ? 'border-[#C9A353] bg-[#261E10] text-[#F3E6C9]'
+                      : 'border-[#303641] bg-[#12151B] text-[#9AA1AD]'
                   }`}
                 >
                   {chap.chapterCode}: {lang === 'th' ? chap.chapterNameTh : chap.chapterName}
@@ -332,14 +549,18 @@ export default function AdventureScreen({
             </div>
           )}
 
-          {/* Stage Grid */}
-          <div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3 xl:grid-cols-5 lg:content-start">
+          {/* Illustrated Stage Card Grid */}
+          <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-1 pb-1 md:grid-cols-3 xl:grid-cols-5 lg:content-start">
             {chapterStages.map((stage) => {
               const status = evaluateStageStatus(stage.stageId, clearedStageIds);
-              const badge = statusBadge(status);
+              const badge = statusMeta(status);
               const encounter = encounterMeta(stage);
+              const art = resolveStageArtCrop(stage);
               const isSelected = selectedStage?.stageId === stage.stageId;
               const isLocked = status === 'LOCKED' || status === 'UNAVAILABLE';
+              const isBossStage =
+                stage.encounterType === 'CHAPTER_BOSS' || stage.encounterType === 'MINI_BOSS';
+              const featured = isBossStage ? resolveFeaturedStageMonster(stage) : null;
               const waveCount = stage.waves.length;
 
               return (
@@ -347,75 +568,114 @@ export default function AdventureScreen({
                   key={stage.stageId}
                   type="button"
                   onClick={() => setSelectedStageId(stage.stageId)}
-                  className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-md border text-left transition ${
+                  data-stage-card={stage.stageId}
+                  data-stage-selected={isSelected ? 'true' : 'false'}
+                  className={`group relative flex cursor-pointer flex-col overflow-hidden border-2 text-left transition-colors ${
                     isSelected
-                      ? 'border-[#C89B3C] bg-[#171A23] shadow-[0_0_20px_rgba(200,155,60,0.18)]'
-                      : isLocked
-                        ? 'border-[#282D38] bg-[#101218]/90 opacity-75 hover:border-[#3D4352]'
-                        : 'border-[#333946] bg-[#12151E]/95 hover:border-[#C89B3C]/65'
+                      ? 'border-[#C9A353] bg-[#1B1F29] shadow-[inset_0_0_0_1px_#C9A353,0_3px_0_#08090D]'
+                      : isBossStage
+                        ? 'border-[#8F3138] bg-[#191217] hover:border-[#C9A353]'
+                        : isLocked
+                          ? 'border-[#2B313C] bg-[#101319] hover:border-[#C9A353]/60'
+                          : 'border-[#303641] bg-[#12151B] hover:border-[#C9A353]/85'
                   }`}
                 >
-                  {/* Thumbnail Header */}
-                  <div className="relative h-20 w-full shrink-0 overflow-hidden border-b border-[#252A35] bg-[#0B0D12]">
+                  {/* Illustrated Artwork Frame (large art, stays visible even when locked) */}
+                  <div className="relative h-22 w-full shrink-0 overflow-hidden border-b-2 border-[#303641] bg-[#0C0E12] sm:h-26 xl:h-30">
                     <img
-                      src={stage.backgroundAsset}
-                      alt={stage.stageName}
-                      className={`h-full w-full object-cover transition duration-300 ${
-                        isLocked ? 'grayscale contrast-75 opacity-45' : 'opacity-80 group-hover:scale-105'
+                      src={art.src}
+                      alt={lang === 'th' ? stage.stageNameTh : stage.stageName}
+                      referrerPolicy="no-referrer"
+                      className={`h-full w-full object-cover transition-transform duration-300 ${
+                        isLocked
+                          ? 'opacity-72 brightness-75 saturate-75'
+                          : 'opacity-92 group-hover:scale-105'
                       }`}
+                      style={{
+                        objectPosition: art.position,
+                        transform: `scale(${art.scale})`,
+                      }}
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#12151E] via-transparent to-[#0A0B0F]/40" />
+                    <div className={`pointer-events-none absolute inset-0 ${art.tintClass}`} />
+                    <div
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#12151B]/95 via-transparent to-[#0C0E12]/50"
+                      aria-hidden="true"
+                    />
 
-                    <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
-                      <span className="rounded border border-[#3E4554] bg-[#0B0D12]/85 px-1.5 py-0.5 font-mono text-[9px] font-black tracking-widest text-[#E8DFCE] uppercase">
-                        {stage.stageCode.replace('STAGE ', '')}
-                      </span>
-                    </div>
+                    {/* Boss Portrait Spotlight directly inside Stage 1-5 & 1-10 cards */}
+                    {isBossStage && featured?.registry && (
+                      <div className="pointer-events-none absolute right-0.5 bottom-0 z-10 h-18 w-18 sm:h-22 sm:w-22 xl:h-24 xl:w-24">
+                        <MonsterEncounterPortrait
+                          registry={featured.registry}
+                          displayName={featured.displayName}
+                          sizeClass={`h-full w-full drop-shadow-[0_2px_0_#08090D] ${
+                            isLocked ? 'brightness-80 saturate-75' : ''
+                          }`}
+                          featured
+                        />
+                      </div>
+                    )}
 
+                    {/* Top Left: Stage Code */}
+                    <span className="absolute top-1 left-1 z-20 border border-[#C9A353]/70 bg-[#12151B]/95 px-1.5 py-0.5 font-pixel text-[8px] text-[#F3E6C9] tabular-nums">
+                      {stage.stageCode.replace('STAGE ', '')}
+                    </span>
+
+                    {/* Top Right: Status */}
                     <span
-                      className={`absolute top-1.5 right-1.5 rounded border px-1.5 py-0.5 font-mono text-[8px] font-bold tracking-wider uppercase ${badge.cls}`}
+                      className={`absolute top-1 right-1 z-20 border px-1 py-0.5 font-pixel text-[7px] ${badge.cls}`}
                     >
                       {badge.label}
                     </span>
 
-                    <span
-                      className={`absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[8px] font-black tracking-wider uppercase ${encounter.cls}`}
-                    >
-                      {encounter.isBoss && <Skull className="h-2.5 w-2.5" />}
-                      {encounter.label}
-                    </span>
+                    {/* Bottom Left: Encounter / Boss Badge */}
+                    {(isBossStage || stage.encounterType !== 'NORMAL') && (
+                      <span
+                        className={`absolute bottom-1 left-1 z-20 inline-flex items-center gap-1 border px-1 py-0.5 font-pixel text-[7px] ${encounter.cls}`}
+                      >
+                        {encounter.isBoss && <Skull className="h-2.5 w-2.5" />}
+                        {encounter.label}
+                      </span>
+                    )}
 
+                    {/* Controlled Locked Overlay (never obscures artwork completely) */}
                     {isLocked && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-[#090B0F]/35">
-                        <Lock className="h-5 w-5 text-[#8B93A3]" />
+                      <div
+                        className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0C0E12]/38"
+                        aria-hidden="true"
+                      >
+                        <div className="flex h-7 w-7 items-center justify-center border-2 border-[#303641] bg-[#12151B]/90">
+                          <Lock className="h-3.5 w-3.5 text-[#C9A353]/85" />
+                        </div>
                       </div>
+                    )}
+
+                    {/* Selected Corner Pips */}
+                    {isSelected && (
+                      <>
+                        <span className="pointer-events-none absolute top-0 left-0 z-30 h-2 w-2 bg-[#C9A353]" aria-hidden="true" />
+                        <span className="pointer-events-none absolute top-0 right-0 z-30 h-2 w-2 bg-[#C9A353]" aria-hidden="true" />
+                      </>
                     )}
                   </div>
 
-                  {/* Stage Card Body */}
-                  <div className="flex flex-1 flex-col gap-1 p-2.5">
-                    <div className="truncate font-mono text-xs font-black tracking-wide text-[#F4ECE0]">
+                  {/* Stage Card Footer */}
+                  <div className="flex flex-1 flex-col gap-1 px-2 py-1.5">
+                    <div
+                      className={`truncate text-xs font-bold ${
+                        isSelected ? 'text-[#C9A353]' : 'text-[#F3E6C9]'
+                      }`}
+                    >
                       {lang === 'th' ? stage.stageNameTh : stage.stageName}
                     </div>
-                    <p className="line-clamp-2 text-[10px] leading-snug text-[#949CAE]">
-                      {lang === 'th' ? stage.descriptionTh : stage.description}
-                    </p>
-                    <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[9px] font-bold tracking-wider text-[#B6BECA] uppercase">
+                    <div className="mt-auto flex items-center justify-between text-[10px] text-[#9AA1AD] tabular-nums">
                       <span className="inline-flex items-center gap-1">
-                        <Shield className="h-3 w-3 text-[#C89B3C]" />
-                        {waveCount}{' '}
-                        {waveCount === 1 ? copy.waveSingularLabel : copy.wavesLabel}
+                        <Shield className="h-3 w-3 text-[#C9A353]" />
+                        {waveCount} {waveCount === 1 ? copy.waveSingularLabel : copy.wavesLabel}
                       </span>
-                      {typeof stage.difficultyTarget === 'number' ? (
-                        <span className="text-[#8D95A5]">
-                          {stage.difficultyTarget}/100
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[#8D95A5]">
-                          <Users className="h-3 w-3" />
-                          {stage.supportedTeamSize.min}-{stage.supportedTeamSize.max}
-                        </span>
-                      )}
+                      <span className={isBossStage ? 'font-bold text-[#E26D75]' : 'text-[#9AA1AD]'}>
+                        {isBossStage ? 'BOSS' : `${stage.supportedTeamSize.max} MAX`}
+                      </span>
                     </div>
                   </div>
                 </button>
@@ -424,137 +684,240 @@ export default function AdventureScreen({
           </div>
         </section>
 
-        {/* Right Detail Panel */}
-        <aside className="flex min-h-0 w-full shrink-0 flex-col rounded-md border border-[#323846] bg-[#11141C]/95 p-4 backdrop-blur-sm lg:w-80">
-          {selectedStage ? (
+        {/* RIGHT REGION: Selected Stage Diorama + Real Monster Portraits + Rewards + Prepare Team */}
+        <aside className="prh-pixel-panel flex min-h-0 w-[230px] shrink-0 flex-col overflow-hidden sm:w-[270px] md:w-[300px] lg:w-[340px]">
+          {selectedStage && selectedArt ? (
             <>
-              <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-                <div className="flex items-start justify-between gap-2 border-b border-[#262C38] pb-3">
+              {/* Illustrated Selected-Stage Diorama Banner */}
+              <div
+                className={`relative h-28 w-full shrink-0 overflow-hidden border-b-2 sm:h-34 lg:h-38 ${
+                  isSelectedBoss ? 'border-[#C9A353]' : 'border-[#303641]'
+                } bg-[#0C0E12]`}
+              >
+                <img
+                  src={selectedArt.src}
+                  alt={lang === 'th' ? selectedStage.stageNameTh : selectedStage.stageName}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover opacity-90"
+                  style={{
+                    objectPosition: selectedArt.position,
+                    transform: `scale(${selectedArt.scale})`,
+                  }}
+                />
+                <div className={`pointer-events-none absolute inset-0 ${selectedArt.tintClass}`} />
+                <div
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#12151B] via-[#12151B]/35 to-[#0C0E12]/45"
+                  aria-hidden="true"
+                />
+
+                {/* Featured Monster Artwork Standing in Scene */}
+                {selectedFeaturedMonster?.registry && (
+                  <div className="pointer-events-none absolute right-1 bottom-0 z-10 h-26 w-26 sm:h-32 sm:w-32 lg:h-36 lg:w-36">
+                    <MonsterEncounterPortrait
+                      registry={selectedFeaturedMonster.registry}
+                      displayName={selectedFeaturedMonster.displayName}
+                      sizeClass="h-full w-full drop-shadow-[0_3px_0_#08090D]"
+                      featured
+                    />
+                  </div>
+                )}
+
+                {/* Stage Meta Overlay */}
+                <div className="relative z-20 flex h-full flex-col justify-between p-2.5 pr-20 sm:pr-24">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="border border-[#C9A353] bg-[#12151B]/95 px-1.5 py-0.5 font-pixel text-[8px] text-[#C9A353] tabular-nums">
+                      {selectedStage.stageCode}
+                    </span>
+                    <span
+                      className={`border px-1.5 py-0.5 font-pixel text-[7px] ${
+                        statusMeta(selectedStatus).cls
+                      }`}
+                    >
+                      {statusMeta(selectedStatus).label}
+                    </span>
+                  </div>
+
                   <div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10px] font-black tracking-[0.15em] text-[#C89B3C] uppercase">
-                        {selectedStage.stageCode}
-                      </span>
-                      {(() => {
-                        const meta = encounterMeta(selectedStage);
-                        return (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${meta.cls}`}
-                          >
-                            {meta.isBoss && <Skull className="h-2.5 w-2.5" />}
-                            {meta.label}
-                          </span>
-                        );
-                      })()}
-                    </div>
-                    <h2 className="mt-0.5 font-mono text-base font-black text-[#F6EFE2]">
-                      {lang === 'th'
-                        ? selectedStage.stageNameTh
-                        : selectedStage.stageName}
+                    {isSelectedBoss && (
+                      <div className="mb-1 inline-flex items-center gap-1 border border-[#C9A353] bg-[#8F3138] px-1.5 py-0.5 font-pixel text-[7px] text-[#F3E6C9]">
+                        <Skull className="h-2.5 w-2.5" />
+                        <span>{encounterMeta(selectedStage).label}</span>
+                      </div>
+                    )}
+                    <h2 className="text-sm font-bold leading-tight text-[#F3E6C9] drop-shadow-[0_2px_0_#08090D] sm:text-base">
+                      {lang === 'th' ? selectedStage.stageNameTh : selectedStage.stageName}
                     </h2>
                   </div>
-                  <span
-                    className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${
-                      statusBadge(selectedStatus).cls
-                    }`}
-                  >
-                    {statusBadge(selectedStatus).label}
-                  </span>
                 </div>
+              </div>
 
-                <p className="mt-3 text-xs leading-relaxed text-[#A8B0BE]">
-                  {lang === 'th'
-                    ? selectedStage.descriptionTh
-                    : selectedStage.description}
+              {/* Scrollable Details: Wave Monster Previews + Rewards + Prerequisites */}
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5 sm:p-3">
+                <p className="text-[11px] leading-relaxed text-[#C2C8D4]">
+                  {lang === 'th' ? selectedStage.descriptionTh : selectedStage.description}
                 </p>
 
-                {/* Wave Breakdown */}
-                <div className="mt-3 rounded border border-[#252B36] bg-[#0D1016] p-2.5">
-                  <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-bold tracking-wider text-[#9098A8] uppercase">
+                {/* Wave-by-Wave Monster Encounter Previews */}
+                <div className="border-2 border-[#303641] bg-[#0D1016] p-2">
+                  <div className="mb-2 flex items-center justify-between font-pixel text-[8px] text-[#C9A353] tabular-nums">
                     <span>
                       {selectedStage.waves.length}{' '}
                       {selectedStage.waves.length === 1
                         ? copy.waveSingularLabel
                         : copy.wavesLabel}
                     </span>
-                    {typeof selectedStage.difficultyTarget === 'number' && (
-                      <span className="text-[#C89B3C]">
-                        {copy.difficultyTargetLabel}: {selectedStage.difficultyTarget}/100
-                      </span>
-                    )}
+                    <span className="text-[#9AA1AD]">
+                      {selectedStage.supportedTeamSize.min}-{selectedStage.supportedTeamSize.max}{' '}
+                      {copy.teamSizeLabel}
+                    </span>
                   </div>
-                  <div className="flex flex-col gap-1">
-                    {selectedStage.waves.map((wave) => (
-                      <div
-                        key={wave.waveNumber}
-                        className="flex flex-col gap-0.5 rounded bg-[#141822] px-2 py-1.5 font-mono text-[10px]"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span
-                            className={
-                              wave.isBossWave
-                                ? 'font-black text-[#FBBF24]'
-                                : 'font-semibold text-[#D6D0C4]'
-                            }
-                          >
-                            W{wave.waveNumber} · {wave.label}
-                          </span>
-                          <span className="text-[#8E96A5]">
-                            {wave.enemies.length} {wave.enemies.length === 1 ? 'foe' : 'foes'}
-                          </span>
+
+                  <div className="flex flex-col gap-2">
+                    {selectedStage.waves.map((wave) => {
+                      const grouped = groupWaveEnemies(wave.enemies);
+                      return (
+                        <div
+                          key={wave.waveNumber}
+                          className={`border-2 p-1.5 ${
+                            wave.isBossWave
+                              ? 'border-[#8F3138] bg-[#211216]'
+                              : 'border-[#252B36] bg-[#12151B]'
+                          }`}
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-1 text-[10px]">
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold ${
+                                wave.isBossWave ? 'text-[#C9A353]' : 'text-[#F3E6C9]'
+                              }`}
+                            >
+                              {wave.isBossWave && <Skull className="h-3 w-3 text-[#E26D75]" />}
+                              <span>W{wave.waveNumber}</span>
+                              <span aria-hidden="true" className="text-[#303641]">·</span>
+                              <span className="truncate font-normal text-[#C2C8D4]">
+                                {wave.label}
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-pixel text-[7px] text-[#9AA1AD] tabular-nums">
+                              {wave.enemies.length}
+                            </span>
+                          </div>
+
+                          {/* Real Monster Portrait Strip with Quantities */}
+                          <div className="flex flex-wrap gap-1.5">
+                            {grouped.map((entry) => {
+                              const isBossMonster =
+                                entry.registry?.roleId === 'CHAPTER_BOSS' ||
+                                entry.registry?.roleId === 'MINI_BOSS';
+                              return (
+                                <div
+                                  key={`${wave.waveNumber}_${entry.key}`}
+                                  title={`${entry.displayName} ×${entry.count}`}
+                                  className={`flex items-center gap-1.5 border bg-[#0C0E12] pr-2 ${
+                                    isBossMonster ? 'border-[#C9A353]' : 'border-[#303641]'
+                                  }`}
+                                >
+                                  <MonsterEncounterPortrait
+                                    registry={entry.registry}
+                                    displayName={entry.displayName}
+                                    sizeClass={
+                                      isBossMonster
+                                        ? 'h-10 w-10 border-r border-[#C9A353]/60 bg-[#1B1216]'
+                                        : 'h-9 w-9 border-r border-[#303641] bg-[#151922]'
+                                    }
+                                  />
+                                  <div className="min-w-0 py-0.5 leading-tight">
+                                    <div className="max-w-[92px] truncate text-[10px] font-semibold text-[#F3E6C9]">
+                                      {entry.displayName}
+                                    </div>
+                                    <div className="font-pixel text-[8px] text-[#C9A353] tabular-nums">
+                                      ×{entry.count}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="truncate text-[9px] text-[#7F8796]">
-                          {wave.enemies.map((e) => e.displayName).join(', ')}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
-              {/* Honest Reward Status */}
-              <div className="mt-3 rounded border border-[#252B36] bg-[#0D1016] p-2.5">
-                <div className="mb-1 font-mono text-[10px] font-bold tracking-wider text-[#9098A8] uppercase">
-                  {copy.rewardsSectionTitle}
-                </div>
-                {selectedRewardTable?.rewardsConfigured ? (
-                  <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[#E6DEC9]">
-                    {selectedRewardTable.goldReward > 0 && (
-                      <span>Gold: {selectedRewardTable.goldReward}</span>
-                    )}
-                    {selectedRewardTable.characterExpReward > 0 && (
-                      <span>EXP: {selectedRewardTable.characterExpReward}</span>
-                    )}
+                {/* Authoritative Rewards with Pixel Icons */}
+                <div className="border-2 border-[#303641] bg-[#0D1016] p-2">
+                  <div className="mb-1.5 font-pixel text-[8px] text-[#9AA1AD]">
+                    {copy.rewardsSectionTitle}
                   </div>
-                ) : (
-                  <p className="text-[11px] leading-snug text-[#8D95A5]">
-                    {copy.rewardsUnconfiguredNote}
-                  </p>
+                  {selectedRewardTable?.rewardsConfigured ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedRewardTable.goldReward > 0 && (
+                        <div className="flex items-center gap-2 border border-[#303641] bg-[#12151B] px-2 py-1">
+                          <ProgressionItemIcon
+                            itemId={GOLD_ITEM_ID}
+                            className="h-5 w-5 shrink-0"
+                          />
+                          <div className="leading-tight tabular-nums">
+                            {selectedStatus !== 'CLEARED' &&
+                            typeof selectedRewardTable.firstClearGoldReward === 'number' ? (
+                              <>
+                                <div className="text-xs font-bold text-[#C9A353]">
+                                  {selectedRewardTable.firstClearGoldReward.toLocaleString()} Gold
+                                </div>
+                                <div className="text-[9px] text-[#9AA1AD]">
+                                  First Clear · Repeat {selectedRewardTable.goldReward.toLocaleString()}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-xs font-bold text-[#C9A353]">
+                                  {selectedRewardTable.goldReward.toLocaleString()} Gold
+                                </div>
+                                <div className="text-[9px] text-[#9AA1AD]">Clear Reward</div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {selectedRewardTable.characterExpReward > 0 && (
+                        <div className="flex items-center gap-1.5 border border-[#303641] bg-[#12151B] px-2 py-1">
+                          <span className="font-pixel text-[8px] text-[#7BE3A1]">EXP</span>
+                          <span className="text-xs font-bold text-[#F3E6C9] tabular-nums">
+                            +{selectedRewardTable.characterExpReward.toLocaleString()}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] leading-snug text-[#9AA1AD]">
+                      {copy.rewardsUnconfiguredNote}
+                    </p>
+                  )}
+                  {selectedRewardTable?.firstClearUnlocksResourceDungeonsEasy && (
+                    <p className="mt-1.5 text-[10px] font-semibold text-[#7BE3A1]">
+                      {copy.unlocksDungeonsNote}
+                    </p>
+                  )}
+                </div>
+
+                {selectedStatus === 'LOCKED' && missingPrereqCodes.length > 0 && (
+                  <div className="flex items-center gap-2 border-2 border-[#8F3138] bg-[#241215] px-2.5 py-1.5 text-[10px] text-[#F3E6C9]">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-[#E26D75]" />
+                    <span>
+                      {copy.prereqPrefix} {missingPrereqCodes.join(', ')}
+                    </span>
+                  </div>
                 )}
-                {selectedRewardTable?.firstClearUnlocksResourceDungeonsEasy && (
-                  <p className="mt-1.5 font-mono text-[10px] font-bold text-[#6EE7A8]">
-                    {copy.unlocksDungeonsNote}
-                  </p>
+
+                {progressSummary?.isCompleted && (
+                  <div className="flex items-center gap-2 border-2 border-[#35B966] bg-[#0F2418] px-2.5 py-1.5 text-[10px] text-[#7BE3A1]">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{copy.chapterCompleteNote}</span>
+                  </div>
                 )}
               </div>
 
-              {selectedStatus === 'LOCKED' && missingPrereqCodes.length > 0 && (
-                <div className="mt-3 flex items-center gap-2 rounded border border-[#5A4220] bg-[#241B0E] px-2.5 py-2 text-[11px] text-[#F3D27A]">
-                  <Lock className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {copy.prereqPrefix} {missingPrereqCodes.join(', ')}
-                  </span>
-                </div>
-              )}
-
-              {progressSummary?.isCompleted && (
-                <div className="mt-3 flex items-center gap-2 rounded border border-[#2F6B4D] bg-[#11261C] px-2.5 py-2 text-[11px] text-[#6EE7A8]">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{copy.chapterCompleteNote}</span>
-                </div>
-              )}
-              </div>
-
-              <div className="shrink-0 pt-3">
+              {/* Pinned Bottom Prepare Team Action */}
+              <div className="shrink-0 border-t-2 border-[#303641] bg-[#0E1015] p-2.5">
                 <button
                   type="button"
                   disabled={!canEnterSelected}
@@ -563,14 +926,14 @@ export default function AdventureScreen({
                       onSelectStageForTeam(selectedStage.stageId);
                     }
                   }}
-                  className={`flex w-full items-center justify-center gap-2 rounded border px-4 py-2.5 font-mono text-xs font-black tracking-[0.14em] uppercase transition ${
+                  className={`flex w-full items-center justify-center gap-1.5 px-3 py-2.5 font-pixel text-[9px] whitespace-nowrap ${
                     canEnterSelected
-                      ? 'cursor-pointer border-[#E2BA5A] bg-gradient-to-b from-[#C89B3C] to-[#9E7625] text-[#0D0F14] shadow-[0_4px_16px_rgba(200,155,60,0.3)] hover:brightness-110'
-                      : 'cursor-not-allowed border-[#2D3340] bg-[#181C24] text-[#656D7B]'
+                      ? 'prh-pixel-btn-gold cursor-pointer'
+                      : 'cursor-not-allowed border-2 border-[#303641] bg-[#181C24] text-[#6B7280]'
                   }`}
                 >
                   {canEnterSelected ? (
-                    <Swords className="h-4 w-4" />
+                    <Swords className="h-3.5 w-3.5" />
                   ) : (
                     <Lock className="h-3.5 w-3.5" />
                   )}

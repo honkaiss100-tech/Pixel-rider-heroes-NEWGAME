@@ -527,10 +527,10 @@ export default function BattleSpriteLabScreen({
                 aria-pressed={animMode === 'quick'}
                 title={
                   animPlaying
-                    ? 'Applies to the next animation sequence'
+                    ? 'Applies to the next Ultimate cinematic'
                     : animMode === 'quick'
-                      ? 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.'
-                      : 'Switch between full Normal and condensed Quick presentation'
+                      ? 'Quick Mode: short Ultimate cinematic only. Does not change battle speed or non-Ultimate animations.'
+                      : 'Switch between Normal and Quick Ultimate cinematic length'
                 }
                 className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
                   animMode === 'quick'
@@ -547,20 +547,14 @@ export default function BattleSpriteLabScreen({
                 type="button"
                 onClick={() => setAnimSpeed((s) => (s === 1 ? 2 : 1))}
                 aria-pressed={animSpeed === 2}
-                title={
-                  animMode === 'quick' && animSpeed === 2
-                    ? 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.'
-                    : 'Toggle playback speed (×1 / ×2)'
-                }
+                title="Toggle battle speed (×1 / ×2). Independent of Quick Mode."
                 className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
                   animSpeed === 2
                     ? 'border-[#45D9FF] bg-[#45D9FF] text-[#0C0E12]'
                     : 'border-[#303642] bg-[#0C0E12] text-[#45D9FF]'
                 }`}
               >
-                {animMode === 'quick' && animSpeed === 2
-                  ? 'SPEED ×2 (1.25×)'
-                  : `SPEED ×${animSpeed}`}
+                {`SPEED ×${animSpeed}`}
               </button>
             </div>
           </div>

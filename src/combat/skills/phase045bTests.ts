@@ -1002,10 +1002,13 @@ export function runAllPhase045BTests(): Phase045BTestSuiteReport {
       `x1 and x2 reservation ordering/timestamps diverged: ${JSON.stringify(events1)} vs ${JSON.stringify(events2)}`
     );
 
-    // 2. Normal vs Quick (R9) profile independence
+    // 2. Normal vs Quick profile independence (Quick = Short Ultimate Cinematic only)
     const norm2 = resolveAnimationPlaybackProfile('normal', 2);
     const quick2 = resolveAnimationPlaybackProfile('quick', 2);
-    assert(norm2.effectiveSpeed === 2.0 && quick2.effectiveSpeed === 1.25, 'R9 playback profile intact.');
+    assert(
+      norm2.effectiveSpeed === 2.0 && quick2.effectiveSpeed === 2.0 && !quick2.isSpeedLimited,
+      'Quick Mode must remain independent of battle speed (2.0x at x2).'
+    );
 
     // 3. Pause/resume freezes queue execution
     const { session: base } = createRunningSession(['heisei_01_kuuga']);

@@ -9,12 +9,14 @@ import { RIDER_BY_ID, RIDER_FORMS, getRiderBaseForm, resolveEffectiveFormTraits 
 import type { ElementId } from './riderDatabase';
 import { SKILL_BY_ID } from './skillDatabase';
 import type { TeamFormationSlot } from './skillDatabase';
+import { getMonsterSkillById } from './monsterDatabase';
 import { BattleSprite } from './BattleSprite';
 import { PremiumPixelHPBar } from './PremiumPixelHPBar';
 import { getUnitCurrentHp, getUnitCurrentShield, getUnitMaxHp } from './combatState';
 import type { ActiveCombatAction, CombatLifeState, CombatUnit } from './combatState';
 import type { AttributeRelationship } from './combat/damage';
 import {
+  MOVEMENT_PRESENTATION_TIMING,
   buildSpriteSheetFrameOverride,
   classifyAttackMovementProfile,
   getMonsterAnimationConfigByEnemyId,
@@ -23,6 +25,7 @@ import {
   getSkillAnimationSequenceBySkillId,
   resolveBattleFrameForPhase,
   resolveMonsterAnimationFrame,
+  resolveMovementDurationMs,
   validateMonsterSpriteSheetConfig,
   validateMonsterSpriteSheetDimensions,
 } from './skillAnimation';
@@ -1229,13 +1232,14 @@ export const BattleFormation = memo(function BattleFormation({
     if (isPaused || (activeMonsterPhase !== 'windup' && activeMonsterPhase !== 'hit')) {
       return;
     }
-    // Speed-aware sub-step cadence so Run A (03) -> Run B (04) -> Anticipation (05)
-    // and Impact (06) -> Follow-through (07) complete cleanly inside authoritative 200/100ms phases.
+    // Smooth speed-aware sub-step cadence (capped at 1.25× at ×2, independent of Quick Mode)
+    // so Run A (03) -> Run B (04) -> Anticipation (05) and Impact (06) -> Follow-through (07) read cleanly.
+    const speedFactor = battleSpeed === 2 ? 1.25 : 1;
     const maxStep = activeMonsterPhase === 'windup' ? 2 : 1;
     const stepMs =
       activeMonsterPhase === 'windup'
-        ? Math.max(25, Math.round(58 / battleSpeed))
-        : Math.max(22, Math.round(45 / battleSpeed));
+        ? Math.max(85, Math.round(160 / speedFactor))
+        : Math.max(60, Math.round(90 / speedFactor));
     const id = window.setInterval(() => {
       setMonsterSubTickState((prev) => {
         if (prev.actionKey !== activeMonsterActionKey) {
@@ -1285,7 +1289,8 @@ export const BattleFormation = memo(function BattleFormation({
                 unit.lifeState === 'alive' &&
                 activeAction?.actorBattleUnitId === unit.key &&
                 activeAction.phase === 'hit' &&
-                SKILL_BY_ID[activeAction.skillId]?.skillType === 'ULTIMATE_SKILL'
+                (SKILL_BY_ID[activeAction.skillId] ?? getMonsterSkillById(activeAction.skillId))
+                  ?.skillType === 'ULTIMATE_SKILL'
             );
           return (
             <span
@@ -1334,7 +1339,10 @@ export const BattleFormation = memo(function BattleFormation({
                 : activeAction?.damagePattern === 'multi_hit'
                   ? 'is-multi-hit'
                   : '';
-          const activeSkillDef = isAttacker && activeAction ? SKILL_BY_ID[activeAction.skillId] : null;
+          const activeSkillDef =
+            isAttacker && activeAction
+              ? SKILL_BY_ID[activeAction.skillId] ?? getMonsterSkillById(activeAction.skillId)
+              : null;
           const activeSigSeq =
             isAttacker && unit.side === 'PLAYER' && unit.riderId && activeAction
               ? getSkillAnimationSequenceBySkillId(unit.riderId, activeAction.skillId)
@@ -1402,12 +1410,35 @@ export const BattleFormation = memo(function BattleFormation({
               ? 'battle-anim-hit'
               : '';
           const pausedClass = isPaused ? 'battle-anim-paused' : '';
+          // Distance-aware ordinary melee movement timing (applied ONCE; max 1.25× at ×2, independent of Quick Mode).
+          const travelDistancePx =
+            movementProfile === 'MELEE_APPROACH' ? Math.hypot(attackDx, attackDy) : 0;
           const animDurationMs = isAttacker
-            ? (activeAction.phase === 'windup'
-                ? 200
+            ? movementProfile === 'MELEE_APPROACH'
+              ? activeAction.phase === 'windup'
+                ? battleSpeed === 2
+                  ? MOVEMENT_PRESENTATION_TIMING.anticipationMs2x
+                  : MOVEMENT_PRESENTATION_TIMING.anticipationMs1x
                 : activeAction.phase === 'hit'
-                  ? 100
-                  : 300) / battleSpeed
+                  ? resolveMovementDurationMs({
+                      phase: 'approach',
+                      distancePx: travelDistancePx,
+                      battleSpeed,
+                    })
+                  : resolveMovementDurationMs({
+                      phase: 'return',
+                      distancePx: travelDistancePx,
+                      battleSpeed,
+                    })
+              : activeAction.phase === 'windup'
+                ? battleSpeed === 2
+                  ? MOVEMENT_PRESENTATION_TIMING.anticipationMs2x
+                  : MOVEMENT_PRESENTATION_TIMING.anticipationMs1x
+                : activeAction.phase === 'hit'
+                  ? battleSpeed === 2
+                    ? MOVEMENT_PRESENTATION_TIMING.hitImpactHoldMs2x
+                    : MOVEMENT_PRESENTATION_TIMING.hitImpactHoldMs1x
+                  : Math.round(300 / (battleSpeed === 2 ? 1.25 : 1))
             : undefined;
 
           // Developer-only Kuuga Phase 04.9-P0 sprite sheet frame override (synchronized strictly to authoritative phase)

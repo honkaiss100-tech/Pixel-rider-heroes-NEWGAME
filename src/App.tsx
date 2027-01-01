@@ -745,44 +745,56 @@ function requestLandscapeOrientation(): void {
 function RotateDeviceOverlay() {
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0B1020] px-6 text-center text-[#F4F7FF]"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#12151B] px-6 py-8 text-center text-[#F3E6C9]"
+      style={{
+        paddingLeft: 'max(24px, env(safe-area-inset-left))',
+        paddingRight: 'max(24px, env(safe-area-inset-right))',
+        paddingTop: 'max(24px, env(safe-area-inset-top))',
+        paddingBottom: 'max(24px, env(safe-area-inset-bottom))',
+      }}
       role="alert"
       aria-live="polite"
+      data-orientation-overlay="portrait"
     >
-      <img
-        src={GAME_ICON_SRC}
-        alt="PIXEL RIDER HEROES"
-        width={72}
-        height={72}
-        referrerPolicy="no-referrer"
-        className="pixel-art mb-6 h-18 w-18 border-2 border-[#45D9FF]"
-      />
-      <div
-        className="rotate-icon-anim mb-6 flex h-12 w-12 items-center justify-center border-2 border-[#FFC857] bg-[#152238]"
-        aria-hidden="true"
-      >
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#FFC857"
-          strokeWidth="2"
-          strokeLinecap="square"
+      <div className="prh-pixel-panel-gold flex max-w-sm flex-col items-center px-6 py-6">
+        <img
+          src={GAME_ICON_SRC}
+          alt="PIXEL RIDER HEROES"
+          width={68}
+          height={68}
+          referrerPolicy="no-referrer"
+          className="pixel-art mb-5 h-17 w-17 border-2 border-[#C9A353] bg-[#0C0E12]"
+        />
+        <div
+          className="rotate-icon-anim mb-5 flex h-12 w-12 items-center justify-center border-2 border-[#C9A353] bg-[#191D26]"
+          aria-hidden="true"
         >
-          <rect x="7" y="2" width="10" height="20" />
-          <path d="M11 18h2" />
-        </svg>
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#C9A353"
+            strokeWidth="2"
+            strokeLinecap="square"
+          >
+            <rect x="7" y="2" width="10" height="20" />
+            <path d="M11 18h2" />
+          </svg>
+        </div>
+        <h1 className="font-pixel text-xs leading-relaxed tracking-widest text-[#C9A353]">
+          ROTATE DEVICE
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-[#F3E6C9]">
+          Please rotate your device to landscape mode to play PIXEL RIDER HEROES.
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed text-[#C9A353]/90">
+          กรุณาหมุนหน้าจอเป็นแนวนอนเพื่อเล่นเกม
+        </p>
+        <p className="mt-3 border-t border-[#303641] pt-2.5 text-[11px] tracking-wider text-[#9AA1AD]">
+          LANDSCAPE ONLY · PROGRESS PRESERVED
+        </p>
       </div>
-      <h1 className="font-pixel text-sm leading-relaxed tracking-wide text-[#FFC857]">
-        ROTATE DEVICE
-      </h1>
-      <p className="mt-3 max-w-xs text-sm leading-relaxed text-[#C7D5E5]">
-        Please rotate your device to landscape mode to play PIXEL RIDER HEROES.
-      </p>
-      <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-[#C7D5E5]">
-        กรุณาหมุนหน้าจอเป็นแนวนอนเพื่อเล่นเกม
-      </p>
     </div>
   );
 }

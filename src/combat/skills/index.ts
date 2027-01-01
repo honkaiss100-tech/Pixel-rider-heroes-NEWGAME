@@ -157,6 +157,7 @@ export {
   initializeBattlePassives,
   popNextPendingCounterattack,
   processPeriodicPassivesAt,
+  registerPassiveSubscriptionsForUnits,
   registerTestPassiveSubscription,
   scheduleCounterattack,
   syncTeamAurasAndContinuousPassives,

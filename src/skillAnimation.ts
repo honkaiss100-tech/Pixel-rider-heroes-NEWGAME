@@ -526,11 +526,69 @@ export interface PlaybackTimelineMapping {
 }
 
 // =============================================================================
-// HYBRID BATTLE SPEED & SMART QUICK LIMITER (R9)
+// INDEPENDENT BATTLE SPEED (×1/×2) & QUICK ULTIMATE CINEMATIC MODE OVERRIDE
 // =============================================================================
 
-/** Protected max effective animation playback speed when Quick Mode and ×2 are combined. */
+/**
+ * Maximum acceleration ratio allowed for ordinary melee movement at ×2 relative to ×1.
+ * Quick Mode NEVER modifies ordinary movement or playback speed.
+ */
+export const MOVEMENT_MAX_SPEED_ACCELERATION = 1.25 as const;
+/** Preserved alias for backwards-compatible imports. */
 export const QUICK_MODE_MAX_EFFECTIVE_SPEED = 1.25 as const;
+
+/**
+ * Distance-aware ordinary melee movement presentation timing (Smart Master Batch 01-H).
+ *  - NORMAL ×1 and QUICK ×1: Approach 500–800 ms, Return 400–650 ms
+ *  - NORMAL ×2 and QUICK ×2: Approach 400–640 ms, Return 320–520 ms (max 1.25× vs ×1)
+ * Applied EXACTLY ONCE; Quick Mode NEVER alters these durations.
+ */
+export const MOVEMENT_PRESENTATION_TIMING = Object.freeze({
+  speed1x: Object.freeze({
+    approachMinMs: 500,
+    approachMaxMs: 800,
+    returnMinMs: 400,
+    returnMaxMs: 650,
+  }),
+  speed2x: Object.freeze({
+    approachMinMs: 400,
+    approachMaxMs: 640,
+    returnMinMs: 320,
+    returnMaxMs: 520,
+  }),
+  anticipationMs1x: 150,
+  anticipationMs2x: 120,
+  hitImpactHoldMs1x: 120,
+  hitImpactHoldMs2x: 96,
+  referenceDistancePx: 320,
+});
+
+/**
+ * Computes distance-aware approach/return movement duration in ms.
+ * Zero-distance movement returns 0 (no artificial delay).
+ * Independent of Quick Mode; battle speed acceleration capped strictly at 1.25×.
+ */
+export function resolveMovementDurationMs(params: {
+  readonly phase: 'approach' | 'return';
+  readonly distancePx: number;
+  readonly battleSpeed: BattleSpeedMode;
+}): number {
+  if (!Number.isFinite(params.distancePx) || params.distancePx <= 0.5) {
+    return 0;
+  }
+  const t = Math.max(0, Math.min(1, params.distancePx / MOVEMENT_PRESENTATION_TIMING.referenceDistancePx));
+  const band = params.battleSpeed === 2
+    ? MOVEMENT_PRESENTATION_TIMING.speed2x
+    : MOVEMENT_PRESENTATION_TIMING.speed1x;
+  const minMs = params.phase === 'approach' ? band.approachMinMs : band.returnMinMs;
+  const maxMs = params.phase === 'approach' ? band.approachMaxMs : band.returnMaxMs;
+  return Math.round(minMs + (maxMs - minMs) * t);
+}
+
+/** Returns true strictly for Ultimate fullscreen cinematics eligible for Quick Mode shot shortening. */
+export function isUltimateCinematicSequence(sequence: SkillAnimationSequence): boolean {
+  return sequence.cutsceneMode === 'fullscreen' && !sequence.isPassivePreview;
+}
 
 export interface AnimationPlaybackProfile {
   readonly mode: CinematicPlaybackMode;
@@ -569,10 +627,10 @@ export const ANIMATION_PLAYBACK_PROFILES = {
   quick_2x: {
     mode: 'quick',
     requestedSpeed: 2,
-    effectiveSpeed: QUICK_MODE_MAX_EFFECTIVE_SPEED,
-    isSpeedLimited: true,
-    label: 'Quick ×2 (1.25× protected)',
-    limiterReason: 'Quick Mode limits ×2 playback to 1.25× to preserve cinematic readability.',
+    effectiveSpeed: 2.0,
+    isSpeedLimited: false,
+    label: 'Quick ×2',
+    limiterReason: null,
   },
 } as const satisfies Record<string, AnimationPlaybackProfile>;
 
@@ -588,16 +646,18 @@ export const PROTECTED_CINEMATIC_MIN_DISPLAY_MS = {
   delayedExplosion: 150,
 } as const;
 
-/** Resolves effective animation speed multiplier without double application. */
+/**
+ * Resolves effective animation speed multiplier strictly from Battle Speed (×1 / ×2).
+ * Quick Mode NEVER acts as an animation speed multiplier.
+ */
 export function resolveEffectiveAnimationSpeed(
-  mode: CinematicPlaybackMode,
+  _mode: CinematicPlaybackMode,
   requestedSpeed: BattleSpeedMode
 ): number {
-  if (requestedSpeed === 1) return 1.0;
-  return mode === 'quick' ? QUICK_MODE_MAX_EFFECTIVE_SPEED : 2.0;
+  return requestedSpeed === 2 ? 2.0 : 1.0;
 }
 
-/** Resolves the independent R9 playback profile combining style (Normal/Quick) and speed (×1/×2). */
+/** Resolves the independent playback profile combining Ultimate style (Normal/Quick) and Battle Speed (×1/×2). */
 export function resolveAnimationPlaybackProfile(
   mode: CinematicPlaybackMode,
   requestedSpeed: BattleSpeedMode
@@ -618,8 +678,9 @@ export function getSequenceEffectiveDurationMs(
   mode: CinematicPlaybackMode,
   requestedSpeed: BattleSpeedMode
 ): number {
-  const baseMs = getSequencePlaybackDurationMs(sequence, mode);
-  const effectiveSpeed = resolveEffectiveAnimationSpeed(mode, requestedSpeed);
+  const effectiveMode: CinematicPlaybackMode = isUltimateCinematicSequence(sequence) ? mode : 'normal';
+  const baseMs = getSequencePlaybackDurationMs(sequence, effectiveMode);
+  const effectiveSpeed = resolveEffectiveAnimationSpeed(effectiveMode, requestedSpeed);
   return Math.max(1, Math.round(baseMs / effectiveSpeed));
 }
 
@@ -2357,10 +2418,14 @@ export function buildPlaybackTimelineMapping(
   sequence: SkillAnimationSequence,
   mode: CinematicPlaybackMode
 ): PlaybackTimelineMapping {
+  // Mandatory override: Quick Mode shortens Ultimate cinematics ONLY; non-Ultimate timelines stay identical to Normal.
+  const effectiveMode: CinematicPlaybackMode =
+    mode === 'quick' && !isUltimateCinematicSequence(sequence) ? 'normal' : mode;
   const cutInStartMs = sequence.cutIn?.startMs ?? 0;
-  const cacheKey = `${sequence.id}:${mode}:${sequence.previewDurationMs}:${sequence.quickDurationMs ?? 0}:${sequence.cutIn?.durationMs ?? 0}:${sequence.cutIn?.quickDurationMs ?? 0}:${cutInStartMs}`;
+  const cacheKey = `${sequence.id}:${effectiveMode}:${sequence.previewDurationMs}:${sequence.quickDurationMs ?? 0}:${sequence.cutIn?.durationMs ?? 0}:${sequence.cutIn?.quickDurationMs ?? 0}:${cutInStartMs}`;
   const cached = timelineMappingCache.get(cacheKey);
   if (cached) return cached;
+  mode = effectiveMode;
 
   const segments: PlaybackTimelineSegment[] = [];
   let cursor = 0;
@@ -2481,7 +2546,9 @@ export function getSequencePlaybackDurationMs(
   sequence: SkillAnimationSequence,
   mode: CinematicPlaybackMode = 'normal'
 ): number {
-  if (mode === 'normal') return Math.max(1, sequence.previewDurationMs);
+  if (mode === 'normal' || !isUltimateCinematicSequence(sequence)) {
+    return Math.max(1, sequence.previewDurationMs);
+  }
   return buildPlaybackTimelineMapping(sequence, mode).playbackDurationMs;
 }
 
@@ -2795,7 +2862,7 @@ export function classifyAttackMovementProfile(
     return 'SIGNATURE_CINEMATIC';
   }
   if (!skillDef) {
-    return 'MELEE_APPROACH';
+    return options?.isRangedUnit ? 'RANGED_STATIONARY' : 'MELEE_APPROACH';
   }
   if (skillDef.skillType === 'PASSIVE_SKILL') {
     return 'SUPPORT_STATIONARY';
@@ -2835,6 +2902,20 @@ export interface SkillCutsceneRequest {
   readonly targetAccentColor?: string;
   /** Optional silhouette variant ('front' | 'upper' | 'lower'). */
   readonly targetVariant?: 'front' | 'upper' | 'lower';
+  /** Authoritative battle instance ID of the live target (distinct from archetype/riderId). */
+  readonly targetBattleUnitId?: string | null;
+  /** Authoritative archetype/riderId of the live target unit (resolves approved 4×4 monster sheet). */
+  readonly targetRiderId?: string | null;
+  /** Approved sprite sheet path for the live target unit. */
+  readonly targetSpriteAsset?: string | null;
+  /** Approved portrait PNG path for fallback if the target sprite sheet fails to load. */
+  readonly targetPortraitAsset?: string | null;
+  /** True when the live target has already reached 0 HP / defeated state. */
+  readonly targetIsDefeated?: boolean;
+  /** Target facing direction inside the cutscene stage. */
+  readonly targetFacing?: 'left' | 'right';
+  /** True only for explicit developer previews (allows dummy silhouette when no live target exists). */
+  readonly isDeveloperPreview?: boolean;
   /** Start paused? Default false. */
   readonly startPaused?: boolean;
   /** Initial speed override (defaults to controller external speed). */
@@ -2855,6 +2936,13 @@ export interface ActiveSkillCutsceneState {
   readonly targetLabel: string;
   readonly targetAccentColor: string;
   readonly targetVariant: 'front' | 'upper' | 'lower';
+  readonly targetBattleUnitId?: string | null;
+  readonly targetRiderId?: string | null;
+  readonly targetSpriteAsset?: string | null;
+  readonly targetPortraitAsset?: string | null;
+  readonly targetIsDefeated?: boolean;
+  readonly targetFacing?: 'left' | 'right';
+  readonly isDeveloperPreview?: boolean;
   /** Elapsed time in active playback mode ms (0 .. getSequencePlaybackDurationMs(sequence, mode)). */
   readonly elapsedMs: number;
   readonly isPlaying: boolean;
@@ -2863,9 +2951,9 @@ export interface ActiveSkillCutsceneState {
   readonly speed: BattleSpeedMode;
   /** Active presentation style locked for the duration of this sequence ('normal' | 'quick'). */
   readonly mode: CinematicPlaybackMode;
-  /** Effective speed applied exactly once on the shared clock (1.0, 1.25 for Quick ×2, or 2.0). */
+  /** Effective speed derived strictly from Battle Speed (1.0 or 2.0; independent of Quick Mode). */
   readonly effectiveSpeed: number;
-  /** True when Quick Mode's cinematic speed limiter is capping ×2 to 1.25×. */
+  /** Always false under Mandatory Design Override (Quick Mode does not cap battle speed). */
   readonly isSpeedLimited: boolean;
 }
 
@@ -3132,7 +3220,7 @@ export function useSkillCutsceneController(
           ...cur,
           elapsedMs: totalMs,
           effectiveSpeed,
-          isSpeedLimited: cur.mode === 'quick' && cur.speed === 2,
+          isSpeedLimited: false,
           isPlaying: false,
           isPaused: false,
         };
@@ -3415,6 +3503,13 @@ export function useSkillCutsceneController(
         targetLabel: req.targetLabel ?? 'Enemy',
         targetAccentColor: req.targetAccentColor ?? '#D74444',
         targetVariant: req.targetVariant ?? 'front',
+        targetBattleUnitId: req.targetBattleUnitId ?? null,
+        targetRiderId: req.targetRiderId ?? null,
+        targetSpriteAsset: req.targetSpriteAsset ?? null,
+        targetPortraitAsset: req.targetPortraitAsset ?? null,
+        targetIsDefeated: Boolean(req.targetIsDefeated),
+        targetFacing: req.targetFacing,
+        isDeveloperPreview: req.isDeveloperPreview,
         elapsedMs: 0,
         isPlaying: !req.startPaused,
         isPaused: Boolean(req.startPaused),
@@ -3458,6 +3553,13 @@ export function useSkillCutsceneController(
       targetLabel: prev?.targetLabel ?? req?.targetLabel ?? 'Enemy',
       targetAccentColor: prev?.targetAccentColor ?? req?.targetAccentColor ?? '#D74444',
       targetVariant: prev?.targetVariant ?? req?.targetVariant ?? 'front',
+      targetBattleUnitId: prev?.targetBattleUnitId ?? req?.targetBattleUnitId ?? null,
+      targetRiderId: prev?.targetRiderId ?? req?.targetRiderId ?? null,
+      targetSpriteAsset: prev?.targetSpriteAsset ?? req?.targetSpriteAsset ?? null,
+      targetPortraitAsset: prev?.targetPortraitAsset ?? req?.targetPortraitAsset ?? null,
+      targetIsDefeated: prev?.targetIsDefeated ?? Boolean(req?.targetIsDefeated),
+      targetFacing: prev?.targetFacing ?? req?.targetFacing,
+      isDeveloperPreview: prev?.isDeveloperPreview ?? req?.isDeveloperPreview,
       elapsedMs: 0,
       isPlaying: true,
       isPaused: false,
