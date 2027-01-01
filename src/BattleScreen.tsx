@@ -12,6 +12,7 @@ import type { BattleHudSnapshot } from './combat/skills';
 import {
   BURNING_CHURCH_STAGE,
   BATTLE_CHARACTER_SCALE_POLICY,
+  DEV_MONSTER_TEST_STAGE,
   PROTOTYPE_ENEMY_PLACEHOLDERS,
   computeBattleBackgroundRect,
   getCampaignStageById,
@@ -131,9 +132,12 @@ function createFreshCombatBundle(
   roster: PlayerRosterSaveData | undefined,
   attemptNonce: number
 ): { session: CombatSession; effectiveSnapshot: BattleEntrySnapshot; attemptId: string } {
-  const isDevFixture = !battleSnapshot;
   const effectiveSnapshot = battleSnapshot ?? createDevPrototypeSnapshot();
-  const stageDef = getCampaignStageById(effectiveSnapshot.stageId);
+  const isDevMonsterTest = effectiveSnapshot.stageId === DEV_MONSTER_TEST_STAGE.stageId;
+  const isDevFixture = !battleSnapshot || isDevMonsterTest;
+  const stageDef = isDevMonsterTest
+    ? DEV_MONSTER_TEST_STAGE
+    : getCampaignStageById(effectiveSnapshot.stageId);
   const runtimeWaves = stageDef?.waves.map((wave, idx) => ({
     waveNumber: wave.waveNumber,
     waveLabel: wave.label,
@@ -1326,6 +1330,9 @@ export default function BattleScreen({
             debugMode={debugMode && !hideHudForCutscene}
             kuugaPrototypeEnabled={kuugaProtoEnabled}
             unitPassiveAuras={kuugaProtoEnabled ? unitPassiveAuras : undefined}
+            sessionId={combatSession.sessionId}
+            waveCurrent={combatSession.waveCurrent}
+            isQuickMode={cutsceneCtrl.pendingMode === 'quick'}
           />
         </BattleCamera>
       </div>

@@ -2768,6 +2768,8 @@ export type AttackMovementProfile =
 export interface ClassifyAttackMovementOptions {
   /** True when the action routes to a dedicated S-Tier mini/fullscreen signature timeline. */
   readonly isSignatureCinematic?: boolean;
+  /** True when the attacker's normal offensive attacks are ranged projectiles/spells (stays stationary). */
+  readonly isRangedUnit?: boolean;
 }
 
 const SUPPORT_TARGET_TYPES = new Set<string>([
@@ -2808,7 +2810,7 @@ export function classifyAttackMovementProfile(
   const isRangedAoE =
     skillDef.targetType === 'ALL_ENEMIES' ||
     skillDef.effects.some((e) => e.effectType === 'DAMAGE' && e.target === 'ALL_ENEMIES');
-  if (isRangedAoE) {
+  if (isRangedAoE || options?.isRangedUnit) {
     return 'RANGED_STATIONARY';
   }
   return 'MELEE_APPROACH';
@@ -4178,19 +4180,21 @@ export const MONSTER_POSE_FRAMES = Object.freeze({
   DEFEAT: 16,
 } as const);
 
-export type MonsterThemeId = 'sonic' | 'web' | 'none';
+export type MonsterThemeId = 'sonic' | 'web' | 'mystic' | 'armor' | 'none';
 
 export interface MonsterAnimationConfig {
   readonly monsterId: string;
   readonly displayName: string;
-  /** Role badge for campaign documentation (mini-boss / chapter boss). */
+  /** Role badge for campaign documentation (mini-boss / chapter boss / normal archetype). */
   readonly role: 'mini_boss' | 'chapter_boss' | 'enemy';
+  /** Attack delivery style used for live battlefield movement classification. */
+  readonly attackRange?: 'melee' | 'ranged';
   /** Target visual body height relative to Standard Rider (1.0 = 100%). */
   readonly targetHeightRatio: number;
   /** Approved 4×4 RGBA master sprite sheet config (reuses SpriteSheetGridConfig). */
   readonly sheet: SpriteSheetGridConfig;
   /** Optional static master portrait artwork (RGBA PNG). */
-  readonly portraitAsset: string;
+  readonly portraitAsset: string | null;
   /** Default enemy orientation ('left' for enemies). */
   readonly facing: 'left' | 'right';
   /** Natural idle toggle period in ms (independent of battle speed). */
@@ -4203,19 +4207,251 @@ export interface MonsterAnimationConfig {
   readonly ultimateLiftRatio: number;
   /** Authoritative Chapter enemy IDs mapped to this monster sprite sheet. */
   readonly matchEnemyIds: readonly string[];
+  /** Optional substring patterns matching spawned stage/wave enemy IDs for this archetype. */
+  readonly matchEnemyIdTokens?: readonly string[];
 }
 
 export const MONSTER_ASSET_PATHS = Object.freeze({
+  ancientGruntSheet: '/assets/aistudio/1F58C159-D244-4E8A-B631-BFC8B63EE858_9376067b.png',
+  mantisStalkerSheet: '/assets/aistudio/D8665D94-3E9E-403A-AF29-9C342B0B4413_d1f979ab.png',
+  beetleGuardianSheet: '/assets/aistudio/1D32A616-15C4-4456-A6AA-E55A7D8ADEE0_6cf6aa44.png',
+  mothShamanSheet: '/assets/aistudio/8A4DD3BA-701A-4711-92CB-8DDA87817161_bf9d8f78.png',
   batSheet: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
   batPortrait: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
   spiderSheet: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
   spiderPortrait: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
 } as const);
 
+/** Universal Character Scale hard lock (Phase 05.9-B): all Riders, monsters, elites & bosses share 100% idle height. */
+export const UNIVERSAL_CHARACTER_SCALE_RATIO = 1.0 as const;
+/** Standard Rider visible body height fraction inside a 256×256 cell (Kuuga idle reference). */
+export const STANDARD_RIDER_VISIBLE_BODY_RATIO = 0.7871 as const;
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Ancient Grunt (1024×1024 RGBA, 256×256 cells).
+ * Frame #01 visible body height = 202/256 (0.7891). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.7891 ≈ 0.998.
+ */
+export const ANCIENT_GRUNT_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.ancientGruntSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 246,
+  anchorX: 0.509,
+  renderScale: 0.998,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 246,
+    2: 246,
+    3: 245,
+    4: 245,
+    5: 246,
+    6: 244,
+    7: 245,
+    8: 247,
+    9: 246,
+    10: 242,
+    11: 245,
+    12: 246,
+    13: 247,
+    14: 245,
+    15: 244,
+    16: 248,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.509,
+    2: 0.51,
+    3: 0.5,
+    4: 0.503,
+    5: 0.5,
+    6: 0.469,
+    7: 0.488,
+    8: 0.508,
+    9: 0.485,
+    10: 0.468,
+    11: 0.487,
+    12: 0.491,
+    13: 0.494,
+    14: 0.435,
+    15: 0.543,
+    16: 0.534,
+  }),
+});
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Mantis Stalker (1024×1024 RGBA, 256×256 cells).
+ * Dual curved forearm blades verified intact across all 16 poses; zero edge clipping.
+ * Frame #01 visible body height = 211/256 (0.8242). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.8242 ≈ 0.955.
+ */
+export const MANTIS_STALKER_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.mantisStalkerSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 245,
+  anchorX: 0.492,
+  renderScale: 0.955,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 245,
+    2: 245,
+    3: 238,
+    4: 236,
+    5: 243,
+    6: 243,
+    7: 243,
+    8: 243,
+    9: 240,
+    10: 240,
+    11: 242,
+    12: 244,
+    13: 244,
+    14: 235,
+    15: 242,
+    16: 243,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.492,
+    2: 0.504,
+    3: 0.497,
+    4: 0.49,
+    5: 0.466,
+    6: 0.54,
+    7: 0.59,
+    8: 0.491,
+    9: 0.487,
+    10: 0.502,
+    11: 0.526,
+    12: 0.53,
+    13: 0.508,
+    14: 0.532,
+    15: 0.523,
+    16: 0.444,
+  }),
+});
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Beetle Guardian (1024×1024 RGBA, 256×256 cells).
+ * Frame #01 visible body height = 224/256 (0.8750). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.8750 ≈ 0.900.
+ */
+export const BEETLE_GUARDIAN_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.beetleGuardianSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 246,
+  anchorX: 0.495,
+  renderScale: 0.9,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 246,
+    2: 246,
+    3: 245,
+    4: 245,
+    5: 246,
+    6: 244,
+    7: 245,
+    8: 246,
+    9: 247,
+    10: 240,
+    11: 247,
+    12: 247,
+    13: 247,
+    14: 244,
+    15: 241,
+    16: 247,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.495,
+    2: 0.51,
+    3: 0.526,
+    4: 0.522,
+    5: 0.524,
+    6: 0.531,
+    7: 0.533,
+    8: 0.499,
+    9: 0.5,
+    10: 0.484,
+    11: 0.499,
+    12: 0.54,
+    13: 0.52,
+    14: 0.492,
+    15: 0.5,
+    16: 0.448,
+  }),
+});
+
+/**
+ * Pixel-verified 4×4 master sprite sheet for Moth Shaman (1024×1024 RGBA, 256×256 cells).
+ * Frame #01 visible body height = 214/256 (0.8359). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.8359 ≈ 0.942.
+ */
+export const MOTH_SHAMAN_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
+  assetPath: MONSTER_ASSET_PATHS.mothShamanSheet,
+  sheetWidth: 1024,
+  sheetHeight: 1024,
+  columns: 4,
+  rows: 4,
+  frameWidth: 256,
+  frameHeight: 256,
+  baselineY: 242,
+  anchorX: 0.508,
+  renderScale: 0.942,
+  targetAnchorY: 0.90625,
+  frameBaselines: Object.freeze({
+    1: 242,
+    2: 242,
+    3: 240,
+    4: 240,
+    5: 241,
+    6: 240,
+    7: 239,
+    8: 241,
+    9: 239,
+    10: 241,
+    11: 241,
+    12: 241,
+    13: 241,
+    14: 240,
+    15: 240,
+    16: 241,
+  }),
+  frameAnchorsX: Object.freeze({
+    1: 0.508,
+    2: 0.513,
+    3: 0.518,
+    4: 0.519,
+    5: 0.499,
+    6: 0.577,
+    7: 0.59,
+    8: 0.553,
+    9: 0.52,
+    10: 0.572,
+    11: 0.541,
+    12: 0.527,
+    13: 0.534,
+    14: 0.571,
+    15: 0.487,
+    16: 0.498,
+  }),
+});
+
 /**
  * Pixel-verified 4×4 master sprite sheet for Bat Monster (1024×1024 RGBA, 256×256 cells).
- * Frame #01 visible body height = 0.883. To match 115% of Standard Rider (0.787):
- * renderScale = (0.7871 * 1.15) / 0.883 ≈ 1.025.
+ * Frame #01 visible body height = 227/256 (0.8867). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.8867 ≈ 0.888.
  */
 export const BAT_MONSTER_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
   assetPath: MONSTER_ASSET_PATHS.batSheet,
@@ -4225,15 +4461,15 @@ export const BAT_MONSTER_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
   rows: 4,
   frameWidth: 256,
   frameHeight: 256,
-  baselineY: 248,
-  anchorX: 0.502,
-  renderScale: 1.025,
+  baselineY: 249,
+  anchorX: 0.504,
+  renderScale: 0.888,
   targetAnchorY: 0.90625,
   frameBaselines: Object.freeze({
-    1: 248,
-    2: 248,
+    1: 249,
+    2: 249,
     3: 239,
-    4: 242,
+    4: 243,
     5: 247,
     6: 246,
     7: 247,
@@ -4243,34 +4479,34 @@ export const BAT_MONSTER_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
     11: 247,
     12: 248,
     13: 245,
-    14: 239,
-    15: 243,
-    16: 239,
+    14: 240,
+    15: 244,
+    16: 240,
   }),
   frameAnchorsX: Object.freeze({
-    1: 0.502,
-    2: 0.51,
-    3: 0.54,
-    4: 0.46,
+    1: 0.504,
+    2: 0.514,
+    3: 0.518,
+    4: 0.549,
     5: 0.52,
-    6: 0.54,
-    7: 0.56,
-    8: 0.504,
-    9: 0.514,
+    6: 0.551,
+    7: 0.588,
+    8: 0.51,
+    9: 0.516,
     10: 0.51,
-    11: 0.512,
-    12: 0.45,
-    13: 0.52,
-    14: 0.54,
-    15: 0.46,
-    16: 0.502,
+    11: 0.514,
+    12: 0.488,
+    13: 0.531,
+    14: 0.502,
+    15: 0.521,
+    16: 0.504,
   }),
 });
 
 /**
  * Pixel-verified 4×4 master sprite sheet for Spider Boss (1024×1024 RGBA, 256×256 cells).
- * Frame #01 visible body height = 0.895. To match 135% of Standard Rider (0.787):
- * renderScale = (0.7871 * 1.35) / 0.895 ≈ 1.187.
+ * Frame #01 visible body height = 230/256 (0.8984). Universal 100% Rider idle height (0.7871):
+ * renderScale = 0.7871 / 0.8984 ≈ 0.876.
  */
 export const SPIDER_BOSS_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
   assetPath: MONSTER_ASSET_PATHS.spiderSheet,
@@ -4280,53 +4516,122 @@ export const SPIDER_BOSS_SHEET_CONFIG: SpriteSheetGridConfig = Object.freeze({
   rows: 4,
   frameWidth: 256,
   frameHeight: 256,
-  baselineY: 247,
-  anchorX: 0.502,
-  renderScale: 1.187,
+  baselineY: 249,
+  anchorX: 0.508,
+  renderScale: 0.876,
   targetAnchorY: 0.90625,
   frameBaselines: Object.freeze({
-    1: 247,
-    2: 248,
-    3: 246,
-    4: 245,
+    1: 249,
+    2: 249,
+    3: 247,
+    4: 246,
     5: 247,
-    6: 245,
+    6: 246,
     7: 246,
     8: 248,
     9: 248,
     10: 247,
     11: 248,
     12: 249,
-    13: 247,
+    13: 248,
     14: 245,
     15: 247,
-    16: 245,
+    16: 246,
   }),
   frameAnchorsX: Object.freeze({
-    1: 0.502,
-    2: 0.498,
-    3: 0.46,
-    4: 0.46,
-    5: 0.514,
-    6: 0.56,
-    7: 0.57,
-    8: 0.5,
-    9: 0.506,
-    10: 0.54,
-    11: 0.5,
-    12: 0.529,
-    13: 0.504,
-    14: 0.56,
-    15: 0.48,
-    16: 0.53,
+    1: 0.508,
+    2: 0.5,
+    3: 0.492,
+    4: 0.529,
+    5: 0.516,
+    6: 0.602,
+    7: 0.613,
+    8: 0.506,
+    9: 0.504,
+    10: 0.561,
+    11: 0.504,
+    12: 0.512,
+    13: 0.502,
+    14: 0.613,
+    15: 0.473,
+    16: 0.555,
   }),
+});
+
+export const ANCIENT_GRUNT_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_ancient_grunt',
+  displayName: 'Ancient Grunt',
+  role: 'enemy',
+  attackRange: 'melee',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
+  sheet: ANCIENT_GRUNT_SHEET_CONFIG,
+  portraitAsset: null,
+  facing: 'left',
+  idleFramePeriodMs: 800,
+  vfxTheme: 'none',
+  airborneUltimate: false,
+  ultimateLiftRatio: 0,
+  matchEnemyIds: Object.freeze([]),
+  matchEnemyIdTokens: Object.freeze(['ancient_grunt']),
+});
+
+export const MANTIS_STALKER_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_mantis_stalker',
+  displayName: 'Mantis Stalker',
+  role: 'enemy',
+  attackRange: 'melee',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
+  sheet: MANTIS_STALKER_SHEET_CONFIG,
+  portraitAsset: null,
+  facing: 'left',
+  idleFramePeriodMs: 560,
+  vfxTheme: 'none',
+  airborneUltimate: false,
+  ultimateLiftRatio: 0,
+  matchEnemyIds: Object.freeze([]),
+  matchEnemyIdTokens: Object.freeze(['mantis_stalker']),
+});
+
+export const BEETLE_GUARDIAN_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_beetle_guardian',
+  displayName: 'Beetle Guardian',
+  role: 'enemy',
+  attackRange: 'melee',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
+  sheet: BEETLE_GUARDIAN_SHEET_CONFIG,
+  portraitAsset: null,
+  facing: 'left',
+  idleFramePeriodMs: 900,
+  vfxTheme: 'armor',
+  airborneUltimate: false,
+  ultimateLiftRatio: 0,
+  matchEnemyIds: Object.freeze([]),
+  matchEnemyIdTokens: Object.freeze(['beetle_guardian']),
+});
+
+export const MOTH_SHAMAN_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
+  monsterId: 'monster_moth_shaman',
+  displayName: 'Moth Shaman',
+  role: 'enemy',
+  attackRange: 'ranged',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
+  sheet: MOTH_SHAMAN_SHEET_CONFIG,
+  portraitAsset: null,
+  facing: 'left',
+  idleFramePeriodMs: 620,
+  vfxTheme: 'mystic',
+  airborneUltimate: false,
+  ultimateLiftRatio: 0,
+  matchEnemyIds: Object.freeze([]),
+  matchEnemyIdTokens: Object.freeze(['moth_shaman']),
 });
 
 export const BAT_MONSTER_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freeze({
   monsterId: 'monster_bat_man',
   displayName: 'Bat Monster',
   role: 'mini_boss',
-  targetHeightRatio: 1.15,
+  attackRange: 'melee',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
   sheet: BAT_MONSTER_SHEET_CONFIG,
   portraitAsset: MONSTER_ASSET_PATHS.batPortrait,
   facing: 'left',
@@ -4341,7 +4646,8 @@ export const SPIDER_BOSS_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freez
   monsterId: 'monster_spider_boss',
   displayName: 'Spider Boss',
   role: 'chapter_boss',
-  targetHeightRatio: 1.35,
+  attackRange: 'melee',
+  targetHeightRatio: UNIVERSAL_CHARACTER_SCALE_RATIO,
   sheet: SPIDER_BOSS_SHEET_CONFIG,
   portraitAsset: MONSTER_ASSET_PATHS.spiderPortrait,
   facing: 'left',
@@ -4354,6 +4660,10 @@ export const SPIDER_BOSS_ANIMATION_CONFIG: MonsterAnimationConfig = Object.freez
 
 export const MONSTER_ANIMATION_REGISTRY: Readonly<Record<string, MonsterAnimationConfig>> =
   Object.freeze({
+    [ANCIENT_GRUNT_ANIMATION_CONFIG.monsterId]: ANCIENT_GRUNT_ANIMATION_CONFIG,
+    [MANTIS_STALKER_ANIMATION_CONFIG.monsterId]: MANTIS_STALKER_ANIMATION_CONFIG,
+    [BEETLE_GUARDIAN_ANIMATION_CONFIG.monsterId]: BEETLE_GUARDIAN_ANIMATION_CONFIG,
+    [MOTH_SHAMAN_ANIMATION_CONFIG.monsterId]: MOTH_SHAMAN_ANIMATION_CONFIG,
     [BAT_MONSTER_ANIMATION_CONFIG.monsterId]: BAT_MONSTER_ANIMATION_CONFIG,
     [SPIDER_BOSS_ANIMATION_CONFIG.monsterId]: SPIDER_BOSS_ANIMATION_CONFIG,
   });
@@ -4370,6 +4680,9 @@ export function getMonsterAnimationConfigByEnemyId(
     if (spriteAsset && cfg.sheet.assetPath === spriteAsset) {
       return cfg;
     }
+    if (enemyId && cfg.matchEnemyIdTokens?.some((token) => enemyId.includes(token))) {
+      return cfg;
+    }
   }
   return null;
 }
@@ -4377,6 +4690,76 @@ export function getMonsterAnimationConfigByEnemyId(
 export interface MonsterAnimationValidationResult {
   readonly valid: boolean;
   readonly errors: readonly string[];
+}
+
+export interface MonsterFrameSourceRect {
+  readonly frameIndex: number;
+  readonly col: number;
+  readonly row: number;
+  readonly srcX: number;
+  readonly srcY: number;
+  readonly srcWidth: number;
+  readonly srcHeight: number;
+  readonly baselineY: number;
+  readonly anchorX: number;
+}
+
+/** Resolves exact 1-based frame source coordinates inside a 4x4 monster sprite sheet. */
+export function getMonsterFrameSourceRect(
+  cfg: MonsterAnimationConfig,
+  frameIndex: number,
+  naturalWidth?: number,
+  naturalHeight?: number
+): MonsterFrameSourceRect {
+  const { sheet } = cfg;
+  const totalCells = sheet.columns * sheet.rows;
+  const safeFrame = Math.max(1, Math.min(totalCells, Math.round(frameIndex)));
+  const zeroBased = safeFrame - 1;
+  const col = zeroBased % sheet.columns;
+  const row = Math.floor(zeroBased / sheet.columns);
+  const w =
+    naturalWidth && naturalWidth > 0 ? naturalWidth / sheet.columns : sheet.frameWidth;
+  const h =
+    naturalHeight && naturalHeight > 0 ? naturalHeight / sheet.rows : sheet.frameHeight;
+  return {
+    frameIndex: safeFrame,
+    col,
+    row,
+    srcX: Math.round(col * w),
+    srcY: Math.round(row * h),
+    srcWidth: Math.round(w),
+    srcHeight: Math.round(h),
+    baselineY: sheet.frameBaselines?.[safeFrame] ?? sheet.baselineY,
+    anchorX: sheet.frameAnchorsX?.[safeFrame] ?? sheet.anchorX,
+  };
+}
+
+/** Validates decoded image dimensions against a 4x4 monster sheet (1024x1024 or 2048x2048). */
+export function validateMonsterSpriteSheetDimensions(
+  cfg: MonsterAnimationConfig,
+  naturalWidth: number,
+  naturalHeight: number
+): MonsterAnimationValidationResult {
+  const errors: string[] = [];
+  const { sheet } = cfg;
+  if (!Number.isFinite(naturalWidth) || !Number.isFinite(naturalHeight) || naturalWidth <= 0 || naturalHeight <= 0) {
+    errors.push(`${cfg.monsterId}: invalid decoded dimensions ${naturalWidth}x${naturalHeight}`);
+    return { valid: false, errors };
+  }
+  const isSupportedSquare =
+    (naturalWidth === 1024 && naturalHeight === 1024) ||
+    (naturalWidth === 2048 && naturalHeight === 2048);
+  if (!isSupportedSquare) {
+    errors.push(
+      `${cfg.monsterId}: expected 1024x1024 or 2048x2048 sprite sheet, decoded ${naturalWidth}x${naturalHeight}`
+    );
+  }
+  if (naturalWidth % sheet.columns !== 0 || naturalHeight % sheet.rows !== 0) {
+    errors.push(
+      `${cfg.monsterId}: decoded dimensions ${naturalWidth}x${naturalHeight} are not divisible by ${sheet.columns}x${sheet.rows}`
+    );
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 export function validateMonsterSpriteSheetConfig(
@@ -4440,7 +4823,7 @@ export function resolveMonsterAnimationFrame(
     readonly actionPhase?: 'windup' | 'hit' | 'recovery' | null;
     /** Alternating 0/1 tick from natural idle clock (never scaled by battle speed). */
     readonly idleTick: number;
-    /** Alternating 0/1 tick for multi-frame run / follow-through pacing. */
+    /** Monotonic step counter (0, 1, 2, ...) reset per action phase for multi-frame beats. */
     readonly subTick: number;
   }
 ): MonsterFrameSample {
@@ -4515,27 +4898,42 @@ export function resolveMonsterAnimationFrame(
       };
     }
 
-    // Basic Attack lifecycle: Run A/B approach during windup -> Anticipation -> Impact/Follow-through -> Recovery
+    // Basic Attack lifecycle:
+    // - Melee: Run A (03) -> Run B (04) -> Anticipation (05) -> Impact (06) -> Follow-through (07) -> Recovery (08)
+    // - Ranged: Stationary Anticipation (05) -> Impact (06) -> Follow-through (07) -> Recovery (08)
     if (params.actionPhase === 'windup') {
-      return params.subTick % 2 === 0
-        ? {
+      const step = Math.max(0, Math.floor(params.subTick));
+      if (cfg.attackRange !== 'ranged') {
+        if (step === 0) {
+          return {
             state: 'RUN',
             frameIndex: MONSTER_POSE_FRAMES.RUN_A,
             airborneOffsetRatio: 0,
             showVfx: false,
-          }
-        : {
-            state: 'BASIC_ATTACK',
-            frameIndex: MONSTER_POSE_FRAMES.BASIC_ANTICIPATION,
+          };
+        }
+        if (step === 1) {
+          return {
+            state: 'RUN',
+            frameIndex: MONSTER_POSE_FRAMES.RUN_B,
             airborneOffsetRatio: 0,
             showVfx: false,
           };
+        }
+      }
+      return {
+        state: 'BASIC_ATTACK',
+        frameIndex: MONSTER_POSE_FRAMES.BASIC_ANTICIPATION,
+        airborneOffsetRatio: 0,
+        showVfx: cfg.attackRange === 'ranged',
+      };
     }
     if (params.actionPhase === 'hit') {
+      const step = Math.max(0, Math.floor(params.subTick));
       return {
         state: 'BASIC_ATTACK',
         frameIndex:
-          params.subTick % 2 === 0
+          step === 0
             ? MONSTER_POSE_FRAMES.BASIC_IMPACT
             : MONSTER_POSE_FRAMES.BASIC_FOLLOW_THROUGH,
         airborneOffsetRatio: 0,
@@ -4578,6 +4976,10 @@ export function preloadMonsterAssets(paths: readonly (string | null | undefined)
 
 export function preloadAllChapter01MonsterAssets(): void {
   preloadMonsterAssets([
+    MONSTER_ASSET_PATHS.ancientGruntSheet,
+    MONSTER_ASSET_PATHS.mantisStalkerSheet,
+    MONSTER_ASSET_PATHS.beetleGuardianSheet,
+    MONSTER_ASSET_PATHS.mothShamanSheet,
     MONSTER_ASSET_PATHS.batSheet,
     MONSTER_ASSET_PATHS.batPortrait,
     MONSTER_ASSET_PATHS.spiderSheet,

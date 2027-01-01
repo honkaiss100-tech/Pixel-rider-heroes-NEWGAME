@@ -32,9 +32,11 @@ import {
   getUnitCurrentHp,
   getUnitHpRatio,
   getUnitShieldInstances,
+  hasUnitDefeatedEventSinceRevive,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
   normalizeCooldownSecondsToMs,
+  purgePendingStateForDefeatedUnit,
   validateReservationsForUnits,
 } from '../../combatState';
 import type {
@@ -3651,10 +3653,23 @@ export function resolveNextScheduledSkillHit(
     expectedTargetSide: 'enemy',
   });
 
-  // If this locked target is already defeated, cancel/skip its remaining hits
-  // without retargeting — other valid locked targets may continue!
+  // If this locked target is already defeated/invalid/disposed, cancel/skip ALL
+  // remaining unapplied hits targeting that dead unit immediately without retargeting.
+  // Other valid locked targets in AoE/multi-target sequences continue cleanly.
   if (!hitValidation.valid) {
-    appliedKeys.add(nextStep.hitKey);
+    const shouldSkipAllForTarget =
+      hitValidation.reason === 'TARGET_DEFEATED' ||
+      hitValidation.reason === 'INVALID_TARGET' ||
+      hitValidation.reason === 'TARGET_DISPOSED';
+    if (shouldSkipAllForTarget) {
+      for (const step of hitPlan) {
+        if (!appliedKeys.has(step.hitKey) && step.targetBattleUnitId === nextStep.targetBattleUnitId) {
+          appliedKeys.add(step.hitKey);
+        }
+      }
+    } else {
+      appliedKeys.add(nextStep.hitKey);
+    }
     const updatedKeys = Array.from(appliedKeys);
     const remainingAfterSkip = hitPlan.filter((s) => !appliedKeys.has(s.hitKey));
     const allDone = remainingAfterSkip.length === 0;
@@ -3960,20 +3975,23 @@ export function resolveNextScheduledSkillHit(
       });
     }
     if (survival.defeated) {
-      next = appendExecutionEvent(
-        next,
-        'UNIT_DEFEATED',
-        {
-          timestampMs: next.simulationTimeMs,
-          actorBattleUnitId: caster.battleUnitId,
-          targetBattleUnitId: target.battleUnitId,
-          actionId: action.actionId,
-          skillId: projectedSkill.skillId,
-          damageResult,
-          message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
-        },
-        emitted
-      );
+      next = purgePendingStateForDefeatedUnit(next, target.battleUnitId);
+      if (!hasUnitDefeatedEventSinceRevive(next, target.battleUnitId)) {
+        next = appendExecutionEvent(
+          next,
+          'UNIT_DEFEATED',
+          {
+            timestampMs: next.simulationTimeMs,
+            actorBattleUnitId: caster.battleUnitId,
+            targetBattleUnitId: target.battleUnitId,
+            actionId: action.actionId,
+            skillId: projectedSkill.skillId,
+            damageResult,
+            message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
+          },
+          emitted
+        );
+      }
       next = syncTeamAurasAndContinuousPassives(next, {
         emitAuraEvents: true,
         emittedCollector: emitted,

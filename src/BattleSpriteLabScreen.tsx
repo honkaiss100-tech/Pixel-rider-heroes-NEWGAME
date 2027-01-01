@@ -42,9 +42,11 @@ import {
   useSkillCutsceneController,
 } from './skillAnimation';
 import type { CinematicPlaybackMode, SkillAnimationSequence } from './skillAnimation';
+import MonsterAnimationPreview from './MonsterAnimationPreview';
 
 export interface BattleSpriteLabScreenProps {
   onClose: () => void;
+  onStartMonsterTestBattle?: () => void;
 }
 
 const SCALE_OPTIONS = [1, 2, 4] as const;
@@ -57,6 +59,7 @@ type ScaleOption = (typeof SCALE_OPTIONS)[number];
  */
 export default function BattleSpriteLabScreen({
   onClose,
+  onStartMonsterTestBattle,
 }: BattleSpriteLabScreenProps) {
   const [scale, setScale] = useState<ScaleOption>(() => {
     if (typeof window !== 'undefined' && (window.innerWidth < 1100 || window.innerHeight <= 480)) {
@@ -73,7 +76,7 @@ export default function BattleSpriteLabScreen({
   const [reports, setReports] = useState<Record<string, BattleSpriteAssetReport>>({});
 
   // Phase 04.9-P0.4: Shared Cutscene Controller reused identically with BattleScreen
-  const [labMode, setLabMode] = useState<'batch01' | 'kuugaAnim'>('batch01');
+  const [labMode, setLabMode] = useState<'batch01' | 'kuugaAnim' | 'monsterAnim'>('batch01');
   const [animSeqKey, setAnimSeqKey] = useState<'basicAttack' | 'activeSkill' | 'ultimateSkill'>('basicAttack');
   const [animSpeed, setAnimSpeed] = useState<BattleSpeedMode>(1);
   const [animMode, setAnimMode] = useState<CinematicPlaybackMode>('normal');
@@ -303,6 +306,22 @@ export default function BattleSpriteLabScreen({
           </button>
           <button
             type="button"
+            onClick={() => {
+              cancelAnimationLoop();
+              clearPassivePreview();
+              setLabMode('monsterAnim');
+            }}
+            aria-pressed={labMode === 'monsterAnim'}
+            className={`cursor-pointer border px-2.5 py-1.5 font-pixel text-[8px] ${
+              labMode === 'monsterAnim'
+                ? 'border-[#22C55E] bg-[#22C55E] text-[#0C0E12]'
+                : 'border-[#303642] bg-[#0C0E12] text-[#86EFAC] hover:border-[#22C55E]'
+            }`}
+          >
+            MONSTER PREVIEW
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             className="cursor-pointer border border-[#303642] bg-[#0C0E12] px-3 py-1.5 font-pixel text-[9px] text-[#E8E9ED] hover:border-[#D4B477] hover:text-[#D4B477]"
           >
@@ -410,7 +429,17 @@ export default function BattleSpriteLabScreen({
       </div>
 
       {/* Scrollable Stage */}
-      {labMode === 'kuugaAnim' ? (
+      {labMode === 'monsterAnim' ? (
+        <MonsterAnimationPreview
+          scale={scale}
+          showBaseline={showBaseline}
+          showBounds={showBounds}
+          showAnchor={showAnchor}
+          showChecker={showChecker}
+          onClose={onClose}
+          onStartMonsterTestBattle={onStartMonsterTestBattle}
+        />
+      ) : labMode === 'kuugaAnim' ? (
         <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
           {/* Sequence & Playback Controls */}
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border border-[#303642] bg-[#181C24] p-2.5">

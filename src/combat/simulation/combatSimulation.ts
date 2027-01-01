@@ -41,9 +41,11 @@ import {
   getCombatUnitById,
   getUnitRemainingWaitMs,
   getUnitShieldInstances,
+  hasUnitDefeatedEventSinceRevive,
   initializeSessionSkillCooldowns,
   isUnitEligibleForAction,
   isUnitEligibleForNormalTarget,
+  purgePendingStateForDefeatedUnit,
 } from '../../combatState';
 import type {
   ActionState,
@@ -1786,20 +1788,23 @@ function executeBasicAttackHit(
       });
     }
     if (survival.defeated) {
-      next = appendEvent(
-        next,
-        'UNIT_DEFEATED',
-        {
-          timestampMs: next.simulationTimeMs,
-          actorBattleUnitId: actor.battleUnitId,
-          targetBattleUnitId: target.battleUnitId,
-          actionId: action.actionId,
-          skillId: skillRes.skill.skillId,
-          damageResult,
-          message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
-        },
-        emitted
-      );
+      next = purgePendingStateForDefeatedUnit(next, target.battleUnitId);
+      if (!hasUnitDefeatedEventSinceRevive(next, target.battleUnitId)) {
+        next = appendEvent(
+          next,
+          'UNIT_DEFEATED',
+          {
+            timestampMs: next.simulationTimeMs,
+            actorBattleUnitId: actor.battleUnitId,
+            targetBattleUnitId: target.battleUnitId,
+            actionId: action.actionId,
+            skillId: skillRes.skill.skillId,
+            damageResult,
+            message: `${target.slotId} ${target.displayName} DEFEATED (overkill ${damageResult.overkillDamage})`,
+          },
+          emitted
+        );
+      }
       next = syncTeamAurasAndContinuousPassives(next, {
         emitAuraEvents: true,
         emittedCollector: emitted,
@@ -2348,7 +2353,7 @@ export function stepCombatSimulation(
         progressed = true;
         const outcome = checkBattleOutcome(next);
         if (outcome) {
-          next = finalizeBattleOutcome(next, outcome, emitted);
+          next = handleEncounterOutcome(next, outcome, emitted);
           break;
         }
       } else if (

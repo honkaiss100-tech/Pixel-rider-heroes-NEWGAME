@@ -22,11 +22,12 @@ import {
   settleAuthorizedBattleResult,
 } from './progression/equipmentFarming';
 import type { BattleSettlementOutcome } from './progression/equipmentFarming';
-import { DEFAULT_SAVE_SLOT_ID } from './combatState';
+import { DEFAULT_SAVE_SLOT_ID, createDevPrototypeSnapshot } from './combatState';
 import type { BattleResultSnapshot } from './combatState';
 import AdventureScreen from './modes/AdventureScreen';
 import {
   BURNING_CHURCH_STAGE,
+  DEV_MONSTER_TEST_STAGE,
   getCampaignStageById,
   isStageEnterable,
 } from './battleData';
@@ -1507,6 +1508,21 @@ export default function App() {
     setScreen('battle');
   }, [screen]);
 
+  const handleStartMonsterTestBattle = useCallback(() => {
+    if (transitionLockRef.current || screen === 'battle') {
+      return;
+    }
+    const baseSnapshot = createDevPrototypeSnapshot();
+    lastBattleResultSnapshotRef.current = null;
+    setLastBattleSettlement(null);
+    setActiveBattleSnapshot({
+      ...baseSnapshot,
+      stageId: DEV_MONSTER_TEST_STAGE.stageId,
+    });
+    setPreviousScreen('spritelab');
+    setScreen('battle');
+  }, [screen]);
+
   const inventoryRef = useRef<PlayerInventoryState>(inventory);
   inventoryRef.current = inventory;
   const lastBattleResultSnapshotRef = useRef<BattleResultSnapshot | null>(null);
@@ -2339,7 +2355,10 @@ export default function App() {
           onReturnToTitle={handleReturnToTitle}
         />
       ) : screen === 'spritelab' ? (
-        <BattleSpriteLabScreen onClose={handleCloseSpriteLab} />
+        <BattleSpriteLabScreen
+          onClose={handleCloseSpriteLab}
+          onStartMonsterTestBattle={handleStartMonsterTestBattle}
+        />
       ) : screen === 'team' ? (
         (() => {
           const activeStage =

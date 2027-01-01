@@ -100,6 +100,14 @@ export interface ModeUiText {
   readonly wavesLabel: string;
   readonly waveSingularLabel: string;
   readonly bossBadge: string;
+  readonly miniBossBadge: string;
+  readonly chapterBossBadge: string;
+  readonly encounterNormal: string;
+  readonly encounterElite: string;
+  readonly encounterMiniBoss: string;
+  readonly encounterPreBoss: string;
+  readonly encounterChapterBoss: string;
+  readonly difficultyTargetLabel: string;
   readonly teamSizeLabel: string;
   readonly prereqPrefix: string;
   readonly rewardsUnconfiguredNote: string;
@@ -191,6 +199,14 @@ export const MODE_UI_TEXT: Readonly<Record<Language, ModeUiText>> = Object.freez
     wavesLabel: 'Waves',
     waveSingularLabel: 'Wave',
     bossBadge: 'BOSS',
+    miniBossBadge: 'MINI BOSS',
+    chapterBossBadge: 'CHAPTER BOSS',
+    encounterNormal: 'Normal',
+    encounterElite: 'Elite',
+    encounterMiniBoss: 'Mini Boss',
+    encounterPreBoss: 'Pre-Boss',
+    encounterChapterBoss: 'Chapter Boss',
+    difficultyTargetLabel: 'Difficulty',
     teamSizeLabel: 'Squad',
     prereqPrefix: 'Clear first:',
     rewardsUnconfiguredNote: 'Gold / EXP / item drop table not configured yet.',
@@ -280,6 +296,14 @@ export const MODE_UI_TEXT: Readonly<Record<Language, ModeUiText>> = Object.freez
     wavesLabel: 'ระลอก',
     waveSingularLabel: 'ระลอก',
     bossBadge: 'BOSS',
+    miniBossBadge: 'MINI BOSS',
+    chapterBossBadge: 'CHAPTER BOSS',
+    encounterNormal: 'ปกติ',
+    encounterElite: 'ชั้นยอด',
+    encounterMiniBoss: 'มินิบอส',
+    encounterPreBoss: 'ก่อนบอส',
+    encounterChapterBoss: 'บอสประจำบท',
+    difficultyTargetLabel: 'ความยาก',
     teamSizeLabel: 'ขนาดทีม',
     prereqPrefix: 'ต้องผ่านด่าน:',
     rewardsUnconfiguredNote: 'ยังไม่ได้ตั้งค่ารางวัล Gold / EXP / ไอเทมสำหรับด่านนี้',

@@ -62,6 +62,10 @@ import type {
   TeamFormationSlot,
 } from './skillDatabase';
 import {
+  buildResolvedMonsterSkill,
+  getMonsterSkillById,
+} from './monsterDatabase';
+import {
   MAX_TEAM_SIZE,
   MIN_BATTLE_TEAM_SIZE,
   TEAM_POSITIONS,
@@ -1454,7 +1458,7 @@ function buildSkillSlotRef(
     };
   }
 
-  const def = resolvedDefinition ?? getSkillById(skillId) ?? null;
+  const def = resolvedDefinition ?? getSkillById(skillId) ?? getMonsterSkillById(skillId) ?? null;
   if (!def) {
     diagnostics.push({
       severity: 'warning',
@@ -1596,6 +1600,102 @@ export function setUnitCurrentHp(
     playerUnits: nextPlayers,
     enemyUnits: nextEnemies,
   };
+}
+
+/**
+ * Checks whether a UNIT_DEFEATED event has already been committed for this
+ * battleUnitId after its most recent UNIT_REVIVED event (if any).
+ * Prevents duplicate death commits from repeated/stale damage checks while
+ * preserving compatibility with existing Self-Revive / Active Revive mechanics.
+ */
+export function hasUnitDefeatedEventSinceRevive(
+  session: CombatSession,
+  battleUnitId: string
+): boolean {
+  const events = session.events;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const evt = events[i];
+    if (evt.targetBattleUnitId !== battleUnitId) continue;
+    if (evt.type === 'UNIT_REVIVED') return false;
+    if (evt.type === 'UNIT_DEFEATED') return true;
+  }
+  return false;
+}
+
+/**
+ * Authoritative runtime cleanup executed immediately when a unit transitions
+ * to terminal defeated state:
+ *  - Ensures HP clamped to 0, lifeState === 'defeated', actionTiming === 'inactive'
+ *  - Removes pendingCounterattacks referencing the defeated unit as actor or target
+ *  - Removes pending skillReservations belonging to a defeated player slot
+ * Never mutates historical records (events, defeatedWaveEnemyHistory, result snapshot).
+ */
+export function purgePendingStateForDefeatedUnit(
+  session: CombatSession,
+  battleUnitId: string
+): CombatSession {
+  const unit = getCombatUnitById(session, battleUnitId);
+  let next = session;
+
+  if (unit && (unit.currentHp > 0 || unit.lifeState !== 'defeated' || unit.actionTiming.actionState !== 'inactive')) {
+    const nextActionTiming: UnitActionTiming = {
+      ...unit.actionTiming,
+      actionState: 'inactive',
+      nextReadyAtMs: null,
+      readySinceMs: null,
+    };
+    const updateUnits = (list: readonly CombatUnit[]): readonly CombatUnit[] =>
+      list.map((u) =>
+        u.battleUnitId === battleUnitId
+          ? {
+              ...u,
+              currentHp: 0,
+              lifeState: 'defeated' as const,
+              actionTiming: nextActionTiming,
+              actionTimer: deriveActionTimerFromTiming(nextActionTiming, next.simulationTimeMs),
+            }
+          : u
+      );
+    next = {
+      ...next,
+      playerUnits:
+        unit.side === 'player' ? updateUnits(next.playerUnits) : next.playerUnits,
+      enemyUnits:
+        unit.side === 'enemy' ? updateUnits(next.enemyUnits) : next.enemyUnits,
+    };
+  }
+
+  const prevCounters = next.pendingCounterattacks ?? [];
+  const nextCounters =
+    prevCounters.length > 0
+      ? prevCounters.filter(
+          (c) =>
+            c.actorBattleUnitId !== battleUnitId &&
+            c.targetBattleUnitId !== battleUnitId
+        )
+      : prevCounters;
+
+  const prevRes = next.skillReservations ?? [];
+  const nextRes =
+    unit?.side === 'player' && prevRes.length > 0
+      ? prevRes
+          .filter((r) => r.teamSlotId !== unit.slotId)
+          .map((r, idx) => ({ ...r, reservationOrder: idx + 1 }))
+      : prevRes;
+
+  if (nextCounters.length !== prevCounters.length || nextRes.length !== prevRes.length) {
+    next = {
+      ...next,
+      ...(nextCounters.length !== prevCounters.length
+        ? { pendingCounterattacks: nextCounters }
+        : {}),
+      ...(nextRes.length !== prevRes.length
+        ? { skillReservations: nextRes }
+        : {}),
+    };
+  }
+
+  return next;
 }
 
 export function clampShield(value: number): number {
@@ -2235,6 +2335,23 @@ export function buildEnemyCombatUnits(
       ),
     };
 
+    const resolvedSkillEntries: Partial<Record<SkillSlotKey, ResolvedSkillData>> = {};
+    for (const slotKey of [
+      'basicAttack',
+      'activeSkill',
+      'ultimateSkill',
+      'passiveSkill',
+    ] as const) {
+      const slotDef = skills[slotKey].definition;
+      if (slotDef && getMonsterSkillById(slotDef.skillId)) {
+        resolvedSkillEntries[slotKey] = buildResolvedMonsterSkill(slotDef, slotKey);
+      }
+    }
+    const resolvedSkillData =
+      Object.keys(resolvedSkillEntries).length > 0
+        ? Object.freeze(resolvedSkillEntries)
+        : undefined;
+
     const resolvedElement = enemy.element ?? null;
     const resolvedAttribute = enemy.attribute ?? undefined;
 
@@ -2258,6 +2375,7 @@ export function buildEnemyCombatUnits(
       actionTimer,
       actionTiming,
       skills,
+      resolvedSkillData,
       statusEffects: [],
       assets: {
         battleSprite: enemy.battleSpriteAsset ?? null,

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { RIDER_BY_ID, RIDER_FORMS, getRiderBaseForm, resolveEffectiveFormTraits } from './riderDatabase';
 import type { ElementId } from './riderDatabase';
@@ -18,10 +18,13 @@ import {
   buildSpriteSheetFrameOverride,
   classifyAttackMovementProfile,
   getMonsterAnimationConfigByEnemyId,
+  getMonsterFrameSourceRect,
   getRiderSkillAnimationConfig,
   getSkillAnimationSequenceBySkillId,
   resolveBattleFrameForPhase,
   resolveMonsterAnimationFrame,
+  validateMonsterSpriteSheetConfig,
+  validateMonsterSpriteSheetDimensions,
 } from './skillAnimation';
 import type {
   AttackMovementProfile,
@@ -480,17 +483,83 @@ const AnimatedMonsterSprite = memo(function AnimatedMonsterSprite({
   anchorX: number;
   isPaused: boolean;
 }) {
-  const [failedAssetPath, setFailedAssetPath] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<{ path: string; reason: string } | null>(null);
+  const [portraitFailedPath, setPortraitFailedPath] = useState<string | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{ path: string; w: number; h: number } | null>(
+    null
+  );
   const override = buildSpriteSheetFrameOverride(monsterConfig.sheet, sample.frameIndex);
+  const frameRect = getMonsterFrameSourceRect(
+    monsterConfig,
+    sample.frameIndex,
+    naturalSize?.path === override.assetPath ? naturalSize.w : undefined,
+    naturalSize?.path === override.assetPath ? naturalSize.h : undefined
+  );
+  const isSheetFailed = sheetError?.path === override.assetPath;
+  const fallbackReason = isSheetFailed ? sheetError.reason : null;
+  const idleClass =
+    sample.state === 'IDLE'
+      ? monsterConfig.vfxTheme === 'sonic' || monsterConfig.vfxTheme === 'mystic'
+        ? 'battle-monster-idle-bat'
+        : 'battle-monster-idle-spider'
+      : '';
+  const pausedClass = isPaused ? 'battle-anim-paused' : '';
 
-  if (failedAssetPath === override.assetPath) {
-    return <EnemyRiderSilhouette enemy={enemy} canvasPx={canvasPx} />;
+  // Static approved portrait fallback if the 4×4 sheet fails to load or fails dimension check
+  if (isSheetFailed) {
+    const portraitPath = monsterConfig.portraitAsset;
+    if (portraitPath && portraitFailedPath !== portraitPath) {
+      const staticPx = Math.round(canvasPx * monsterConfig.targetHeightRatio * 0.85);
+      const staticLeft = canvasPx * anchorX - staticPx * 0.5;
+      const staticTop = canvasPx * override.targetAnchorY - staticPx;
+      return (
+        <div
+          className="pointer-events-none relative shrink-0 select-none overflow-visible"
+          style={{ width: `${canvasPx}px`, height: `${canvasPx}px` }}
+          data-monster-id={monsterConfig.monsterId}
+          data-monster-state={sample.state}
+          data-asset-status="portrait_fallback"
+          data-fallback-reason={fallbackReason ?? 'Sheet failed to load'}
+          data-resolved-asset={portraitPath}
+          data-facing={monsterConfig.facing}
+        >
+          <img
+            src={portraitPath}
+            alt={`${monsterConfig.displayName} (static portrait fallback)`}
+            draggable={false}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              console.warn(
+                `[MonsterAsset] Static portrait fallback also failed for ${monsterConfig.monsterId}: ${portraitPath}`
+              );
+              setPortraitFailedPath(portraitPath);
+            }}
+            className={`pixel-art absolute object-contain select-none ${idleClass} ${pausedClass}`}
+            style={{
+              left: `${staticLeft}px`,
+              top: `${staticTop}px`,
+              width: `${staticPx}px`,
+              height: `${staticPx}px`,
+            }}
+          />
+        </div>
+      );
+    }
+    return (
+      <div
+        className="pointer-events-none relative h-full w-full"
+        data-monster-id={monsterConfig.monsterId}
+        data-asset-status="silhouette_fallback"
+        data-fallback-reason={fallbackReason ?? 'Sheet and portrait failed to load'}
+      >
+        <EnemyRiderSilhouette enemy={enemy} canvasPx={canvasPx} />
+      </div>
+    );
   }
 
-  const totalCells = override.columns * override.rows;
-  const frameIdx = Math.max(1, Math.min(totalCells, Math.round(override.frameIndex))) - 1;
-  const col = frameIdx % override.columns;
-  const row = Math.floor(frameIdx / override.columns);
+  const col = frameRect.col;
+  const row = frameRect.row;
   const cellPx = canvasPx * override.renderScale;
   const footOffsetFromTopPx = (override.baselineY / override.frameHeight) * cellPx;
   const targetFootY = canvasPx * override.targetAnchorY;
@@ -499,13 +568,7 @@ const AnimatedMonsterSprite = memo(function AnimatedMonsterSprite({
   const topPx = targetFootY - footOffsetFromTopPx;
   const airborneLiftPx =
     sample.airborneOffsetRatio > 0 ? Math.round(canvasPx * sample.airborneOffsetRatio) : 0;
-  const idleClass =
-    sample.state === 'IDLE'
-      ? monsterConfig.vfxTheme === 'web'
-        ? 'battle-monster-idle-spider'
-        : 'battle-monster-idle-bat'
-      : '';
-  const pausedClass = isPaused ? 'battle-anim-paused' : '';
+  const decodedReady = naturalSize?.path === override.assetPath;
 
   return (
     <div
@@ -513,10 +576,14 @@ const AnimatedMonsterSprite = memo(function AnimatedMonsterSprite({
       style={{ width: `${canvasPx}px`, height: `${canvasPx}px` }}
       data-monster-id={monsterConfig.monsterId}
       data-monster-state={sample.state}
-      data-sheet-frame={frameIdx + 1}
+      data-sheet-frame={frameRect.frameIndex}
+      data-frame-rect={`${frameRect.srcX},${frameRect.srcY},${frameRect.srcWidth},${frameRect.srcHeight}`}
+      data-asset-status={decodedReady ? 'loaded' : 'loading'}
+      data-natural-size={decodedReady ? `${naturalSize.w}x${naturalSize.h}` : undefined}
+      data-resolved-asset={override.assetPath}
       data-facing={monsterConfig.facing}
       role="img"
-      aria-label={`${monsterConfig.displayName} ${sample.state.toLowerCase()} frame ${frameIdx + 1}`}
+      aria-label={`${monsterConfig.displayName} ${sample.state.toLowerCase()} frame ${frameRect.frameIndex}`}
     >
       {/* Separate atmospheric VFX overlay (outside sprite sheet pixels, never alters gameplay) */}
       {sample.showVfx && monsterConfig.vfxTheme === 'sonic' && (
@@ -568,6 +635,40 @@ const AnimatedMonsterSprite = memo(function AnimatedMonsterSprite({
           <line x1="68" y1="22" x2="12" y2="58" stroke="#CBD5E1" strokeWidth="1" opacity="0.6" />
         </svg>
       )}
+      {sample.showVfx && monsterConfig.vfxTheme === 'mystic' && (
+        <svg
+          viewBox="0 0 64 64"
+          className={`battle-monster-vfx-sonic pointer-events-none absolute top-[38%] -left-4 z-10 h-14 w-14 ${pausedClass}`}
+          aria-hidden="true"
+        >
+          <circle cx="32" cy="32" r="18" fill="none" stroke="#5EEAD4" strokeWidth="2.5" strokeDasharray="6 4" opacity="0.88" />
+          <circle cx="20" cy="24" r="3" fill="#CCFBF1" opacity="0.9" />
+          <circle cx="44" cy="40" r="2.5" fill="#99F6E4" opacity="0.85" />
+          <circle cx="14" cy="38" r="2" fill="#5EEAD4" opacity="0.8" />
+        </svg>
+      )}
+      {sample.showVfx && monsterConfig.vfxTheme === 'armor' && (
+        <svg
+          viewBox="0 0 64 64"
+          className={`battle-monster-vfx-web pointer-events-none absolute top-[44%] left-[48%] z-10 h-20 w-20 -translate-x-1/2 -translate-y-1/2 ${pausedClass}`}
+          aria-hidden="true"
+        >
+          <path
+            d="M32 8 L52 16 V32 C52 44 43 52 32 56 C21 52 12 44 12 32 V16 Z"
+            fill="none"
+            stroke="#C4B5FD"
+            strokeWidth="2.5"
+            opacity="0.85"
+          />
+          <path
+            d="M32 15 L45 20.5 V31.5 C45 39.5 39 45.5 32 48.5 C25 45.5 19 39.5 19 31.5 V20.5 Z"
+            fill="none"
+            stroke="#8B5CF6"
+            strokeWidth="1.5"
+            opacity="0.72"
+          />
+        </svg>
+      )}
 
       {/* Sprite sheet frame container (native left-facing — no horizontal mirroring) */}
       <div
@@ -589,11 +690,30 @@ const AnimatedMonsterSprite = memo(function AnimatedMonsterSprite({
         >
           <img
             src={override.assetPath}
-            alt={`${monsterConfig.displayName} Frame ${frameIdx + 1}`}
+            alt={`${monsterConfig.displayName} Frame ${frameRect.frameIndex}`}
             draggable={false}
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setFailedAssetPath(override.assetPath)}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              const dimCheck = validateMonsterSpriteSheetDimensions(
+                monsterConfig,
+                img.naturalWidth,
+                img.naturalHeight
+              );
+              if (!dimCheck.valid) {
+                const reason = dimCheck.errors.join('; ');
+                console.warn(`[MonsterAsset] Invalid sheet dimensions for ${monsterConfig.monsterId}: ${reason}`);
+                setSheetError({ path: override.assetPath, reason });
+                return;
+              }
+              setNaturalSize({ path: override.assetPath, w: img.naturalWidth, h: img.naturalHeight });
+            }}
+            onError={() => {
+              const reason = `HTTP/decode error loading ${override.assetPath}`;
+              console.warn(`[MonsterAsset] Failed to load sheet for ${monsterConfig.monsterId}: ${reason}`);
+              setSheetError({ path: override.assetPath, reason });
+            }}
             className="pixel-art block max-w-none select-none"
             style={{
               width: `${override.columns * 100}%`,
@@ -692,6 +812,60 @@ export interface BattleFormationProps {
       }
     >
   >;
+  /** Current session & wave identity so transient VFX clear immediately across waves/sessions. */
+  sessionId?: string;
+  waveCurrent?: number;
+  /** When true (QUICK mode), omits optional defeat disintegration VFX for crisp instant removal. */
+  isQuickMode?: boolean;
+}
+
+export interface DefeatVfxAnchor {
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly canvasPx: number;
+  readonly anchorY: number;
+  readonly headTopY: number;
+  readonly side: 'PLAYER' | 'ENEMY';
+  readonly accentColor: string;
+}
+
+interface DefeatDisintegrationBurst {
+  readonly id: string;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly sizePx: number;
+  readonly color: string;
+  readonly durationMs: number;
+}
+
+const DEFEAT_BURST_SHARDS: readonly {
+  readonly x: number;
+  readonly y: number;
+  readonly dx: number;
+  readonly dy: number;
+  readonly s: number;
+  readonly d: number;
+}[] = [
+  { x: -18, y: -38, dx: -26, dy: -22, s: 6, d: 0 },
+  { x: 0, y: -44, dx: 4, dy: -30, s: 7, d: 20 },
+  { x: 18, y: -36, dx: 26, dy: -20, s: 6, d: 10 },
+  { x: -24, y: -20, dx: -32, dy: -8, s: 5, d: 30 },
+  { x: 22, y: -20, dx: 30, dy: -10, s: 5, d: 25 },
+  { x: -10, y: -12, dx: -18, dy: 6, s: 6, d: 40 },
+  { x: 10, y: -14, dx: 20, dy: 4, s: 6, d: 35 },
+  { x: 0, y: -26, dx: -6, dy: -34, s: 5, d: 15 },
+];
+
+/**
+ * Authoritative battlefield visibility predicate.
+ * Defeated or zero-HP units are immediately excluded from all rendered layers
+ * (sprites, ground shadows, HP bars, status icons, target highlights, lunges).
+ */
+export function isRenderUnitAlive(unit: {
+  readonly lifeState: CombatLifeState;
+  readonly currentHP?: number;
+}): boolean {
+  return unit.lifeState === 'alive' && (unit.currentHP === undefined || unit.currentHP > 0);
 }
 
 /**
@@ -715,8 +889,11 @@ export const BattleFormation = memo(function BattleFormation({
   debugMode = false,
   kuugaPrototypeEnabled = false,
   unitPassiveAuras,
+  sessionId,
+  waveCurrent,
+  isQuickMode = false,
 }: BattleFormationProps) {
-  const units = useMemo<RenderUnitEntry[]>(() => {
+  const allUnits = useMemo<RenderUnitEntry[]>(() => {
     const playerBySlot = new Map<string, TeamFormationSlot>();
     for (const slot of teamSlots) {
       playerBySlot.set(slot.teamSlotId, slot);
@@ -826,14 +1003,25 @@ export const BattleFormation = memo(function BattleFormation({
       };
 
       const isBoss = Boolean(combatUnit?.isBoss);
-      const monsterConfig = combatUnit
+      const candidateMonsterConfig = combatUnit
         ? getMonsterAnimationConfigByEnemyId(combatUnit.riderId, combatUnit.assets.battleSprite)
         : null;
-      // Avoid double-scaling: authoritative monster sprite sheets encode their exact visual height via renderScale.
-      const bossScale = isBoss && !monsterConfig ? 1.12 : 1;
+      const candidateValidation = candidateMonsterConfig
+        ? validateMonsterSpriteSheetConfig(candidateMonsterConfig)
+        : null;
+      if (candidateMonsterConfig && candidateValidation && !candidateValidation.valid) {
+        console.warn(
+          `[MonsterAsset] Config validation failed for ${combatUnit?.riderId}: ${candidateValidation.errors.join('; ')}`
+        );
+      }
+      const monsterConfig =
+        candidateMonsterConfig && candidateValidation?.valid ? candidateMonsterConfig : null;
+      // Phase 05.9-B Universal Character Scale = 100%: all Riders, normal enemies, elites,
+      // mini-bosses, and chapter bosses share the exact same neutral idle height.
+      const bossScale = 1;
       const anchor = resolveGroundAnchor(null, placement.facing);
       const point = projectFloorPoint(placement.x, placement.y, bgRect);
-      const canvasPx = Math.round(baseCanvasSize * placement.perspectiveScale * bossScale);
+      const canvasPx = Math.round(baseCanvasSize * placement.perspectiveScale);
       const shadowWidthPx = Math.round(
         canvasPx * (monsterConfig ? (monsterConfig.role === 'chapter_boss' ? 0.68 : 0.58) : 0.52)
       );
@@ -881,20 +1069,108 @@ export const BattleFormation = memo(function BattleFormation({
     return list.sort((a, b) => a.renderDepth - b.renderDepth || a.screenY - b.screenY);
   }, [baseCanvasSize, bgRect, enemies, enemyUnits, playerUnits, teamSlots]);
 
-  // Natural unscaled idle frame ticks — only allocated when an animated monster is alive
-  const hasLivingBat = useMemo(
+  // Authoritative battlefield living-unit filter: defeated units unmount immediately
+  // from sprites, contact shadows, HP bars, status icons, target highlights, and lunges.
+  const units = useMemo<RenderUnitEntry[]>(
+    () => allUnits.filter(isRenderUnitAlive),
+    [allUnits]
+  );
+
+  // Decoupled defeat VFX burst + last-known anchor cache (for killing-blow floating text only).
+  // Never blocks queue, input, wave transitions, or combat simulation.
+  const sceneKey = `${sessionId ?? ''}:${waveCurrent ?? 0}`;
+  const prevSceneKeyRef = useRef<string>(sceneKey);
+  const prevAliveKeysRef = useRef<Set<string>>(new Set());
+  const lastUnitAnchorRef = useRef<Map<string, DefeatVfxAnchor>>(new Map());
+  const burstTimersRef = useRef<Map<string, number>>(new Map());
+  const [defeatBursts, setDefeatBursts] = useState<DefeatDisintegrationBurst[]>([]);
+
+  useEffect(() => {
+    const timers = burstTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevSceneKeyRef.current !== sceneKey) {
+      prevSceneKeyRef.current = sceneKey;
+      prevAliveKeysRef.current = new Set();
+      lastUnitAnchorRef.current.clear();
+      burstTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      burstTimersRef.current.clear();
+      setDefeatBursts([]);
+    }
+
+    const nextAliveKeys = new Set<string>();
+    const newlyDefeated: DefeatDisintegrationBurst[] = [];
+    const burstDurationMs = Math.max(160, Math.round(320 / battleSpeed));
+
+    for (const unit of allUnits) {
+      if (isRenderUnitAlive(unit)) {
+        nextAliveKeys.add(unit.key);
+        lastUnitAnchorRef.current.set(unit.key, {
+          screenX: unit.screenX,
+          screenY: unit.screenY,
+          canvasPx: unit.canvasPx,
+          anchorY: unit.anchorY,
+          headTopY: unit.headTopY,
+          side: unit.side,
+          accentColor: unit.enemy?.accentColor ?? (unit.side === 'ENEMY' ? '#F87171' : '#FDE68A'),
+        });
+      } else if (prevAliveKeysRef.current.has(unit.key) && !isQuickMode) {
+        const cached = lastUnitAnchorRef.current.get(unit.key);
+        const burstX = cached?.screenX ?? unit.screenX;
+        const burstY = cached?.screenY ?? unit.screenY;
+        const burstColor =
+          cached?.accentColor ??
+          unit.enemy?.accentColor ??
+          (unit.side === 'ENEMY' ? '#F87171' : '#FDE68A');
+        const id = `defeat_${sceneKey}_${unit.key}_${Date.now()}`;
+        newlyDefeated.push({
+          id,
+          screenX: burstX,
+          screenY: burstY,
+          sizePx: Math.max(48, Math.round((cached?.canvasPx ?? unit.canvasPx) * 0.42)),
+          color: burstColor,
+          durationMs: burstDurationMs,
+        });
+      }
+    }
+
+    prevAliveKeysRef.current = nextAliveKeys;
+
+    if (newlyDefeated.length > 0) {
+      setDefeatBursts((prev) => [...prev, ...newlyDefeated].slice(-8));
+      for (const burst of newlyDefeated) {
+        const timerId = window.setTimeout(() => {
+          burstTimersRef.current.delete(burst.id);
+          setDefeatBursts((prev) => prev.filter((item) => item.id !== burst.id));
+        }, burst.durationMs + 60);
+        burstTimersRef.current.set(burst.id, timerId);
+      }
+    }
+  }, [allUnits, battleSpeed, isQuickMode, sceneKey]);
+
+  // Natural unscaled idle frame ticks shared across all 6 approved Chapter 01 monsters
+  const hasLivingAgileMonster = useMemo(
     () =>
       units.some(
         (u) =>
-          u.lifeState === 'alive' && u.monsterConfig?.monsterId === 'monster_bat_man'
+          u.lifeState === 'alive' &&
+          Boolean(u.monsterConfig) &&
+          (u.monsterConfig?.idleFramePeriodMs ?? 800) <= 680
       ),
     [units]
   );
-  const hasLivingSpider = useMemo(
+  const hasLivingHeavyMonster = useMemo(
     () =>
       units.some(
         (u) =>
-          u.lifeState === 'alive' && u.monsterConfig?.monsterId === 'monster_spider_boss'
+          u.lifeState === 'alive' &&
+          Boolean(u.monsterConfig) &&
+          (u.monsterConfig?.idleFramePeriodMs ?? 800) > 680
       ),
     [units]
   );
@@ -912,27 +1188,67 @@ export const BattleFormation = memo(function BattleFormation({
     [activeAction, units]
   );
 
-  const [batIdleTick, setBatIdleTick] = useState(0);
-  const [spiderIdleTick, setSpiderIdleTick] = useState(0);
-  const [monsterSubTick, setMonsterSubTick] = useState(0);
+  const activeMonsterActionKey =
+    isAnyMonsterAttacking && activeAction
+      ? `${activeAction.actionId}:${activeAction.phase}`
+      : null;
+  const activeMonsterPhase =
+    isAnyMonsterAttacking && activeAction ? activeAction.phase : null;
+
+  const [agileIdleTick, setAgileIdleTick] = useState(0);
+  const [heavyIdleTick, setHeavyIdleTick] = useState(0);
+  const [monsterSubTickState, setMonsterSubTickState] = useState<{
+    actionKey: string | null;
+    step: number;
+  }>({ actionKey: null, step: 0 });
+  const monsterSubTick =
+    monsterSubTickState.actionKey === activeMonsterActionKey
+      ? monsterSubTickState.step
+      : 0;
 
   useEffect(() => {
-    if (!hasLivingBat || isPaused) return;
-    const id = window.setInterval(() => setBatIdleTick((t) => (t === 0 ? 1 : 0)), 650);
+    if (!hasLivingAgileMonster || isPaused) return;
+    const id = window.setInterval(() => setAgileIdleTick((t) => (t === 0 ? 1 : 0)), 620);
     return () => window.clearInterval(id);
-  }, [hasLivingBat, isPaused]);
+  }, [hasLivingAgileMonster, isPaused]);
 
   useEffect(() => {
-    if (!hasLivingSpider || isPaused) return;
-    const id = window.setInterval(() => setSpiderIdleTick((t) => (t === 0 ? 1 : 0)), 850);
+    if (!hasLivingHeavyMonster || isPaused) return;
+    const id = window.setInterval(() => setHeavyIdleTick((t) => (t === 0 ? 1 : 0)), 850);
     return () => window.clearInterval(id);
-  }, [hasLivingSpider, isPaused]);
+  }, [hasLivingHeavyMonster, isPaused]);
 
   useEffect(() => {
-    if (!isAnyMonsterAttacking || isPaused) return;
-    const id = window.setInterval(() => setMonsterSubTick((t) => (t === 0 ? 1 : 0)), 140);
+    if (!activeMonsterActionKey) {
+      setMonsterSubTickState((prev) =>
+        prev.actionKey === null && prev.step === 0 ? prev : { actionKey: null, step: 0 }
+      );
+      return;
+    }
+    setMonsterSubTickState({ actionKey: activeMonsterActionKey, step: 0 });
+    if (isPaused || (activeMonsterPhase !== 'windup' && activeMonsterPhase !== 'hit')) {
+      return;
+    }
+    // Speed-aware sub-step cadence so Run A (03) -> Run B (04) -> Anticipation (05)
+    // and Impact (06) -> Follow-through (07) complete cleanly inside authoritative 200/100ms phases.
+    const maxStep = activeMonsterPhase === 'windup' ? 2 : 1;
+    const stepMs =
+      activeMonsterPhase === 'windup'
+        ? Math.max(25, Math.round(58 / battleSpeed))
+        : Math.max(22, Math.round(45 / battleSpeed));
+    const id = window.setInterval(() => {
+      setMonsterSubTickState((prev) => {
+        if (prev.actionKey !== activeMonsterActionKey) {
+          return { actionKey: activeMonsterActionKey, step: 0 };
+        }
+        if (prev.step >= maxStep) {
+          return prev;
+        }
+        return { actionKey: activeMonsterActionKey, step: prev.step + 1 };
+      });
+    }, stepMs);
     return () => window.clearInterval(id);
-  }, [isAnyMonsterAttacking, isPaused]);
+  }, [activeMonsterActionKey, activeMonsterPhase, battleSpeed, isPaused]);
 
   const floorTopLeft = projectFloorPoint(floorRegion.leftX, floorRegion.topY, bgRect);
   const floorBottomRight = projectFloorPoint(floorRegion.rightX, floorRegion.bottomY, bgRect);
@@ -962,20 +1278,36 @@ export const BattleFormation = memo(function BattleFormation({
         style={{ zIndex: BATTLE_LAYER_Z_INDEX.contactShadows }}
         aria-hidden="true"
       >
-        {units.map((unit) => (
-          <span
-            key={`shadow_${unit.key}`}
-            className={`battle-contact-shadow ${
-              unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
-            } ${unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''}`}
-            style={{
-              left: `${unit.screenX}px`,
-              top: `${unit.screenY}px`,
-              width: `${unit.shadowWidthPx}px`,
-              height: `${unit.shadowHeightPx}px`,
-            }}
-          />
-        ))}
+        {units.map((unit) => {
+          const isAirborneUlt =
+            Boolean(
+              unit.monsterConfig?.airborneUltimate &&
+                unit.lifeState === 'alive' &&
+                activeAction?.actorBattleUnitId === unit.key &&
+                activeAction.phase === 'hit' &&
+                SKILL_BY_ID[activeAction.skillId]?.skillType === 'ULTIMATE_SKILL'
+            );
+          return (
+            <span
+              key={`shadow_${unit.key}`}
+              className={`battle-contact-shadow ${
+                unit.side === 'ENEMY' ? 'battle-contact-shadow-enemy' : ''
+              }`}
+              style={{
+                left: `${unit.screenX}px`,
+                top: `${unit.screenY}px`,
+                width: `${unit.shadowWidthPx}px`,
+                height: `${unit.shadowHeightPx}px`,
+                ...(isAirborneUlt
+                  ? {
+                      transform: 'translate(-50%, -50%) scale(0.76, 0.72)',
+                      opacity: 0.48,
+                    }
+                  : undefined),
+              }}
+            />
+          );
+        })}
       </div>
 
       {/* Layer 4: Depth-Sorted Character Sprites + Lightweight Attack/Hit Feedback */}
@@ -1014,7 +1346,10 @@ export const BattleFormation = memo(function BattleFormation({
           );
           const movementProfile: AttackMovementProfile | null =
             isAttacker && activeAction
-              ? classifyAttackMovementProfile(activeSkillDef, { isSignatureCinematic })
+              ? classifyAttackMovementProfile(activeSkillDef, {
+                  isSignatureCinematic,
+                  isRangedUnit: unit.monsterConfig?.attackRange === 'ranged',
+                })
               : null;
 
           // Compute real pixel delta toward the intended target for MELEE_APPROACH attacks.
@@ -1024,8 +1359,8 @@ export const BattleFormation = memo(function BattleFormation({
           let windupDx = unit.side === 'PLAYER' ? -10 : 10;
           if (isAttacker && movementProfile === 'MELEE_APPROACH' && activeAction) {
             const targetUnit =
-              units.find((u) => u.key === activeAction.targetBattleUnitId) ??
-              units.find((u) => u.side !== unit.side && u.lifeState === 'alive') ??
+              units.find((u) => u.key === activeAction.targetBattleUnitId && isRenderUnitAlive(u)) ??
+              units.find((u) => u.side !== unit.side && isRenderUnitAlive(u)) ??
               null;
             if (targetUnit) {
               const rawDx = targetUnit.screenX - unit.screenX;
@@ -1143,23 +1478,16 @@ export const BattleFormation = memo(function BattleFormation({
                 actionType: monsterActionType,
                 actionPhase: monsterPhase,
                 idleTick:
-                  unit.monsterConfig.monsterId === 'monster_spider_boss'
-                    ? spiderIdleTick
-                    : batIdleTick,
+                  unit.monsterConfig.idleFramePeriodMs > 680
+                    ? heavyIdleTick
+                    : agileIdleTick,
                 subTick: monsterSubTick,
               })
             : null;
-          const defeatedClass =
-            unit.lifeState === 'defeated'
-              ? unit.monsterConfig
-                ? 'battle-monster-defeat-hold'
-                : 'battle-unit-defeated'
-              : '';
-
           return (
             <div
               key={unit.key}
-              className={`battle-unit-anchor ${defeatedClass} ${pausedClass}`}
+              className={`battle-unit-anchor ${pausedClass}`}
               data-side={unit.side}
               data-slot-id={unit.slotId}
               data-role={unit.role}
@@ -1183,7 +1511,7 @@ export const BattleFormation = memo(function BattleFormation({
               >
                 {passiveAura ? (
                   <AncientWarriorAura
-                    key={passiveAura.key}
+                    key={`aura_${passiveAura.key}`}
                     mode="absorption"
                     durationMs={passiveAura.durationMs}
                     paused={isPaused}
@@ -1293,7 +1621,7 @@ export const BattleFormation = memo(function BattleFormation({
 
                 {passiveAura && (
                   <div
-                    key={passiveAura.key}
+                    key={`passive_badge_${passiveAura.key}`}
                     className="kuuga-passive-stack-badge"
                     data-passive-stacks={passiveAura.stacks}
                   >
@@ -1332,6 +1660,46 @@ export const BattleFormation = memo(function BattleFormation({
         })}
       </div>
 
+      {defeatBursts.length > 0 && (
+        <div
+          className="battle-layer battle-defeat-burst-layer"
+          style={{ zIndex: BATTLE_LAYER_Z_INDEX.characterSprites + 1 }}
+          aria-hidden="true"
+        >
+          {defeatBursts.map((burst) => (
+            <div
+              key={burst.id}
+              className={`battle-defeat-burst ${isPaused ? 'battle-anim-paused' : ''}`}
+              data-defeat-burst={burst.id}
+              style={{
+                left: `${burst.screenX}px`,
+                top: `${burst.screenY}px`,
+              }}
+            >
+              {DEFEAT_BURST_SHARDS.map((shard, idx) => (
+                <span
+                  key={idx}
+                  className="battle-defeat-shard"
+                  style={
+                    {
+                      left: `${Math.round((shard.x / 40) * burst.sizePx)}px`,
+                      top: `${Math.round((shard.y / 40) * burst.sizePx)}px`,
+                      width: `${shard.s}px`,
+                      height: `${shard.s}px`,
+                      backgroundColor: idx % 2 === 0 ? burst.color : '#FFFFFF',
+                      '--burst-dx': `${shard.dx}px`,
+                      '--burst-dy': `${shard.dy}px`,
+                      animationDuration: `${burst.durationMs}ms`,
+                      animationDelay: `${shard.d}ms`,
+                    } as CSSProperties
+                  }
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
       {kuugaHitFlashKey && (
         <div
           key={`kflash_${kuugaHitFlashKey}`}
@@ -1355,9 +1723,7 @@ export const BattleFormation = memo(function BattleFormation({
           return (
             <div
               key={`hud_${unit.key}`}
-              className={`battle-overhead-anchor ${
-                unit.lifeState === 'defeated' ? 'battle-unit-defeated' : ''
-              } ${isPaused ? 'battle-anim-paused' : ''}`}
+              className={`battle-overhead-anchor ${isPaused ? 'battle-anim-paused' : ''}`}
               data-hud-slot={unit.slotId}
               style={{
                 left: `${unit.screenX}px`,
@@ -1391,7 +1757,9 @@ export const BattleFormation = memo(function BattleFormation({
           aria-hidden="true"
         >
           {floatingTexts.map((item) => {
-            const targetUnit = units.find((u) => u.key === item.targetBattleUnitId);
+            const targetUnit =
+              units.find((u) => u.key === item.targetBattleUnitId) ??
+              lastUnitAnchorRef.current.get(item.targetBattleUnitId);
             if (!targetUnit) return null;
             const visibleHeightAboveFoot =
               (targetUnit.anchorY - targetUnit.headTopY) * targetUnit.canvasPx;

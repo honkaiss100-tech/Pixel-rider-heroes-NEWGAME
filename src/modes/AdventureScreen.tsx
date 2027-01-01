@@ -151,6 +151,41 @@ export default function AdventureScreen({
     }
   };
 
+  const encounterMeta = (stage: CampaignStageDefinition) => {
+    switch (stage.encounterType) {
+      case 'CHAPTER_BOSS':
+        return {
+          label: copy.chapterBossBadge,
+          cls: 'border-[#D97706]/90 bg-[#3B180B]/95 text-[#FBBF24]',
+          isBoss: true,
+        };
+      case 'MINI_BOSS':
+        return {
+          label: copy.miniBossBadge,
+          cls: 'border-[#A855F7]/85 bg-[#2A1240]/95 text-[#E9D5FF]',
+          isBoss: true,
+        };
+      case 'PRE_BOSS':
+        return {
+          label: copy.encounterPreBoss,
+          cls: 'border-[#DC2626]/75 bg-[#311216]/90 text-[#FCA5A5]',
+          isBoss: false,
+        };
+      case 'ELITE':
+        return {
+          label: copy.encounterElite,
+          cls: 'border-[#2563EB]/75 bg-[#10203F]/90 text-[#93C5FD]',
+          isBoss: false,
+        };
+      default:
+        return {
+          label: copy.encounterNormal,
+          cls: 'border-[#3D4352] bg-[#151923]/90 text-[#B6BECA]',
+          isBoss: stage.hasBossEncounter,
+        };
+    }
+  };
+
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0F] text-[#F1ECE1] select-none">
       {/* Chapter Backdrop Layer */}
@@ -298,10 +333,11 @@ export default function AdventureScreen({
           )}
 
           {/* Stage Grid */}
-          <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-3 lg:content-start">
+          <div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3 xl:grid-cols-5 lg:content-start">
             {chapterStages.map((stage) => {
               const status = evaluateStageStatus(stage.stageId, clearedStageIds);
               const badge = statusBadge(status);
+              const encounter = encounterMeta(stage);
               const isSelected = selectedStage?.stageId === stage.stageId;
               const isLocked = status === 'LOCKED' || status === 'UNAVAILABLE';
               const waveCount = stage.waves.length;
@@ -320,7 +356,7 @@ export default function AdventureScreen({
                   }`}
                 >
                   {/* Thumbnail Header */}
-                  <div className="relative h-24 w-full overflow-hidden border-b border-[#252A35] bg-[#0B0D12]">
+                  <div className="relative h-20 w-full shrink-0 overflow-hidden border-b border-[#252A35] bg-[#0B0D12]">
                     <img
                       src={stage.backgroundAsset}
                       alt={stage.stageName}
@@ -330,49 +366,56 @@ export default function AdventureScreen({
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#12151E] via-transparent to-[#0A0B0F]/40" />
 
-                    <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                    <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
                       <span className="rounded border border-[#3E4554] bg-[#0B0D12]/85 px-1.5 py-0.5 font-mono text-[9px] font-black tracking-widest text-[#E8DFCE] uppercase">
-                        {stage.stageCode}
+                        {stage.stageCode.replace('STAGE ', '')}
                       </span>
-                      {stage.hasBossEncounter && (
-                        <span className="inline-flex items-center gap-1 rounded border border-[#D97706]/90 bg-[#3B180B]/95 px-1.5 py-0.5 font-mono text-[9px] font-black tracking-widest text-[#FBBF24] uppercase">
-                          <Skull className="h-2.5 w-2.5" />
-                          {copy.bossBadge}
-                        </span>
-                      )}
                     </div>
 
                     <span
-                      className={`absolute top-2 right-2 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${badge.cls}`}
+                      className={`absolute top-1.5 right-1.5 rounded border px-1.5 py-0.5 font-mono text-[8px] font-bold tracking-wider uppercase ${badge.cls}`}
                     >
                       {badge.label}
                     </span>
 
+                    <span
+                      className={`absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[8px] font-black tracking-wider uppercase ${encounter.cls}`}
+                    >
+                      {encounter.isBoss && <Skull className="h-2.5 w-2.5" />}
+                      {encounter.label}
+                    </span>
+
                     {isLocked && (
                       <div className="absolute inset-0 flex items-center justify-center bg-[#090B0F]/35">
-                        <Lock className="h-6 w-6 text-[#8B93A3]" />
+                        <Lock className="h-5 w-5 text-[#8B93A3]" />
                       </div>
                     )}
                   </div>
 
                   {/* Stage Card Body */}
-                  <div className="flex flex-1 flex-col gap-1.5 p-3">
-                    <div className="font-mono text-sm font-black tracking-wide text-[#F4ECE0]">
+                  <div className="flex flex-1 flex-col gap-1 p-2.5">
+                    <div className="truncate font-mono text-xs font-black tracking-wide text-[#F4ECE0]">
                       {lang === 'th' ? stage.stageNameTh : stage.stageName}
                     </div>
-                    <p className="line-clamp-2 text-[11px] leading-snug text-[#949CAE]">
+                    <p className="line-clamp-2 text-[10px] leading-snug text-[#949CAE]">
                       {lang === 'th' ? stage.descriptionTh : stage.description}
                     </p>
-                    <div className="mt-auto flex items-center justify-between pt-2 font-mono text-[10px] font-bold tracking-wider text-[#B6BECA] uppercase">
+                    <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[9px] font-bold tracking-wider text-[#B6BECA] uppercase">
                       <span className="inline-flex items-center gap-1">
                         <Shield className="h-3 w-3 text-[#C89B3C]" />
                         {waveCount}{' '}
                         {waveCount === 1 ? copy.waveSingularLabel : copy.wavesLabel}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[#8D95A5]">
-                        <Users className="h-3 w-3" />
-                        {stage.supportedTeamSize.min}-{stage.supportedTeamSize.max}
-                      </span>
+                      {typeof stage.difficultyTarget === 'number' ? (
+                        <span className="text-[#8D95A5]">
+                          {stage.difficultyTarget}/100
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[#8D95A5]">
+                          <Users className="h-3 w-3" />
+                          {stage.supportedTeamSize.min}-{stage.supportedTeamSize.max}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -382,73 +425,91 @@ export default function AdventureScreen({
         </section>
 
         {/* Right Detail Panel */}
-        <aside className="flex w-full shrink-0 flex-col rounded-md border border-[#323846] bg-[#11141C]/95 p-4 backdrop-blur-sm lg:w-80">
+        <aside className="flex min-h-0 w-full shrink-0 flex-col rounded-md border border-[#323846] bg-[#11141C]/95 p-4 backdrop-blur-sm lg:w-80">
           {selectedStage ? (
             <>
-              <div className="flex items-start justify-between gap-2 border-b border-[#262C38] pb-3">
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[10px] font-black tracking-[0.15em] text-[#C89B3C] uppercase">
-                      {selectedStage.stageCode}
+              <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                <div className="flex items-start justify-between gap-2 border-b border-[#262C38] pb-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[10px] font-black tracking-[0.15em] text-[#C89B3C] uppercase">
+                        {selectedStage.stageCode}
+                      </span>
+                      {(() => {
+                        const meta = encounterMeta(selectedStage);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${meta.cls}`}
+                          >
+                            {meta.isBoss && <Skull className="h-2.5 w-2.5" />}
+                            {meta.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <h2 className="mt-0.5 font-mono text-base font-black text-[#F6EFE2]">
+                      {lang === 'th'
+                        ? selectedStage.stageNameTh
+                        : selectedStage.stageName}
+                    </h2>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${
+                      statusBadge(selectedStatus).cls
+                    }`}
+                  >
+                    {statusBadge(selectedStatus).label}
+                  </span>
+                </div>
+
+                <p className="mt-3 text-xs leading-relaxed text-[#A8B0BE]">
+                  {lang === 'th'
+                    ? selectedStage.descriptionTh
+                    : selectedStage.description}
+                </p>
+
+                {/* Wave Breakdown */}
+                <div className="mt-3 rounded border border-[#252B36] bg-[#0D1016] p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-bold tracking-wider text-[#9098A8] uppercase">
+                    <span>
+                      {selectedStage.waves.length}{' '}
+                      {selectedStage.waves.length === 1
+                        ? copy.waveSingularLabel
+                        : copy.wavesLabel}
                     </span>
-                    {selectedStage.hasBossEncounter && (
-                      <span className="inline-flex items-center gap-1 rounded border border-[#D97706]/80 bg-[#3B180B] px-1.5 py-0.5 font-mono text-[9px] font-black text-[#FBBF24]">
-                        <Skull className="h-2.5 w-2.5" />
-                        {copy.bossBadge}
+                    {typeof selectedStage.difficultyTarget === 'number' && (
+                      <span className="text-[#C89B3C]">
+                        {copy.difficultyTargetLabel}: {selectedStage.difficultyTarget}/100
                       </span>
                     )}
                   </div>
-                  <h2 className="mt-0.5 font-mono text-base font-black text-[#F6EFE2]">
-                    {lang === 'th'
-                      ? selectedStage.stageNameTh
-                      : selectedStage.stageName}
-                  </h2>
-                </div>
-                <span
-                  className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${
-                    statusBadge(selectedStatus).cls
-                  }`}
-                >
-                  {statusBadge(selectedStatus).label}
-                </span>
-              </div>
-
-              <p className="mt-3 text-xs leading-relaxed text-[#A8B0BE]">
-                {lang === 'th'
-                  ? selectedStage.descriptionTh
-                  : selectedStage.description}
-              </p>
-
-              {/* Wave Breakdown */}
-              <div className="mt-3 rounded border border-[#252B36] bg-[#0D1016] p-2.5">
-                <div className="mb-1.5 font-mono text-[10px] font-bold tracking-wider text-[#9098A8] uppercase">
-                  {selectedStage.waves.length}{' '}
-                  {selectedStage.waves.length === 1
-                    ? copy.waveSingularLabel
-                    : copy.wavesLabel}
-                </div>
-                <div className="flex flex-col gap-1">
-                  {selectedStage.waves.map((wave) => (
-                    <div
-                      key={wave.waveNumber}
-                      className="flex items-center justify-between rounded bg-[#141822] px-2 py-1 font-mono text-[10px]"
-                    >
-                      <span
-                        className={
-                          wave.isBossWave
-                            ? 'font-black text-[#FBBF24]'
-                            : 'font-semibold text-[#D6D0C4]'
-                        }
+                  <div className="flex flex-col gap-1">
+                    {selectedStage.waves.map((wave) => (
+                      <div
+                        key={wave.waveNumber}
+                        className="flex flex-col gap-0.5 rounded bg-[#141822] px-2 py-1.5 font-mono text-[10px]"
                       >
-                        W{wave.waveNumber} · {wave.label}
-                      </span>
-                      <span className="text-[#8E96A5]">
-                        {wave.enemies.length} {wave.enemies.length === 1 ? 'foe' : 'foes'}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={
+                              wave.isBossWave
+                                ? 'font-black text-[#FBBF24]'
+                                : 'font-semibold text-[#D6D0C4]'
+                            }
+                          >
+                            W{wave.waveNumber} · {wave.label}
+                          </span>
+                          <span className="text-[#8E96A5]">
+                            {wave.enemies.length} {wave.enemies.length === 1 ? 'foe' : 'foes'}
+                          </span>
+                        </div>
+                        <div className="truncate text-[9px] text-[#7F8796]">
+                          {wave.enemies.map((e) => e.displayName).join(', ')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
               {/* Honest Reward Status */}
               <div className="mt-3 rounded border border-[#252B36] bg-[#0D1016] p-2.5">
@@ -491,8 +552,9 @@ export default function AdventureScreen({
                   <span>{copy.chapterCompleteNote}</span>
                 </div>
               )}
+              </div>
 
-              <div className="mt-auto pt-4">
+              <div className="shrink-0 pt-3">
                 <button
                   type="button"
                   disabled={!canEnterSelected}

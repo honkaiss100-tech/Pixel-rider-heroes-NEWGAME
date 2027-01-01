@@ -21,6 +21,11 @@ import type {
   EnemyEncounterDefinition,
   BossPhaseDefinition,
 } from './combatState';
+import {
+  MONSTER_SKILL_IDS,
+  UNIVERSAL_MONSTER_SCALE_RATIO,
+  computeMonsterBaseStats,
+} from './monsterDatabase';
 
 export type BattleCameraMode =
   | 'DEFAULT'
@@ -202,7 +207,7 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
       kind: 'stage' as const,
       stageId: 'stage_ch01_02',
       label: 'STAGE 1-2',
-      description: 'Proceed to Stage 1-2: Sanctum Corridor.',
+      description: 'Proceed to Stage 1-2: Broken Corridor.',
     }),
   }),
   stage_ch01_02: Object.freeze({
@@ -219,13 +224,132 @@ export const STAGE_REWARD_TABLES: Readonly<Record<string, BattleStageRewardTable
       kind: 'stage' as const,
       stageId: 'stage_ch01_03',
       label: 'STAGE 1-3',
-      description: 'Proceed to Stage 1-3: Altar of Ash (Boss).',
+      description: 'Proceed to Stage 1-3: Ancient Hall.',
     }),
   }),
   stage_ch01_03: Object.freeze({
     stageId: 'stage_ch01_03',
     rewardsConfigured: false,
     unconfiguredReason: 'Stage 1-3 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_04',
+      label: 'STAGE 1-4',
+      description: 'Proceed to Stage 1-4: Forgotten Altar.',
+    }),
+  }),
+  stage_ch01_04: Object.freeze({
+    stageId: 'stage_ch01_04',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-4 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_05',
+      label: 'STAGE 1-5',
+      description: 'Proceed to Stage 1-5: Wings of Darkness (Mini Boss).',
+    }),
+  }),
+  stage_ch01_05: Object.freeze({
+    stageId: 'stage_ch01_05',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-5 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_06',
+      label: 'STAGE 1-6',
+      description: 'Proceed to Stage 1-6: Shadow Corridor.',
+    }),
+  }),
+  stage_ch01_06: Object.freeze({
+    stageId: 'stage_ch01_06',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-6 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_07',
+      label: 'STAGE 1-7',
+      description: 'Proceed to Stage 1-7: Cursed Sanctuary.',
+    }),
+  }),
+  stage_ch01_07: Object.freeze({
+    stageId: 'stage_ch01_07',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-7 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_08',
+      label: 'STAGE 1-8',
+      description: 'Proceed to Stage 1-8: Ancient Catacombs.',
+    }),
+  }),
+  stage_ch01_08: Object.freeze({
+    stageId: 'stage_ch01_08',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-8 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_09',
+      label: 'STAGE 1-9',
+      description: "Proceed to Stage 1-9: Spider's Nest.",
+    }),
+  }),
+  stage_ch01_09: Object.freeze({
+    stageId: 'stage_ch01_09',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-9 Gold/EXP drop table not yet configured.',
+    goldReward: 0,
+    characterExpReward: 0,
+    items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
+    firstClearUnlocksResourceDungeonsEasy: false,
+    defeatRewardsAllowed: false,
+    drawRewardsAllowed: false,
+    nextDestination: Object.freeze({
+      kind: 'stage' as const,
+      stageId: 'stage_ch01_10',
+      label: 'STAGE 1-10',
+      description: 'Proceed to Stage 1-10: Burning Church (Chapter Boss).',
+    }),
+  }),
+  stage_ch01_10: Object.freeze({
+    stageId: 'stage_ch01_10',
+    rewardsConfigured: false,
+    unconfiguredReason: 'Stage 1-10 Gold/EXP drop table not yet configured.',
     goldReward: 0,
     characterExpReward: 0,
     items: Object.freeze([] as readonly BattleStageRewardItemEntry[]),
@@ -628,6 +752,8 @@ export const FULL_ART_PORTRAIT_FOCUS: Readonly<Record<string, string>> = {
   heisei_08_den_o: '52% 10%',
   heisei_09_kiva: '40% 8%',
   heisei_10_decade: '45% 8%',
+  ch01_02_w2_shield: '49% 16%',
+  ch01_03_boss_sanctum_warden: '50% 18%',
 };
 
 /** Compact battle status-effect icon contract (Phase 04.4-D). */
@@ -696,6 +822,43 @@ export const CAMPAIGN_DIFFICULTY_PROFILES: Readonly<
 
 export type CampaignStageStatus = 'LOCKED' | 'UNLOCKED' | 'CLEARED' | 'UNAVAILABLE';
 
+export type CampaignEncounterType =
+  | 'NORMAL'
+  | 'ELITE'
+  | 'MINI_BOSS'
+  | 'PRE_BOSS'
+  | 'CHAPTER_BOSS';
+
+export type ChapterMonsterArchetypeId =
+  | 'ancient_grunt'
+  | 'mantis_stalker'
+  | 'beetle_guardian'
+  | 'moth_shaman'
+  | 'bat_monster'
+  | 'spider_boss';
+
+export type MonsterAssetStatus = 'approved' | 'temporary_placeholder';
+
+export interface MonsterArchetypeDefinition {
+  readonly archetypeId: ChapterMonsterArchetypeId;
+  readonly canonicalEnemyId?: string;
+  readonly displayName: string;
+  readonly displayNameTh: string;
+  readonly roleLabel: 'Fighter' | 'Assassin' | 'Tank' | 'Support' | 'Mini Boss' | 'Chapter Boss';
+  readonly classId: RiderClassId;
+  readonly aiPersonality: NonNullable<EnemyEncounterDefinition['aiPersonality']>;
+  readonly assetStatus: MonsterAssetStatus;
+  readonly targetHeightRatio: number;
+  readonly battleSpriteAsset: string | null;
+  readonly portraitAsset: string | null;
+  readonly silhouetteVariant: 'front' | 'upper' | 'lower';
+  readonly accentColor: string;
+  readonly baseStats: CombatStats;
+  readonly skillIds: EnemyEncounterDefinition['skillIds'];
+  readonly isBossArchetype: boolean;
+  readonly bossTitle?: string;
+}
+
 export interface CampaignWaveDefinition {
   readonly waveNumber: number;
   readonly label: string;
@@ -719,6 +882,8 @@ export interface CampaignStageDefinition {
   readonly floorRegion: BattleFloorRegion;
   readonly supportedTeamSize: Readonly<{ readonly min: number; readonly max: number }>;
   readonly difficultyId: CampaignDifficultyId;
+  readonly encounterType?: CampaignEncounterType;
+  readonly difficultyTarget?: number;
   readonly prerequisiteStageIds: readonly string[];
   readonly rewardTableId: string;
   readonly hasBossEncounter: boolean;
@@ -758,30 +923,6 @@ export interface ChapterProgressSummary {
   readonly nextUnlockedStageId: string | null;
 }
 
-function makeFixtureStats(
-  hp: number,
-  attack: number,
-  defense: number,
-  speed: number,
-  criticalRate: number,
-  effectHitRate: number,
-  effectResistance: number,
-  blockRate: number
-): CombatStats {
-  return {
-    hp,
-    attack,
-    defense,
-    speed,
-    criticalRate,
-    criticalDamage: 150,
-    effectHitRate,
-    effectResistance,
-    blockRate,
-    healingBonus: 0,
-  };
-}
-
 function makePlaceholderEnemy(params: {
   enemyId: string;
   displayName: string;
@@ -790,6 +931,7 @@ function makePlaceholderEnemy(params: {
   level: number;
   classId: RiderClassId;
   stats: CombatStats;
+  skillIds?: EnemyEncounterDefinition['skillIds'];
   silhouetteVariant: 'front' | 'upper' | 'lower';
   accentColor: string;
   aiPersonality?: EnemyEncounterDefinition['aiPersonality'];
@@ -811,7 +953,7 @@ function makePlaceholderEnemy(params: {
     element: params.element ?? null,
     classId: params.classId,
     baseStats: params.stats,
-    skillIds: {
+    skillIds: params.skillIds ?? {
       basicAttack: null,
       activeSkill: null,
       ultimateSkill: null,
@@ -829,44 +971,201 @@ function makePlaceholderEnemy(params: {
   };
 }
 
+/**
+ * Authoritative Chapter 01 monster roster (6 original archetypes).
+ * Four regular archetypes are clearly marked `temporary_placeholder` until
+ * Phase 05.9-C delivers approved monster artwork. Bat Monster and Spider Boss
+ * reference their approved master sprite sheets and portraits verbatim.
+ */
+export const CHAPTER_01_MONSTER_ROSTER: Readonly<
+  Record<ChapterMonsterArchetypeId, MonsterArchetypeDefinition>
+> = Object.freeze({
+  ancient_grunt: Object.freeze({
+    archetypeId: 'ancient_grunt',
+    displayName: 'Ancient Grunt',
+    displayNameTh: 'พลทหารโบราณ',
+    roleLabel: 'Fighter',
+    classId: 'DPS',
+    aiPersonality: 'BALANCED',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/1F58C159-D244-4E8A-B631-BFC8B63EE858_9376067b.png',
+    portraitAsset: null,
+    silhouetteVariant: 'front',
+    accentColor: '#C43B3B',
+    baseStats: computeMonsterBaseStats('ancient_grunt'),
+    skillIds: MONSTER_SKILL_IDS.ancient_grunt,
+    isBossArchetype: false,
+  }),
+  mantis_stalker: Object.freeze({
+    archetypeId: 'mantis_stalker',
+    displayName: 'Mantis Stalker',
+    displayNameTh: 'ตั๊กแตนนักล่า',
+    roleLabel: 'Assassin',
+    classId: 'DPS',
+    aiPersonality: 'AGGRESSIVE',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/D8665D94-3E9E-403A-AF29-9C342B0B4413_d1f979ab.png',
+    portraitAsset: null,
+    silhouetteVariant: 'upper',
+    accentColor: '#B83636',
+    baseStats: computeMonsterBaseStats('mantis_stalker'),
+    skillIds: MONSTER_SKILL_IDS.mantis_stalker,
+    isBossArchetype: false,
+  }),
+  beetle_guardian: Object.freeze({
+    archetypeId: 'beetle_guardian',
+    displayName: 'Beetle Guardian',
+    displayNameTh: 'ด้วงผู้พิทักษ์',
+    roleLabel: 'Tank',
+    classId: 'TANK',
+    aiPersonality: 'DEFENSIVE',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/1D32A616-15C4-4456-A6AA-E55A7D8ADEE0_6cf6aa44.png',
+    portraitAsset: null,
+    silhouetteVariant: 'front',
+    accentColor: '#8B5CF6',
+    baseStats: computeMonsterBaseStats('beetle_guardian'),
+    skillIds: MONSTER_SKILL_IDS.beetle_guardian,
+    isBossArchetype: false,
+  }),
+  moth_shaman: Object.freeze({
+    archetypeId: 'moth_shaman',
+    displayName: 'Moth Shaman',
+    displayNameTh: 'มอธจอมเวท',
+    roleLabel: 'Support',
+    classId: 'SUPPORT',
+    aiPersonality: 'SUPPORT',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/8A4DD3BA-701A-4711-92CB-8DDA87817161_bf9d8f78.png',
+    portraitAsset: null,
+    silhouetteVariant: 'lower',
+    accentColor: '#14B8A6',
+    baseStats: computeMonsterBaseStats('moth_shaman'),
+    skillIds: MONSTER_SKILL_IDS.moth_shaman,
+    isBossArchetype: false,
+  }),
+  bat_monster: Object.freeze({
+    archetypeId: 'bat_monster',
+    canonicalEnemyId: 'ch01_02_w2_shield',
+    displayName: 'Bat Monster',
+    displayNameTh: 'ปีศาจค้างคาว',
+    roleLabel: 'Mini Boss',
+    classId: 'DPS',
+    aiPersonality: 'BOSS',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
+    portraitAsset: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
+    silhouetteVariant: 'front',
+    accentColor: '#7C3AED',
+    baseStats: computeMonsterBaseStats('bat_monster'),
+    skillIds: MONSTER_SKILL_IDS.bat_monster,
+    isBossArchetype: true,
+    bossTitle: 'Winged Terror of the Belfry',
+  }),
+  spider_boss: Object.freeze({
+    archetypeId: 'spider_boss',
+    canonicalEnemyId: 'ch01_03_boss_sanctum_warden',
+    displayName: 'Spider Boss',
+    displayNameTh: 'บอสแมงมุม',
+    roleLabel: 'Chapter Boss',
+    classId: 'TANK',
+    aiPersonality: 'BOSS',
+    assetStatus: 'approved',
+    targetHeightRatio: UNIVERSAL_MONSTER_SCALE_RATIO,
+    battleSpriteAsset: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
+    portraitAsset: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
+    silhouetteVariant: 'front',
+    accentColor: '#F59E0B',
+    baseStats: computeMonsterBaseStats('spider_boss'),
+    skillIds: MONSTER_SKILL_IDS.spider_boss,
+    isBossArchetype: true,
+    bossTitle: 'Keeper of the Burning Church',
+  }),
+});
+
+export function getMonsterArchetypeById(
+  archetypeId: ChapterMonsterArchetypeId
+): MonsterArchetypeDefinition {
+  return CHAPTER_01_MONSTER_ROSTER[archetypeId];
+}
+
+function scaleArchetypeStats(base: CombatStats, level: number): CombatStats {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const mult = 1 + (safeLevel - 1) * 0.08;
+  return {
+    hp: Math.round(base.hp * mult),
+    attack: Math.round(base.attack * mult),
+    defense: Math.round(base.defense * mult),
+    speed: Math.round(base.speed + (safeLevel - 1) * 1.5),
+    criticalRate: base.criticalRate,
+    criticalDamage: base.criticalDamage,
+    effectHitRate: base.effectHitRate,
+    effectResistance: base.effectResistance,
+    blockRate: base.blockRate,
+    healingBonus: base.healingBonus,
+  };
+}
+
+function spawnMonsterFromArchetype(params: {
+  archetypeId: ChapterMonsterArchetypeId;
+  enemyId: string;
+  slotId: Extract<BattleSlotId, 'E1' | 'E2' | 'E3'>;
+  position: CombatPosition;
+  level: number;
+  overrideStats?: CombatStats;
+  displayNameOverride?: string;
+}): EnemyEncounterDefinition {
+  const archetype = CHAPTER_01_MONSTER_ROSTER[params.archetypeId];
+  return makePlaceholderEnemy({
+    enemyId: params.enemyId,
+    displayName: params.displayNameOverride ?? archetype.displayName,
+    slotId: params.slotId,
+    position: params.position,
+    level: params.level,
+    classId: archetype.classId,
+    stats: params.overrideStats ?? scaleArchetypeStats(archetype.baseStats, params.level),
+    skillIds: archetype.skillIds,
+    silhouetteVariant: archetype.silhouetteVariant,
+    accentColor: archetype.accentColor,
+    aiPersonality: archetype.aiPersonality,
+    isBoss: archetype.isBossArchetype ? true : undefined,
+    bossTitle: archetype.bossTitle,
+    bossPhases: archetype.isBossArchetype
+      ? Object.freeze([] as readonly BossPhaseDefinition[])
+      : undefined,
+    battleSpriteAsset: archetype.battleSpriteAsset,
+    portraitAsset: archetype.portraitAsset,
+  });
+}
+
+// =============================================================================
+// CHAPTER 01: BURNING CHURCH — 10 STAGES / 23 WAVES (PHASE 05.9-A)
+// =============================================================================
+
 const STAGE_1_1_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
   Object.freeze({
     waveNumber: 1,
-    label: 'Wave 1',
+    label: 'Church Entrance',
     isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'dev_fixture_villain_rider_01',
-        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[0]?.displayLabel ?? 'Enemy 01',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_01_w1_ancient_grunt_e1',
         slotId: 'E1',
         position: 'front',
         level: 1,
-        classId: 'TANK',
-        stats: makeFixtureStats(1200, 95, 90, 75, 5, 0, 10, 10),
-        silhouetteVariant: 'front',
-        accentColor: '#D74444',
       }),
-      makePlaceholderEnemy({
-        enemyId: 'dev_fixture_villain_rider_02',
-        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[1]?.displayLabel ?? 'Enemy 02',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_01_w1_ancient_grunt_e2',
         slotId: 'E2',
         position: 'rearUpper',
         level: 1,
-        classId: 'DPS',
-        stats: makeFixtureStats(950, 120, 65, 100, 10, 5, 0, 0),
-        silhouetteVariant: 'upper',
-        accentColor: '#B83636',
-      }),
-      makePlaceholderEnemy({
-        enemyId: 'dev_fixture_villain_rider_03',
-        displayName: PROTOTYPE_ENEMY_PLACEHOLDERS[2]?.displayLabel ?? 'Enemy 03',
-        slotId: 'E3',
-        position: 'rearLower',
-        level: 1,
-        classId: 'DPS',
-        stats: makeFixtureStats(900, 115, 60, 110, 10, 5, 0, 0),
-        silhouetteVariant: 'lower',
-        accentColor: '#9E2D2D',
       }),
     ]),
   }),
@@ -875,32 +1174,22 @@ const STAGE_1_1_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
 const STAGE_1_2_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
   Object.freeze({
     waveNumber: 1,
-    label: 'Vanguard Patrol',
+    label: 'Outer Patrol',
     isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'ch01_02_w1_vanguard',
-        displayName: 'Ashen Guard',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_02_w1_ancient_grunt_e1',
         slotId: 'E1',
         position: 'front',
         level: 2,
-        classId: 'TANK',
-        stats: makeFixtureStats(1250, 100, 92, 78, 6, 0, 10, 10),
-        silhouetteVariant: 'front',
-        accentColor: '#C43B3B',
-        aiPersonality: 'DEFENSIVE',
       }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_02_w1_striker',
-        displayName: 'Cinder Stalker',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_02_w1_ancient_grunt_e2',
         slotId: 'E2',
         position: 'rearUpper',
         level: 2,
-        classId: 'DPS',
-        stats: makeFixtureStats(980, 124, 68, 104, 10, 5, 5, 0),
-        silhouetteVariant: 'upper',
-        accentColor: '#A83232',
-        aiPersonality: 'AGGRESSIVE',
       }),
     ]),
   }),
@@ -909,43 +1198,19 @@ const STAGE_1_2_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
     label: 'Corridor Ambush',
     isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'ch01_02_w2_shield',
-        displayName: 'Bat Monster',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_02_w2_ancient_grunt_e1',
         slotId: 'E1',
         position: 'front',
         level: 2,
-        classId: 'TANK',
-        stats: makeFixtureStats(1380, 108, 98, 80, 6, 0, 12, 12),
-        silhouetteVariant: 'front',
-        accentColor: '#7C3AED',
-        aiPersonality: 'DEFENSIVE',
-        battleSpriteAsset: '/assets/aistudio/A8550BAA-024E-4B40-8FE4-2A524769EB84_01e24f49.png',
-        portraitAsset: '/assets/aistudio/21CF5E22-0C8D-475C-A015-D1037004DC14_637f7abe.png',
       }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_02_w2_raider_a',
-        displayName: 'Ember Striker',
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_02_w2_mantis_stalker_e2',
         slotId: 'E2',
         position: 'rearUpper',
         level: 2,
-        classId: 'DPS',
-        stats: makeFixtureStats(1020, 130, 70, 108, 12, 5, 5, 0),
-        silhouetteVariant: 'upper',
-        accentColor: '#B83636',
-        aiPersonality: 'AGGRESSIVE',
-      }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_02_w2_raider_b',
-        displayName: 'Night Skirmisher',
-        slotId: 'E3',
-        position: 'rearLower',
-        level: 2,
-        classId: 'DPS',
-        stats: makeFixtureStats(980, 126, 65, 112, 10, 5, 5, 0),
-        silhouetteVariant: 'lower',
-        accentColor: '#9E2D2D',
-        aiPersonality: 'BALANCED',
       }),
     ]),
   }),
@@ -954,102 +1219,483 @@ const STAGE_1_2_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
 const STAGE_1_3_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
   Object.freeze({
     waveNumber: 1,
-    label: 'Outer Nave',
+    label: 'Stalker Prowl',
     isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_w1_guard',
-        displayName: 'Nave Defender',
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_03_w1_mantis_stalker_e1',
         slotId: 'E1',
         position: 'front',
         level: 3,
-        classId: 'TANK',
-        stats: makeFixtureStats(1320, 105, 95, 80, 6, 0, 10, 10),
-        silhouetteVariant: 'front',
-        accentColor: '#C43B3B',
-        aiPersonality: 'DEFENSIVE',
       }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_w1_hound',
-        displayName: 'Ash Stalker',
-        slotId: 'E3',
-        position: 'rearLower',
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_03_w1_mantis_stalker_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
         level: 3,
-        classId: 'DPS',
-        stats: makeFixtureStats(1000, 128, 68, 106, 10, 5, 5, 0),
-        silhouetteVariant: 'lower',
-        accentColor: '#9E2D2D',
-        aiPersonality: 'AGGRESSIVE',
       }),
     ]),
   }),
   Object.freeze({
     waveNumber: 2,
-    label: 'Altar Guard',
+    label: 'Hall Sentinels',
     isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_w2_warden',
-        displayName: 'Altar Bulwark',
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_03_w2_beetle_guardian_e1',
         slotId: 'E1',
         position: 'front',
         level: 3,
-        classId: 'TANK',
-        stats: makeFixtureStats(1420, 112, 100, 82, 6, 0, 12, 12),
-        silhouetteVariant: 'front',
-        accentColor: '#D74444',
-        aiPersonality: 'DEFENSIVE',
       }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_w2_acolyte',
-        displayName: 'Crimson Raider',
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_03_w2_ancient_grunt_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 3,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_4_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Altar Vanguard',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_04_w1_ancient_grunt_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 4,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_04_w1_mantis_stalker_e2',
         slotId: 'E2',
         position: 'rearUpper',
-        level: 3,
-        classId: 'DPS',
-        stats: makeFixtureStats(1040, 132, 72, 110, 12, 5, 5, 0),
-        silhouetteVariant: 'upper',
-        accentColor: '#B83636',
-        aiPersonality: 'AGGRESSIVE',
+        level: 4,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Ritual Keepers',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_04_w2_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 4,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_04_w2_moth_shaman_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 4,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_5_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Belfry Watch',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_05_w1_mantis_stalker_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 5,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_05_w1_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 5,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Bat Monster',
+    isBossWave: true,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'bat_monster',
+        enemyId: CHAPTER_01_MONSTER_ROSTER.bat_monster.canonicalEnemyId ?? 'ch01_02_w2_shield',
+        slotId: 'E1',
+        position: 'front',
+        level: 5,
+        overrideStats: CHAPTER_01_MONSTER_ROSTER.bat_monster.baseStats,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_6_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Grunt Swarm',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_06_w1_ancient_grunt_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 5,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_06_w1_ancient_grunt_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 5,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_06_w1_ancient_grunt_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 5,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Shadow Ritual',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_06_w2_mantis_stalker_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 5,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_06_w2_moth_shaman_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 5,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_7_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Sanctuary Gate',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_07_w1_ancient_grunt_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 6,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_07_w1_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 6,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Twin Blades',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_07_w2_mantis_stalker_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 6,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_07_w2_mantis_stalker_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 6,
       }),
     ]),
   }),
   Object.freeze({
     waveNumber: 3,
-    label: 'Final Boss',
-    isBossWave: true,
+    label: 'Cursed Choir',
+    isBossWave: false,
     enemies: Object.freeze([
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_boss_sanctum_warden',
-        displayName: 'Spider Boss',
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_07_w3_beetle_guardian_e1',
         slotId: 'E1',
         position: 'front',
-        level: 4,
-        classId: 'TANK',
-        stats: makeFixtureStats(3200, 148, 112, 92, 12, 8, 20, 14),
-        silhouetteVariant: 'front',
-        accentColor: '#F59E0B',
-        aiPersonality: 'BOSS',
-        isBoss: true,
-        bossTitle: 'Keeper of the Burning Church',
-        bossPhases: Object.freeze([] as readonly BossPhaseDefinition[]),
-        battleSpriteAsset: '/assets/aistudio/8B47A5CA-D7A0-4F3B-B26E-5003FEB4A5B4_bb5c1ba6.png',
-        portraitAsset: '/assets/aistudio/050B7477-EF0A-400C-9637-910C6000501D_90c39a43.png',
+        level: 6,
       }),
-      makePlaceholderEnemy({
-        enemyId: 'ch01_03_w3_escort_a',
-        displayName: 'Ashen Escort',
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_07_w3_moth_shaman_e2',
         slotId: 'E2',
         position: 'rearUpper',
-        level: 3,
-        classId: 'DPS',
-        stats: makeFixtureStats(950, 118, 68, 102, 10, 5, 5, 0),
-        silhouetteVariant: 'upper',
-        accentColor: '#B83636',
-        aiPersonality: 'AGGRESSIVE',
+        level: 6,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_07_w3_ancient_grunt_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 6,
       }),
     ]),
   }),
+]);
+
+const STAGE_1_8_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Crypt Walkers',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_08_w1_mantis_stalker_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 7,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_08_w1_moth_shaman_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 7,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Shell Wall',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_08_w2_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 7,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_08_w2_beetle_guardian_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 7,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 3,
+    label: 'Catacomb Trio',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_08_w3_ancient_grunt_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 7,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_08_w3_mantis_stalker_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 7,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_08_w3_moth_shaman_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 7,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_9_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Webbed Thralls',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_09_w1_ancient_grunt_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 8,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_09_w1_ancient_grunt_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 8,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_09_w1_ancient_grunt_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 8,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Nest Guard',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_09_w2_mantis_stalker_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 8,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_09_w2_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 8,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 3,
+    label: 'Royal Brood',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_09_w3_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 8,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_09_w3_moth_shaman_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 8,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_09_w3_mantis_stalker_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 8,
+      }),
+    ]),
+  }),
+]);
+
+const STAGE_1_10_WAVES: readonly CampaignWaveDefinition[] = Object.freeze([
+  Object.freeze({
+    waveNumber: 1,
+    label: 'Burning Nave',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'ancient_grunt',
+        enemyId: 'ch01_10_w1_ancient_grunt_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 9,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'mantis_stalker',
+        enemyId: 'ch01_10_w1_mantis_stalker_e2',
+        slotId: 'E2',
+        position: 'rearUpper',
+        level: 9,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 2,
+    label: 'Altar Keepers',
+    isBossWave: false,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'beetle_guardian',
+        enemyId: 'ch01_10_w2_beetle_guardian_e1',
+        slotId: 'E1',
+        position: 'front',
+        level: 9,
+      }),
+      spawnMonsterFromArchetype({
+        archetypeId: 'moth_shaman',
+        enemyId: 'ch01_10_w2_moth_shaman_e3',
+        slotId: 'E3',
+        position: 'rearLower',
+        level: 9,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    waveNumber: 3,
+    label: 'Spider Boss',
+    isBossWave: true,
+    enemies: Object.freeze([
+      spawnMonsterFromArchetype({
+        archetypeId: 'spider_boss',
+        enemyId:
+          CHAPTER_01_MONSTER_ROSTER.spider_boss.canonicalEnemyId ??
+          'ch01_03_boss_sanctum_warden',
+        slotId: 'E1',
+        position: 'front',
+        level: 10,
+        overrideStats: CHAPTER_01_MONSTER_ROSTER.spider_boss.baseStats,
+      }),
+    ]),
+  }),
+]);
+
+const CHAPTER_01_STAGE_IDS: readonly string[] = Object.freeze([
+  BURNING_CHURCH_STAGE.stageId,
+  'stage_ch01_02',
+  'stage_ch01_03',
+  'stage_ch01_04',
+  'stage_ch01_05',
+  'stage_ch01_06',
+  'stage_ch01_07',
+  'stage_ch01_08',
+  'stage_ch01_09',
+  'stage_ch01_10',
 ]);
 
 export const CHAPTER_01_BURNING_CHURCH: CampaignChapterDefinition = Object.freeze({
@@ -1062,32 +1708,70 @@ export const CHAPTER_01_BURNING_CHURCH: CampaignChapterDefinition = Object.freez
   order: 1,
   available: true,
   backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
-  stageIds: Object.freeze([
-    BURNING_CHURCH_STAGE.stageId,
-    'stage_ch01_02',
-    'stage_ch01_03',
-  ]),
+  stageIds: CHAPTER_01_STAGE_IDS,
   unlockPrerequisiteStageIds: Object.freeze([]),
-  completionRequiredStageIds: Object.freeze([
-    BURNING_CHURCH_STAGE.stageId,
-    'stage_ch01_02',
-    'stage_ch01_03',
-  ]),
+  completionRequiredStageIds: CHAPTER_01_STAGE_IDS,
 });
 
 export const CAMPAIGN_CHAPTERS: readonly CampaignChapterDefinition[] = Object.freeze([
   CHAPTER_01_BURNING_CHURCH,
 ]);
 
+/**
+ * Developer-only test encounter (NOT part of CAMPAIGN_STAGES).
+ * Grants zero rewards and never modifies save data or progression.
+ * Reuses the exact canonical Bat Monster (ch01_02_w2_shield) and
+ * Spider Boss (ch01_03_boss_sanctum_warden) enemy definitions on Wave 1.
+ */
+export const DEV_MONSTER_TEST_STAGE: CampaignStageDefinition = Object.freeze({
+  stageId: 'dev_monster_test_ch01',
+  chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+  stageCode: 'DEV TEST',
+  stageName: 'Monster Asset Test (Bat + Spider)',
+  stageNameTh: 'ทดสอบมอนสเตอร์ (ค้างคาว + แมงมุม)',
+  description: 'Developer-only encounter displaying Bat Monster and Spider Boss immediately (no rewards).',
+  descriptionTh: 'ด่านทดสอบสำหรับผู้พัฒนา แสดง Bat Monster และ Spider Boss ทันที (ไม่ได้รับรางวัล)',
+  order: 999,
+  available: false,
+  backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+  backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+  backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+  floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+  supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+  difficultyId: 'NORMAL',
+  prerequisiteStageIds: Object.freeze([]),
+  rewardTableId: 'dev_monster_test_none',
+  hasBossEncounter: true,
+  waves: Object.freeze([
+    Object.freeze({
+      waveNumber: 1,
+      label: 'Monster Asset Verification',
+      isBossWave: true,
+      enemies: Object.freeze([
+        {
+          ...STAGE_1_5_WAVES[1].enemies[0],
+          slotId: 'E1' as const,
+          position: 'front' as const,
+        },
+        {
+          ...STAGE_1_10_WAVES[2].enemies[0],
+          slotId: 'E2' as const,
+          position: 'rearUpper' as const,
+        },
+      ]),
+    }),
+  ]),
+});
+
 export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze([
   Object.freeze({
     stageId: BURNING_CHURCH_STAGE.stageId,
     chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
-    stageCode: BURNING_CHURCH_STAGE.stageCode,
-    stageName: BURNING_CHURCH_STAGE.stageName,
-    stageNameTh: 'โบสถ์เพลิงผลาญ',
-    description: 'Clear the vanguard at the entrance of the Burning Church.',
-    descriptionTh: 'ปราบกองลาดตระเวนหน้าทางเข้าโบสถ์เพลิงผลาญ',
+    stageCode: 'STAGE 1-1',
+    stageName: 'Church Entrance',
+    stageNameTh: 'ทางเข้าโบสถ์',
+    description: 'Clear the pair of Ancient Grunts guarding the entrance.',
+    descriptionTh: 'กำจัดพลทหารโบราณ 2 ตนที่เฝ้าทางเข้าโบสถ์',
     order: 1,
     available: true,
     backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
@@ -1096,6 +1780,8 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze
     floorRegion: BURNING_CHURCH_STAGE.floorRegion,
     supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
     difficultyId: 'NORMAL',
+    encounterType: 'NORMAL',
+    difficultyTarget: 10,
     prerequisiteStageIds: Object.freeze([]),
     rewardTableId: BURNING_CHURCH_STAGE.stageId,
     hasBossEncounter: false,
@@ -1105,10 +1791,10 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze
     stageId: 'stage_ch01_02',
     chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
     stageCode: 'STAGE 1-2',
-    stageName: 'Sanctum Corridor',
-    stageNameTh: 'โถงทางเดินศักดิ์สิทธิ์',
-    description: 'Push through two consecutive ambush waves inside the sanctum.',
-    descriptionTh: 'ฝ่าด่านซุ่มโจมตี 2 ระลอกภายในโถงทางเดินของวิหาร',
+    stageName: 'Broken Corridor',
+    stageNameTh: 'โถงทางเดินพังทลาย',
+    description: 'Advance through two waves and fend off the Mantis Stalker.',
+    descriptionTh: 'ฝ่าศัตรู 2 ระลอกและรับมือตั๊กแตนนักล่าที่ซุ่มโจมตี',
     order: 2,
     available: true,
     backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
@@ -1117,6 +1803,8 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze
     floorRegion: BURNING_CHURCH_STAGE.floorRegion,
     supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
     difficultyId: 'NORMAL',
+    encounterType: 'NORMAL',
+    difficultyTarget: 15,
     prerequisiteStageIds: Object.freeze([BURNING_CHURCH_STAGE.stageId]),
     rewardTableId: 'stage_ch01_02',
     hasBossEncounter: false,
@@ -1126,10 +1814,10 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze
     stageId: 'stage_ch01_03',
     chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
     stageCode: 'STAGE 1-3',
-    stageName: 'Altar of Ash',
-    stageNameTh: 'แท่นบูชาเถ้าถ่าน',
-    description: 'Endure three waves and defeat the Sanctum Warden at the altar.',
-    descriptionTh: 'ฝ่าด่าน 3 ระลอกและโค่นผู้พิทักษ์แท่นบูชา',
+    stageName: 'Ancient Hall',
+    stageNameTh: 'โถงโบราณ',
+    description: 'Break past hunting Mantis Stalkers and a Beetle Guardian.',
+    descriptionTh: 'ฝ่าตั๊กแตนนักล่าและด้วงผู้พิทักษ์ภายในโถงโบราณ',
     order: 3,
     available: true,
     backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
@@ -1138,11 +1826,175 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDefinition[] = Object.freeze
     floorRegion: BURNING_CHURCH_STAGE.floorRegion,
     supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
     difficultyId: 'NORMAL',
+    encounterType: 'NORMAL',
+    difficultyTarget: 20,
     prerequisiteStageIds: Object.freeze(['stage_ch01_02']),
     rewardTableId: 'stage_ch01_03',
+    hasBossEncounter: false,
+    waves: STAGE_1_3_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_04',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-4',
+    stageName: 'Forgotten Altar',
+    stageNameTh: 'แท่นบูชาที่ถูกลืม',
+    description: 'Disrupt an elite patrol backed by a Moth Shaman.',
+    descriptionTh: 'ทำลายกองลาดตระเวนชั้นยอดที่มีมอธจอมเวทสนับสนุน',
+    order: 4,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'ELITE',
+    difficultyTarget: 28,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_03']),
+    rewardTableId: 'stage_ch01_04',
+    hasBossEncounter: false,
+    waves: STAGE_1_4_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_05',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-5',
+    stageName: 'Wings of Darkness',
+    stageNameTh: 'ปีกแห่งความมืด',
+    description: 'Defeat the outer watch and confront the Bat Monster Mini Boss.',
+    descriptionTh: 'ฝ่ากองเฝ้ายามและเผชิญหน้ามินิบอสปีศาจค้างคาว',
+    order: 5,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'MINI_BOSS',
+    difficultyTarget: 42,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_04']),
+    rewardTableId: 'stage_ch01_05',
+    hasBossEncounter: true,
+    bossDisplayName: 'Bat Monster',
+    waves: STAGE_1_5_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_06',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-6',
+    stageName: 'Shadow Corridor',
+    stageNameTh: 'ทางเดินเงามืด',
+    description: 'Cut through a full grunt line and shadowed support duo.',
+    descriptionTh: 'ฝ่าแนวพลทหารโบราณทั้งสามและคู่ศัตรูในเงามืด',
+    order: 6,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'NORMAL',
+    difficultyTarget: 34,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_05']),
+    rewardTableId: 'stage_ch01_06',
+    hasBossEncounter: false,
+    waves: STAGE_1_6_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_07',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-7',
+    stageName: 'Cursed Sanctuary',
+    stageNameTh: 'วิหารต้องคำสาป',
+    description: 'Survive three relentless waves culminating in a full elite trio.',
+    descriptionTh: 'ยืนหยัดผ่าน 3 ระลอกและโค่นสามศัตรูชั้นยอดของวิหาร',
+    order: 7,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'ELITE',
+    difficultyTarget: 45,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_06']),
+    rewardTableId: 'stage_ch01_07',
+    hasBossEncounter: false,
+    waves: STAGE_1_7_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_08',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-8',
+    stageName: 'Ancient Catacombs',
+    stageNameTh: 'สุสานใต้ดินโบราณ',
+    description: 'Break double Beetle Guardians and coordinated catacomb raiders.',
+    descriptionTh: 'ทะลวงด้วงผู้พิทักษ์คู่และกองกำลังสุสาน 3 ระลอก',
+    order: 8,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'ELITE',
+    difficultyTarget: 55,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_07']),
+    rewardTableId: 'stage_ch01_08',
+    hasBossEncounter: false,
+    waves: STAGE_1_8_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_09',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-9',
+    stageName: "Spider’s Nest",
+    stageNameTh: 'รังแมงมุม',
+    description: 'Clear the final stronghold before confronting the chapter boss.',
+    descriptionTh: 'กวาดล้างปราการสุดท้ายก่อนเข้าสู่ห้องบอสประจำบท',
+    order: 9,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'PRE_BOSS',
+    difficultyTarget: 65,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_08']),
+    rewardTableId: 'stage_ch01_09',
+    hasBossEncounter: false,
+    waves: STAGE_1_9_WAVES,
+  }),
+  Object.freeze({
+    stageId: 'stage_ch01_10',
+    chapterId: CHAPTER_01_BURNING_CHURCH.chapterId,
+    stageCode: 'STAGE 1-10',
+    stageName: 'Burning Church',
+    stageNameTh: 'โบสถ์เพลิงผลาญ',
+    description: 'Endure three waves and vanquish the Spider Chapter Boss.',
+    descriptionTh: 'ฝ่าด่าน 3 ระลอกและโค่นบอสแมงมุมประจำบทที่ 01',
+    order: 10,
+    available: true,
+    backgroundAsset: BURNING_CHURCH_STAGE.backgroundAsset,
+    backgroundNativeWidth: BURNING_CHURCH_STAGE.backgroundNativeWidth,
+    backgroundNativeHeight: BURNING_CHURCH_STAGE.backgroundNativeHeight,
+    floorRegion: BURNING_CHURCH_STAGE.floorRegion,
+    supportedTeamSize: Object.freeze({ min: 1, max: 3 }),
+    difficultyId: 'NORMAL',
+    encounterType: 'CHAPTER_BOSS',
+    difficultyTarget: 85,
+    prerequisiteStageIds: Object.freeze(['stage_ch01_09']),
+    rewardTableId: 'stage_ch01_10',
     hasBossEncounter: true,
     bossDisplayName: 'Spider Boss',
-    waves: STAGE_1_3_WAVES,
+    waves: STAGE_1_10_WAVES,
   }),
 ]);
 
@@ -1356,7 +2208,16 @@ export function validateCampaignData(
           message: `Stage "${stage.stageId}" Wave ${wave.waveNumber} has no enemies.`,
         });
       }
+      if (wave.enemies.length > ENEMY_SLOT_ORDER.length) {
+        issues.push({
+          severity: 'error',
+          code: 'WAVE_TOO_MANY_ENEMIES',
+          targetId: `${stage.stageId}:wave${wave.waveNumber}`,
+          message: `Stage "${stage.stageId}" Wave ${wave.waveNumber} has ${wave.enemies.length} enemies (max ${ENEMY_SLOT_ORDER.length}).`,
+        });
+      }
       const seenSlots = new Set<string>();
+      const seenEnemyIds = new Set<string>();
       for (const enemy of wave.enemies) {
         if (!validSlots.has(enemy.slotId)) {
           issues.push({
@@ -1375,6 +2236,15 @@ export function validateCampaignData(
           });
         }
         seenSlots.add(enemy.slotId);
+        if (seenEnemyIds.has(enemy.enemyId)) {
+          issues.push({
+            severity: 'error',
+            code: 'DUPLICATE_ENEMY_ID_IN_WAVE',
+            targetId: `${stage.stageId}:wave${wave.waveNumber}:${enemy.enemyId}`,
+            message: `Duplicate enemyId "${enemy.enemyId}" in Wave ${wave.waveNumber}.`,
+          });
+        }
+        seenEnemyIds.add(enemy.enemyId);
         if (!Number.isFinite(enemy.baseStats.hp) || enemy.baseStats.hp <= 0) {
           issues.push({
             severity: 'error',

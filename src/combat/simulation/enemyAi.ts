@@ -654,6 +654,16 @@ function scoreCandidate(params: {
         } else if (missingRatio >= 0.45) {
           finisherBonus = Math.max(finisherBonus, 14 * missingRatio * weights.finisher * weightFactor);
         }
+        // Assassin (AGGRESSIVE DPS) focuses vulnerable low-HP / lower-DEF living targets
+        if (
+          caster.aiPersonality === 'AGGRESSIVE' &&
+          caster.classId === 'DPS' &&
+          !isTrueMultiTarget &&
+          evalEnemyTargets.length === 1
+        ) {
+          const defVulnerability = Math.max(0, 1 - target.effectiveStats.defense / 160);
+          finisherBonus += (missingRatio * 14 + defVulnerability * 10) * weightFactor;
+        }
         // Threat weighting (higher ATK/SPD enemies slightly prioritized in NORMAL/HARD)
         if (difficulty === 'HARD') {
           const threat = Math.min(12, target.effectiveStats.attack / 30 + target.effectiveStats.speed / 45);
@@ -670,10 +680,18 @@ function scoreCandidate(params: {
       : accumulatedEstimate / evalEnemyTargets.length;
     const avgCasterMaxScale = Math.max(1, caster.effectiveStats.attack * 1.15);
     const normalizedPower = Math.min(48, (effectiveDamageEstimate / avgCasterMaxScale) * 18);
-    const aoeBonus =
+    let aoeBonus =
       isTrueMultiTarget && targetCountFactor > 1
         ? Math.min(24, (targetCountFactor - 1) * 11) * weights.aoe
         : 0;
+    // Boss encounters scale multi-target value dynamically with living opponents
+    if (caster.aiPersonality === 'BOSS' && isTrueMultiTarget) {
+      if (evalEnemyTargets.length >= 2) {
+        aoeBonus += Math.min(16, (evalEnemyTargets.length - 1) * 8);
+      } else {
+        aoeBonus = Math.max(0, aoeBonus - 8);
+      }
+    }
 
     offense = normalizedPower * weights.offense + finisherBonus + aoeBonus;
     if (aoeBonus > 0) reasons.push(`aoe×${targetCountFactor}`);
@@ -715,13 +733,22 @@ function scoreCandidate(params: {
       let wasted = 0;
       for (const ally of targets) {
         const maxHp = Math.max(1, getUnitMaxHp(ally));
+        const curHp = getUnitCurrentHp(ally);
         const curShield = getUnitCurrentShield(ally);
-        const missingRatio = (maxHp - getUnitCurrentHp(ally)) / maxHp;
-        if (curShield >= maxHp * 0.4) {
+        const hpRatio = curHp / maxHp;
+        const missingRatio = 1 - hpRatio;
+        const isTankSelfFortify =
+          caster.aiPersonality === 'DEFENSIVE' &&
+          ally.battleUnitId === caster.battleUnitId &&
+          skill.targetType === 'SELF';
+        if (
+          curShield >= maxHp * 0.4 ||
+          (isTankSelfFortify && curShield > 0 && hpRatio > 0.85)
+        ) {
           wasted += 1;
           continue;
         }
-        const needFactor = curShield === 0 ? 1.2 : 0.7;
+        const needFactor = curShield === 0 ? (isTankSelfFortify && hpRatio < 0.78 ? 1.55 : 1.2) : 0.7;
         shieldScore = Math.max(shieldScore, (26 + missingRatio * 24) * needFactor);
       }
       if (wasted === targets.length) {
