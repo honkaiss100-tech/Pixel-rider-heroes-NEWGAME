@@ -92,6 +92,18 @@ export const UniversalCategoryIcon = memo(function UniversalCategoryIcon({
           <rect x="6" y="12" width="4" height="1" fill={primary} />
         </svg>
       );
+    case 'SIGNATURE_CARDS':
+      return (
+        <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="3" y="1" width="10" height="14" fill={primary} />
+          <rect x="4" y="2" width="8" height="12" fill="#12151B" />
+          <rect x="7" y="4" width="2" height="2" fill={hi} />
+          <rect x="5" y="6" width="6" height="2" fill={primary} />
+          <rect x="7" y="8" width="2" height="2" fill={hi} />
+          <rect x="5" y="11" width="6" height="1" fill={hi} opacity="0.85" />
+          <rect x="6" y="13" width="4" height="1" fill={primary} />
+        </svg>
+      );
     case 'SPECIAL':
       return (
         <svg viewBox="0 0 16 16" className={className} shapeRendering="crispEdges" aria-hidden="true">

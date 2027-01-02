@@ -58,10 +58,21 @@ import type {
   PlayerInventoryState,
 } from '../progression/itemDatabase';
 import { getLocalizedSetName, getLocalizedSlotLabel } from '../equipment/equipmentI18n';
+import {
+  CARD_CLASS_DISPLAY_LABELS,
+  getSignatureCardById,
+} from '../cards/signatureCardRegistry';
+import type {
+  SignatureCardDefinition,
+  SignatureCardInstance,
+  SignatureCardRarity,
+} from '../cards/signatureCardRegistry';
+import type { RiderClassId } from '../riderDatabase';
 
 export type UniversalCategoryId =
   | 'ALL'
   | 'EQUIPMENT'
+  | 'SIGNATURE_CARDS'
   | 'MATERIALS'
   | 'CONSUMABLES'
   | 'SUMMON'
@@ -76,7 +87,10 @@ export type MaterialSubcategoryId =
   | 'ASCENSION'
   | 'SKILL_UPGRADE'
   | 'EQUIPMENT_ENHANCEMENT'
+  | 'CARD_ENHANCEMENT'
   | 'OTHER';
+
+export type SignatureCardSubcategoryId = 'ALL' | RiderClassId;
 
 export type FragmentSubcategoryId = 'ALL' | 'RIDER_FRAGMENTS';
 
@@ -84,6 +98,7 @@ export type GenericSubcategoryId = 'ALL';
 
 export type UniversalSubcategoryId =
   | EquipmentSubcategoryId
+  | SignatureCardSubcategoryId
   | MaterialSubcategoryId
   | FragmentSubcategoryId
   | GenericSubcategoryId;
@@ -105,6 +120,7 @@ export interface UniversalCategoryMeta {
 export const UNIVERSAL_CATEGORY_ORDER: readonly UniversalCategoryId[] = Object.freeze([
   'ALL',
   'EQUIPMENT',
+  'SIGNATURE_CARDS',
   'MATERIALS',
   'CONSUMABLES',
   'SUMMON',
@@ -135,6 +151,18 @@ export const UNIVERSAL_CATEGORY_REGISTRY: Readonly<
       { id: 'boots', label: { en: 'Boots', th: 'รองเท้า' } },
     ],
   },
+  SIGNATURE_CARDS: {
+    id: 'SIGNATURE_CARDS',
+    label: { en: 'Signature Cards', th: 'การ์ดประจำตัว' },
+    shortLabel: { en: 'Sig.Card', th: 'การ์ด' },
+    implemented: true,
+    subcategories: [
+      { id: 'ALL', label: { en: 'All Cards', th: 'การ์ดทั้งหมด' } },
+      { id: 'DPS', label: { en: 'Vanguard (DPS)', th: 'โจมตี (DPS)' } },
+      { id: 'TANK', label: { en: 'Bastion (Tank)', th: 'ป้องกัน (Tank)' } },
+      { id: 'SUPPORT', label: { en: 'Tactician (Support)', th: 'สนับสนุน (Support)' } },
+    ],
+  },
   MATERIALS: {
     id: 'MATERIALS',
     label: { en: 'Materials', th: 'วัสดุ' },
@@ -148,6 +176,10 @@ export const UNIVERSAL_CATEGORY_REGISTRY: Readonly<
       {
         id: 'EQUIPMENT_ENHANCEMENT',
         label: { en: 'Equipment Enhancement', th: 'เสริมพลังอุปกรณ์' },
+      },
+      {
+        id: 'CARD_ENHANCEMENT',
+        label: { en: 'Card Enhancement', th: 'เสริมพลังการ์ด' },
       },
       { id: 'OTHER', label: { en: 'Other', th: 'อื่นๆ' } },
     ],
@@ -195,7 +227,10 @@ export const UNIVERSAL_CATEGORY_REGISTRY: Readonly<
  */
 export function mapItemCategoryToUniversal(
   category: ItemCategory
-): { category: Exclude<UniversalCategoryId, 'ALL' | 'EQUIPMENT'>; subcategory: string } | null {
+): {
+  category: Exclude<UniversalCategoryId, 'ALL' | 'EQUIPMENT' | 'SIGNATURE_CARDS'>;
+  subcategory: string;
+} | null {
   switch (category) {
     case 'CURRENCY':
       return null;
@@ -208,6 +243,8 @@ export function mapItemCategoryToUniversal(
       return { category: 'MATERIALS', subcategory: 'SKILL_UPGRADE' };
     case 'EQUIPMENT_MATERIAL':
       return { category: 'MATERIALS', subcategory: 'EQUIPMENT_ENHANCEMENT' };
+    case 'CARD_MATERIAL':
+      return { category: 'MATERIALS', subcategory: 'CARD_ENHANCEMENT' };
     case 'SUMMON_TICKET':
       return { category: 'SUMMON', subcategory: 'SUMMON_TICKETS' };
     case 'RIDER_CARD':
@@ -247,6 +284,7 @@ export function resolveStackableDisplayRarity(def: ItemDefinition): RarityId | n
     def.id === 'skill_manual_master' ||
     def.id === 'skill_mastery_core' ||
     def.id === 'enhancement_stone_master' ||
+    def.id === 'card_data_premium' ||
     def.id === 'rider_core'
   ) {
     return 'SSR';
@@ -255,6 +293,7 @@ export function resolveStackableDisplayRarity(def: ItemDefinition): RarityId | n
     def.id === 'rider_memory_advanced' ||
     def.id === 'skill_manual_advanced' ||
     def.id === 'enhancement_stone_advanced' ||
+    def.id === 'card_data_advanced' ||
     def.category === 'LIMIT_BREAK_MATERIAL'
   ) {
     return 'SR';
@@ -263,6 +302,7 @@ export function resolveStackableDisplayRarity(def: ItemDefinition): RarityId | n
     def.id === 'rider_memory_basic' ||
     def.id === 'skill_manual_basic' ||
     def.id === 'enhancement_stone_basic' ||
+    def.id === 'card_data_basic' ||
     def.id === 'equipment_exp_credit'
   ) {
     return 'R';
@@ -285,10 +325,26 @@ export interface UniversalEquipmentEntry {
   readonly equippedRiderId: string | null;
 }
 
+export interface UniversalSignatureCardEntry {
+  readonly kind: 'signatureCard';
+  readonly entryKey: string;
+  readonly category: 'SIGNATURE_CARDS';
+  readonly subcategory: RiderClassId;
+  readonly nameEn: string;
+  readonly nameTh: string;
+  readonly rarity: SignatureCardRarity;
+  readonly rarityRank: UniversalRarityRank;
+  readonly acquiredAt: number;
+  readonly sortOrder: number;
+  readonly instance: SignatureCardInstance;
+  readonly definition: SignatureCardDefinition;
+  readonly equippedRiderId: string | null;
+}
+
 export interface UniversalStackableEntry {
   readonly kind: 'stackable';
   readonly entryKey: string;
-  readonly category: Exclude<UniversalCategoryId, 'ALL' | 'EQUIPMENT'>;
+  readonly category: Exclude<UniversalCategoryId, 'ALL' | 'EQUIPMENT' | 'SIGNATURE_CARDS'>;
   readonly subcategory: string;
   readonly itemId: string;
   readonly nameEn: string;
@@ -303,7 +359,10 @@ export interface UniversalStackableEntry {
   readonly linkedRiderId: string | null;
 }
 
-export type UniversalInventoryEntry = UniversalEquipmentEntry | UniversalStackableEntry;
+export type UniversalInventoryEntry =
+  | UniversalEquipmentEntry
+  | UniversalSignatureCardEntry
+  | UniversalStackableEntry;
 
 export function getUniversalEntryKey(entry: UniversalInventoryEntry): string {
   return entry.entryKey;
@@ -334,6 +393,9 @@ const STACKABLE_THAI_NAMES: Readonly<Record<string, string>> = Object.freeze({
   enhancement_stone_advanced: 'หินเสริมพลัง (ขั้นสูง)',
   enhancement_stone_master: 'หินเสริมพลัง (ปรมาจารย์)',
   equipment_exp_credit: 'เครดิต EXP อุปกรณ์',
+  card_data_basic: 'ข้อมูลการ์ด (พื้นฐาน)',
+  card_data_advanced: 'ข้อมูลการ์ด (ขั้นสูง)',
+  card_data_premium: 'ข้อมูลการ์ด (พรีเมียม)',
   summon_ticket_standard: 'ตั๋วอัญเชิญมาตรฐาน',
   summon_ticket_featured: 'ตั๋วอัญเชิญพิเศษ',
   universal_rider_card: 'การ์ดไรเดอร์อเนกประสงค์',
@@ -386,6 +448,27 @@ export function buildUniversalInventoryEntries(
     });
   }
 
+  // 1b. Owned Signature Card Instances (unique, non-stackable, separate from Equipment & Rider Cards)
+  for (const instance of Object.values(inventory.signatureCardInstances ?? {})) {
+    const def = getSignatureCardById(instance.cardId);
+    if (!def) continue;
+    entries.push({
+      kind: 'signatureCard',
+      entryKey: `card:${instance.instanceId}`,
+      category: 'SIGNATURE_CARDS',
+      subcategory: def.requiredClass,
+      nameEn: def.localizedName.en,
+      nameTh: def.localizedName.th,
+      rarity: def.rarity,
+      rarityRank: getUniversalRarityRank(def.rarity),
+      acquiredAt: instance.acquiredAt ?? 0,
+      sortOrder: 0,
+      instance,
+      definition: def,
+      equippedRiderId: instance.assignedRiderId ?? null,
+    });
+  }
+
   // 2. Owned Stackable Items (quantity > 0 ONLY — excludes currency `gold`)
   for (const def of ITEM_DATABASE) {
     const mapped = mapItemCategoryToUniversal(def.category);
@@ -421,6 +504,7 @@ export function countEntriesByCategory(
   const counts: Record<UniversalCategoryId, number> = {
     ALL: entries.length,
     EQUIPMENT: 0,
+    SIGNATURE_CARDS: 0,
     MATERIALS: 0,
     CONSUMABLES: 0,
     SUMMON: 0,
@@ -558,16 +642,25 @@ export function filterAndSortUniversalEntries(
       }
       case 'DEFAULT':
       default: {
-        // Group stackable materials cleanly before or after equipment consistently:
-        // Equipment first (sorted by rarity/acquiredAt), then Materials, then Fragments.
         const catRank = (e: UniversalInventoryEntry) =>
-          e.category === 'EQUIPMENT' ? 0 : e.category === 'MATERIALS' ? 1 : 2;
+          e.category === 'EQUIPMENT'
+            ? 0
+            : e.category === 'SIGNATURE_CARDS'
+              ? 1
+              : e.category === 'MATERIALS'
+                ? 2
+                : 3;
         const ca = catRank(a);
         const cb = catRank(b);
         if (ca !== cb) return ca - cb;
         if (a.kind === 'equipment' && b.kind === 'equipment') {
           if (a.rarityRank !== b.rarityRank) return (b.rarityRank - a.rarityRank);
           if (a.acquiredAt !== b.acquiredAt) return (b.acquiredAt - a.acquiredAt) * -dir;
+        }
+        if (a.kind === 'signatureCard' && b.kind === 'signatureCard') {
+          if (a.rarityRank !== b.rarityRank) return b.rarityRank - a.rarityRank;
+          if (a.instance.level !== b.instance.level) return b.instance.level - a.instance.level;
+          if (a.instance.rank !== b.instance.rank) return b.instance.rank - a.instance.rank;
         }
         if (a.kind === 'stackable' && b.kind === 'stackable') {
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
@@ -653,6 +746,31 @@ export function resolveItemAcquisitionSources(
       });
     }
 
+    return sources;
+  }
+
+  if (entry.kind === 'signatureCard') {
+    for (const srcId of entry.definition.acquisitionSources) {
+      if (srcId === 'featured_card_decade') {
+        sources.push({
+          kind: 'planned',
+          labelEn: 'Featured Card Summon — Decade',
+          labelTh: 'ตู้อัญเชิญการ์ดพิเศษ — Decade',
+          detailEn: 'Signature Card Banner (Summon)',
+          detailTh: 'ตู้อัญเชิญการ์ดประจำตัว (อัญเชิญ)',
+          unlocked: false,
+        });
+      } else if (srcId === 'standard_card') {
+        sources.push({
+          kind: 'planned',
+          labelEn: 'Standard Card Summon',
+          labelTh: 'ตู้อัญเชิญการ์ดมาตรฐาน',
+          detailEn: 'Permanent Card Pool (Summon)',
+          detailTh: 'ตู้การ์ดถาวร (อัญเชิญ)',
+          unlocked: false,
+        });
+      }
+    }
     return sources;
   }
 
@@ -826,14 +944,21 @@ export function getStackableUsageMeta(def: ItemDefinition): ItemUsageMeta {
         summaryEn: `Grants +${(def.expValue ?? 0).toLocaleString()} Equipment EXP (non-Rider).`,
         summaryTh: `มอบ EXP อุปกรณ์ +${(def.expValue ?? 0).toLocaleString()} ต่อชิ้น`,
       };
+    case 'CARD_MATERIAL':
+      return {
+        systemEn: 'Signature Card Enhancement',
+        systemTh: 'อัปเลเวลการ์ดประจำตัว',
+        summaryEn: `Grants +${(def.expValue ?? 0).toLocaleString()} EXP to an owned Signature Card.`,
+        summaryTh: `มอบ EXP +${(def.expValue ?? 0).toLocaleString()} ให้การ์ดประจำตัว`,
+      };
     case 'SUMMON_TICKET':
       return {
         systemEn: 'Summon Recruitment',
-        systemTh: 'ระบบอัญเชิญไรเดอร์',
+        systemTh: 'ระบบอัญเชิญ',
         summaryEn:
           def.id === 'summon_ticket_featured'
-            ? 'Used on Featured rate-up Summon banners (1 or 10 per draw).'
-            : 'Used on the permanent Standard Summon banner (1 or 10 per draw).',
+            ? 'Used on Featured Rider & Card Summon banners (1 or 10 per draw).'
+            : 'Used on permanent Standard Rider & Card Summon banners (1 or 10 per draw).',
         summaryTh:
           def.id === 'summon_ticket_featured'
             ? 'ใช้สำหรับตู้อัญเชิญพิเศษแบบเพิ่มเรต (1 หรือ 10 ใบต่อครั้ง)'
@@ -843,8 +968,8 @@ export function getStackableUsageMeta(def: ItemDefinition): ItemUsageMeta {
       return {
         systemEn: 'Star Enhancement',
         systemTh: 'เสริมดาวไรเดอร์',
-        summaryEn: '5 Universal Cards substitute for 1 Rider Card (R–UR Riders).',
-        summaryTh: 'ใช้ 5 ใบแทนการ์ดไรเดอร์เฉพาะตัว 1 ใบ (รองรับระดับ R–UR)',
+        summaryEn: '5 Universal Cards substitute for 1 Rider Card (SR–UR Riders).',
+        summaryTh: 'ใช้ 5 ใบแทนการ์ดไรเดอร์เฉพาะตัว 1 ใบ (รองรับระดับ SR–UR)',
       };
     case 'RIDER_CARD': {
       const rider = def.collectibleId ? RIDER_BY_ID[def.collectibleId] : null;
@@ -998,6 +1123,9 @@ export function getEntrySubcategoryLabel(
 ): string {
   if (entry.kind === 'equipment') {
     return getLocalizedSlotLabel(entry.instance.slot, lang);
+  }
+  if (entry.kind === 'signatureCard') {
+    return CARD_CLASS_DISPLAY_LABELS[entry.definition.requiredClass][lang];
   }
   return getSubcategoryLabel(entry.category, entry.subcategory, lang);
 }

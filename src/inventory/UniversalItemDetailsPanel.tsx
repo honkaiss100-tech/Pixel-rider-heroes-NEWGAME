@@ -13,6 +13,12 @@ import type { PlayerInventoryState } from '../progression/itemDatabase';
 import { UNIVERSAL_RIDER_CARD_ID } from '../progression/itemDatabase';
 import type { Language } from '../i18n';
 import { EquipmentDetailsPanel } from '../equipment/EquipmentDetailsPanel';
+import { SignatureCardArt } from '../cards/SignatureCardArt';
+import {
+  formatCardModifiersSummary,
+  resolveSignatureCardContribution,
+} from '../cards/signatureCardEngine';
+import { CARD_CLASS_DISPLAY_LABELS } from '../cards/signatureCardRegistry';
 import {
   UNIVERSAL_INVENTORY_TEXT,
   getEntrySubcategoryLabel,
@@ -229,6 +235,150 @@ export const UniversalItemDetailsPanel = memo(function UniversalItemDetailsPanel
             />
           </div>
         )}
+      </div>
+    );
+  }
+
+  // Signature Card Entry (separate from Equipment & Rider Star-Enhancement Cards)
+  if (entry.kind === 'signatureCard') {
+    const { instance, definition, equippedRiderId } = entry;
+    const displayName = definition.localizedName[lang];
+    const classLabel = CARD_CLASS_DISPLAY_LABELS[definition.requiredClass][lang];
+    const assignedRider = equippedRiderId ? RIDER_BY_ID[equippedRiderId] : null;
+    const assocRider = definition.signatureRiderId
+      ? RIDER_BY_ID[definition.signatureRiderId]
+      : null;
+    const contrib = resolveSignatureCardContribution(
+      instance,
+      equippedRiderId ?? definition.signatureRiderId ?? '__preview__'
+    );
+    const passiveSummary = contrib ? formatCardModifiersSummary(contrib.passiveModifiers, lang) : [];
+    const sigSummary =
+      contrib && contrib.signatureModifiers
+        ? formatCardModifiersSummary(contrib.signatureModifiers, lang)
+        : definition.signatureBonus
+          ? formatCardModifiersSummary(
+              definition.signatureBonus.valuesByRank[Math.max(0, Math.min(4, instance.rank - 1))],
+              lang
+            )
+          : [];
+
+    return (
+      <div
+        className="flex h-full min-h-0 flex-col border border-[#303641] bg-[#181C24]"
+        data-testid="universal-signature-card-details"
+      >
+        {onCloseDrawer && (
+          <div className="flex shrink-0 items-center justify-between border-b border-[#303641] bg-[#12151B] px-3 py-1.5">
+            <span className="text-[10px] font-semibold tracking-[0.06em] text-[#C9A353]">
+              {t.detailsTitle}
+            </span>
+            <button
+              type="button"
+              onClick={onCloseDrawer}
+              className="cursor-pointer border border-[#303641] bg-[#181C24] px-2.5 py-0.5 text-[10px] font-semibold text-[#F3E6C9]"
+            >
+              {t.closeDetails}
+            </button>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <div className="flex items-start gap-3 border-b border-[#303641] pb-3">
+            <SignatureCardArt
+              cardId={definition.cardId}
+              size="sm"
+              mode="detail"
+              level={instance.level}
+              rank={instance.rank}
+              locked={instance.locked}
+              equipped={Boolean(equippedRiderId)}
+              lang={lang}
+              className="w-[78px] shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-xs font-bold leading-snug text-[#F3E6C9]">{displayName}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#9299A6]">
+                <span className="font-semibold text-[#C9A353]">{definition.rarity}</span>
+                <span>·</span>
+                <span>{classLabel}</span>
+              </div>
+              <div className="mt-1.5 text-[10px] tabular-nums text-[#F3E6C9]">
+                LV.{instance.level} · R{instance.rank}
+                {instance.locked ? ` · ${lang === 'th' ? 'ล็อก' : 'LOCKED'}` : ''}
+              </div>
+              <div className="mt-1 text-[9px] text-[#9299A6]">
+                {assignedRider
+                  ? `${lang === 'th' ? 'ติดตั้งกับ' : 'Equipped by'}: ${assignedRider.name}`
+                  : lang === 'th'
+                    ? 'ยังไม่ได้ติดตั้ง'
+                    : 'Not equipped'}
+              </div>
+            </div>
+          </div>
+
+          {contrib && (
+            <div className="grid grid-cols-3 gap-1.5 border border-[#303641] bg-[#0C0E12]/70 p-2 text-center text-[10px] tabular-nums">
+              <div>
+                <div className="text-[8px] text-[#9299A6]">HP</div>
+                <div className="font-bold text-[#F3E6C9]">+{contrib.baseStats.hp}</div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">ATK</div>
+                <div className="font-bold text-[#F3E6C9]">+{contrib.baseStats.attack}</div>
+              </div>
+              <div>
+                <div className="text-[8px] text-[#9299A6]">DEF</div>
+                <div className="font-bold text-[#F3E6C9]">+{contrib.baseStats.defense}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="border border-[#303641] bg-[#0C0E12]/70 p-2.5 text-[10px]">
+            <div className="font-semibold uppercase tracking-[0.06em] text-[#C9A353]">
+              {lang === 'th' ? 'พาสซีฟการ์ด' : 'Card Passive'}
+            </div>
+            <div className="mt-0.5 font-semibold text-[#F3E6C9]">
+              {definition.passiveEffect.localizedName[lang]}
+            </div>
+            {definition.passiveEffect.localizedDescription && (
+              <p className="mt-1 text-[9px] leading-snug text-[#F3E6C9]/85">
+                {definition.passiveEffect.localizedDescription[lang]}
+              </p>
+            )}
+            {passiveSummary.length > 0 && (
+              <div className="mt-1 text-[9px] text-[#D4B477]">{passiveSummary.join(' · ')}</div>
+            )}
+          </div>
+
+          {definition.signatureBonus && (
+            <div className="border border-[#C9A353]/45 bg-[#12151B] p-2.5 text-[10px]">
+              <div className="font-semibold uppercase tracking-[0.06em] text-[#C9A353]">
+                {lang === 'th' ? 'โบนัสประจำตัว' : 'Signature Bonus'}
+                {assocRider ? ` · ${assocRider.name}` : ''}
+              </div>
+              <div className="mt-0.5 font-semibold text-[#F3E6C9]">
+                {definition.signatureBonus.localizedName[lang]}
+              </div>
+              {sigSummary.length > 0 && (
+                <div className="mt-1 text-[9px] text-[#F3E6C9]/90">{sigSummary.join(' · ')}</div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="text-[9px] font-semibold uppercase tracking-[0.06em] text-[#C9A353]">
+              {t.acquisitionSources}
+            </div>
+            <AcquisitionSourcesList sources={acquisitionSources} lang={lang} />
+          </div>
+
+          <div className="border-t border-[#303641] pt-2 text-[9px] text-[#9299A6]">
+            {lang === 'th'
+              ? 'ติดตั้งหรืออัปเกรดได้จากหน้า รายละเอียดไรเดอร์ → แท็บ การ์ด'
+              : 'Equip or upgrade in Rider Details → Card tab.'}
+          </div>
+        </div>
       </div>
     );
   }

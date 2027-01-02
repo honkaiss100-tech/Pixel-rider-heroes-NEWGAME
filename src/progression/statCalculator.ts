@@ -60,6 +60,13 @@ import {
 } from './equipmentPreview';
 import type { AggregatedEquipmentItemModifiers } from './equipmentPreview';
 import type { PlayerInventoryState } from './itemDatabase';
+import {
+  getAssignedSignatureCardForRider,
+  resolveSignatureCardContribution,
+} from '../cards/signatureCardEngine';
+import type { ResolvedSignatureCardEffect } from '../cards/signatureCardEngine';
+import { CARD_PROGRESSION_CONFIG } from '../cards/signatureCardRegistry';
+import type { SignatureCardInstance } from '../cards/signatureCardRegistry';
 
 export interface DeclarativeEquipmentCombatModifiers {
   /** Penetration set 4pc DEF Ignore decimal ratio (0.15 = 15%). Declarative only until Phase 04.4. */
@@ -136,13 +143,17 @@ export interface CharacterStatLayers {
   readonly equipmentItemModifiers: AggregatedEquipmentItemModifiers | null;
   /** Resolved equipment set bonuses (null when equipment context is omitted). */
   readonly equipmentSetResolution: EquipmentSetBonusResolution | null;
-  /** Declarative-only set combat modifiers (DEF Ignore, Lifesteal) — NOT executed in combat until Phase 04.4. */
+  /** Declarative-only set + Signature Card combat modifiers (DEF Ignore, Lifesteal). */
   readonly equipmentSetCombatModifiers: DeclarativeEquipmentCombatModifiers;
-  /** Layer 7: Reserved for Crest System (strictly zero). */
+  /** Layer 6b: Independent Signature Card flat + passive + Signature Bonus delta (Batch 04-R1). */
+  readonly signatureCardBonus: FutureStatBonusLayer;
+  /** Resolved Signature Card contribution snapshot (null when unassigned or class-incompatible). */
+  readonly signatureCardEffect: ResolvedSignatureCardEffect | null;
+  /** Layer 7: Reserved for Crest/Emblem System (strictly zero; preserved untouched). */
   readonly crestBonus: FutureStatBonusLayer;
   /** Layer 8: Reserved for Potential System (strictly zero). */
   readonly potentialBonus: FutureStatBonusLayer;
-  /** Layer 9: Authoritative Final Character Stats (Progression + Standard Equipment + Set Bonuses). */
+  /** Layer 9: Authoritative Final Character Stats (Progression + Equipment + Signature Card). */
   readonly finalStats: RiderStats;
   /** Layer 10: Isolated battle-entry Effective Stats clone (base for Buff/Debuff/Passive runtime). */
   readonly effectiveBattleStats: RiderStats;
@@ -184,8 +195,10 @@ export interface CalculateCharacterStatsOptions {
   readonly starLevel?: number;
   /** Optional authoritative standard Equipment loadout (Phase 03.5.5-J). Exclusive slot is excluded. */
   readonly equipmentLoadout?: EquipmentLoadout | null;
-  /** Optional inventory snapshot providing owned `equipmentInstances` for loadout stat resolution. */
-  readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
+  /** Optional inventory snapshot providing owned `equipmentInstances` and `signatureCardInstances`. */
+  readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances' | 'signatureCardInstances'> | null;
+  /** Optional explicit Signature Card instance override (used for UI comparison previews). */
+  readonly signatureCardInstance?: SignatureCardInstance | null;
   /** Optional canonical collectible owner ID for set bonus diagnostics. */
   readonly collectibleId?: string | null;
 }
@@ -483,7 +496,69 @@ export function calculateCharacterStats(
         : ZERO_FUTURE_STAT_BONUS;
   }
 
-  // Layers 7–8: Explicitly zero placeholders for Crest and Potential systems
+  // Layer 6b: Independent Signature Card Contribution (Batch 04-R1)
+  // Enforces strict Combat Class match; additive % applied to Progression Stats P
+  // (non-compounding with Equipment sets to avoid excessive stacking).
+  const resolvedCardOwnerId = options?.collectibleId ?? progressionRiderId;
+  const candidateCardInstance =
+    options?.signatureCardInstance !== undefined
+      ? options.signatureCardInstance
+      : options?.inventory
+        ? getAssignedSignatureCardForRider(options.inventory, resolvedCardOwnerId)
+        : null;
+  const signatureCardEffect = resolveSignatureCardContribution(
+    candidateCardInstance,
+    resolvedCardOwnerId
+  );
+  let signatureCardBonus: FutureStatBonusLayer = ZERO_FUTURE_STAT_BONUS;
+
+  if (signatureCardEffect) {
+    const mods = signatureCardEffect.totalModifiers;
+    const base = signatureCardEffect.baseStats;
+    const hpPctBonus = Math.round((progressionStats.hp * (mods.hpPercent ?? 0)) / 100);
+    const atkPctBonus = Math.round((progressionStats.attack * (mods.atkPercent ?? 0)) / 100);
+    const defPctBonus = Math.round((progressionStats.defense * (mods.defPercent ?? 0)) / 100);
+    const spdPctBonus = Math.round((progressionStats.speed * (mods.spdPercent ?? 0)) / 100);
+    const hpAdd = Math.round(base.hp + hpPctBonus);
+    const atkAdd = Math.round(base.attack + atkPctBonus);
+    const defAdd = Math.round(base.defense + defPctBonus);
+
+    finalStats = {
+      hp: Math.round(finalStats.hp + hpAdd),
+      attack: Math.round(finalStats.attack + atkAdd),
+      defense: Math.round(finalStats.defense + defAdd),
+      speed: Math.round(finalStats.speed + (base.speed ?? 0) + (mods.speedFlat ?? 0) + spdPctBonus),
+      criticalRate: Math.round((finalStats.criticalRate + (base.criticalRate ?? 0) + (mods.criticalRate ?? 0)) * 100) / 100,
+      criticalDamage: Math.round((finalStats.criticalDamage + (base.criticalDamage ?? 0) + (mods.criticalDamage ?? 0)) * 100) / 100,
+      effectHitRate: Math.round((finalStats.effectHitRate + (base.effectHitRate ?? 0) + (mods.effectHitRate ?? 0)) * 100) / 100,
+      effectResistance: Math.round((finalStats.effectResistance + (base.effectResistance ?? 0) + (mods.effectResistance ?? 0)) * 100) / 100,
+      blockRate: Math.round((finalStats.blockRate + (base.blockRate ?? 0) + (mods.blockRate ?? 0)) * 100) / 100,
+      healingBonus: Math.round((finalStats.healingBonus + (base.healingBonus ?? 0) + (mods.healingBonus ?? 0)) * 100) / 100,
+    };
+
+    signatureCardBonus = {
+      hp: hpAdd,
+      attack: atkAdd,
+      defense: defAdd,
+    };
+
+    const cardDefIgnore = mods.defIgnore ?? 0;
+    const cardLifesteal = mods.lifesteal ?? 0;
+    if (cardDefIgnore !== 0 || cardLifesteal !== 0) {
+      equipmentSetCombatModifiers = Object.freeze({
+        defIgnore: Math.min(
+          CARD_PROGRESSION_CONFIG.maxTotalDefIgnore,
+          Math.max(0, equipmentSetCombatModifiers.defIgnore + cardDefIgnore)
+        ),
+        lifesteal: Math.min(
+          CARD_PROGRESSION_CONFIG.maxTotalLifesteal,
+          Math.max(0, equipmentSetCombatModifiers.lifesteal + cardLifesteal)
+        ),
+      });
+    }
+  }
+
+  // Layers 7–8: Explicitly zero placeholders for Crest (Emblem) and Potential systems
   const crestBonus = ZERO_FUTURE_STAT_BONUS;
   const potentialBonus = ZERO_FUTURE_STAT_BONUS;
 
@@ -501,6 +576,8 @@ export function calculateCharacterStats(
     equipmentItemModifiers,
     equipmentSetResolution,
     equipmentSetCombatModifiers,
+    signatureCardBonus,
+    signatureCardEffect,
     crestBonus,
     potentialBonus,
     finalStats,
@@ -542,8 +619,10 @@ export function calculateCharacterStatsForRoster(
     readonly overrideLimitBreakStage?: number;
     readonly overrideCurrentRarity?: RarityId | null;
     readonly overrideStarLevel?: number;
-    /** Optional inventory snapshot enabling Phase 03.5.5-J equipped standard equipment stats. */
-    readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
+    /** Optional inventory snapshot enabling standard Equipment + Signature Card stats. */
+    readonly inventory?: Pick<PlayerInventoryState, 'equipmentInstances' | 'signatureCardInstances'> | null;
+    /** Optional explicit Signature Card override for comparison previews. */
+    readonly signatureCardInstance?: SignatureCardInstance | null;
   }
 ): CharacterStatCalculationResult {
   const form = options?.form ?? null;
@@ -604,6 +683,7 @@ export function calculateCharacterStatsForRoster(
     starLevel,
     equipmentLoadout,
     inventory,
+    signatureCardInstance: options?.signatureCardInstance,
     collectibleId: equipmentOwner?.collectibleId ?? progressionRiderId,
   });
 }

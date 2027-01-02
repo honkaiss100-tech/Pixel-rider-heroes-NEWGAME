@@ -11,6 +11,7 @@ import { RIDER_BY_ID } from '../riderDatabase';
 import type { Language } from '../i18n';
 import { EquipmentArtwork, EquipmentSetEmblem } from '../equipment/EquipmentCard';
 import { getLocalizedSetName } from '../equipment/equipmentI18n';
+import { SignatureCardArt } from '../cards/SignatureCardArt';
 import type { UniversalInventoryEntry } from './universalInventoryRegistry';
 
 export interface UniversalItemCardProps {
@@ -116,6 +117,34 @@ export const UniversalItemCard = memo(function UniversalItemCard({
             </div>
           </div>
         </RarityFrame>
+      </button>
+    );
+  }
+
+  if (entry.kind === 'signatureCard') {
+    const displayName = lang === 'th' ? entry.nameTh : entry.nameEn;
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect(entry)}
+        data-universal-card={entry.entryKey}
+        data-signature-card={entry.instance.instanceId}
+        aria-pressed={selected}
+        title={displayName}
+        className={`group relative flex h-[132px] min-h-[124px] w-full cursor-pointer flex-col items-center justify-center bg-[#12151B] p-1 text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#C9A353] ${
+          selected ? 'border border-[#C9A353] ring-1 ring-[#C9A353]' : 'border border-[#303641] hover:border-[#C9A353]/70'
+        }`}
+      >
+        <SignatureCardArt
+          cardId={entry.definition.cardId}
+          size="md"
+          level={entry.instance.level}
+          rank={entry.instance.rank}
+          locked={entry.instance.locked}
+          equipped={Boolean(entry.equippedRiderId)}
+          lang={lang}
+          className="h-full w-auto max-h-[120px]"
+        />
       </button>
     );
   }

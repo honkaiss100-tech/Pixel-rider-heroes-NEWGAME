@@ -4,18 +4,17 @@
  */
 
 /**
- * PIXEL RIDER HEROES — Authoritative Summon Transaction Engine (Batch 04)
+ * PIXEL RIDER HEROES — Authoritative Summon Transaction Engine (Master Batch 04-R1)
  *
  * Pure, atomic, idempotent summon transaction processor supporting:
- *  - Summon ×1 and Summon ×10 using identical sequential draw & pity logic.
- *  - Injectable RNG (`() => number`) for deterministic tests & statistical sims;
- *    cryptographically seeded `crypto.getRandomValues` in production.
- *  - Reuses existing `acquireRider(...)` from `starEnhancement.ts` — ZERO
- *    duplicate ownership or card conversion logic.
- *  - Overflow conversion when duplicate Rider is already at 5★ Max Star:
- *    grants 1 Rider Card + 1 bonus Universal Rider Card.
- *  - Idempotent replay by `transactionId` so double-clicks, reloads, or reopened
- *    result dialogs never deduct resources twice or grant duplicate rewards.
+ *  - 4 independent banner families (`FEATURED_RIDER`, `FEATURED_CARD`, `STANDARD_RIDER`, `STANDARD_CARD`)
+ *  - Strict pool separation (Riders ONLY on Rider banners; Signature Cards ONLY on Card banners)
+ *  - Independent pity carry-over per family (UR 80 for Riders, UR 70 for Cards, SSR+ 10 for all)
+ *  - Featured UR 50/50 (Rider) and 75/25 (Card) with next-UR guarantee after off-banner UR
+ *  - Summon ×1 and Summon ×10 using identical sequential draw & pity logic
+ *  - Unique persistent `SignatureCardInstance` creation for EVERY pulled card (no auto-merge)
+ *  - Existing `acquireRider(...)` reuse for Rider unlocks, duplicate Rider Cards & 5★ overflow
+ *  - Idempotent replay by `transactionId` preventing double charge or duplicate rewards
  */
 
 import { MAX_STAR_LEVEL } from '../riderDatabase';
@@ -26,6 +25,8 @@ import {
 } from '../progression/itemDatabase';
 import type { PlayerInventoryState } from '../progression/itemDatabase';
 import { acquireRider } from '../progression/starEnhancement';
+import { createSignatureCardInstance } from '../cards/signatureCardEngine';
+import type { SignatureCardInstance } from '../cards/signatureCardRegistry';
 import {
   getBannerPoolByRarity,
   getBannerRarityTotalBps,
@@ -41,6 +42,7 @@ import {
 } from './summonTypes';
 import type {
   BannerPityState,
+  SummonBannerFamily,
   SummonHistoryEntry,
   SummonPullItemResult,
   SummonReceipt,
@@ -93,11 +95,12 @@ export function defaultProductionRng(): number {
   return Math.random();
 }
 
-export function getBannerPityState(
+/** Reads independent pity state for a banner family (NEVER shared across Rider/Card or Featured/Standard). */
+export function getFamilyPityState(
   inventory: PlayerInventoryState,
-  bannerId: string
+  family: SummonBannerFamily
 ): BannerPityState {
-  const existing = inventory.summonState?.pityByBanner?.[bannerId];
+  const existing = inventory.summonState?.pityByFamily?.[family];
   if (!existing) return createEmptyBannerPityState();
   return {
     pullsSinceSsr: existing.pullsSinceSsr,
@@ -105,6 +108,16 @@ export function getBannerPityState(
     totalPulls: existing.totalPulls,
     urFeaturedGuaranteed: Boolean(existing.urFeaturedGuaranteed),
   };
+}
+
+/** Convenience wrapper reading family pity via banner ID. */
+export function getBannerPityState(
+  inventory: PlayerInventoryState,
+  bannerId: string
+): BannerPityState {
+  const banner = getSummonBannerById(bannerId);
+  if (!banner) return createEmptyBannerPityState();
+  return getFamilyPityState(inventory, banner.family);
 }
 
 export function generateSummonTransactionId(bannerId: string): string {
@@ -138,11 +151,13 @@ function rollSingleRarity(
   const urPool = pools.UR;
   const ssrPool = pools.SSR;
   const srPool = pools.SR;
+  const rPool = pools.R;
   const urBps = banner.rarityTable.basisPoints.UR ?? 0;
   const ssrBps = banner.rarityTable.basisPoints.SSR ?? 0;
   const srBps = banner.rarityTable.basisPoints.SR ?? 0;
+  const rBps = banner.rarityTable.basisPoints.R ?? 0;
 
-  // 1. Hard UR Pity check
+  // 1. Hard UR Pity check (satisfies BOTH UR and SSR+ guarantees)
   if (
     banner.guarantee.urHardPityThreshold > 0 &&
     urPool.length > 0 &&
@@ -153,12 +168,16 @@ function rollSingleRarity(
 
   // 2. Roll base table (10,000 bps = 100.00%)
   const rollBps = clampRng(rng) * 10000;
-  let naturalRarity: RarityId = 'SR';
+  let naturalRarity: RarityId = rPool.length > 0 && rBps > 0 ? 'R' : 'SR';
   if (rollBps < urBps && urPool.length > 0) {
     naturalRarity = 'UR';
   } else if (rollBps < urBps + ssrBps && ssrPool.length > 0) {
     naturalRarity = 'SSR';
-  } else if (srPool.length > 0 && srBps > 0) {
+  } else if (rollBps < urBps + ssrBps + srBps && srPool.length > 0 && srBps > 0) {
+    naturalRarity = 'SR';
+  } else if (rPool.length > 0 && rBps > 0) {
+    naturalRarity = 'R';
+  } else if (srPool.length > 0) {
     naturalRarity = 'SR';
   } else if (ssrPool.length > 0) {
     naturalRarity = 'SSR';
@@ -180,34 +199,38 @@ function rollSingleRarity(
   return { rarity: naturalRarity, pityTriggered: 'NONE' };
 }
 
-function pickRiderForRarity(
+function pickRewardIdForRarity(
   banner: SummonBannerDefinition,
   pools: ReturnType<typeof getBannerPoolByRarity>,
   rarity: RarityId,
   pity: BannerPityState,
   rng: () => number
-): { riderId: string; isFeatured: boolean; usedFeaturedGuarantee: boolean } {
+): { rewardId: string; isFeatured: boolean; usedFeaturedGuarantee: boolean } {
   const pool = pools[rarity];
   if (rarity === 'UR') {
-    const featuredIds = banner.featuredUrRiderIds.filter((id) => pool.includes(id));
+    const featuredSource =
+      banner.rewardKind === 'SIGNATURE_CARD'
+        ? banner.featuredUrCardIds
+        : banner.featuredUrRiderIds;
+    const featuredIds = featuredSource.filter((id) => pool.includes(id));
     const nonFeaturedIds = pool.filter((id) => !featuredIds.includes(id));
     if (featuredIds.length > 0) {
       if (banner.guarantee.enableFeaturedUrGuarantee && pity.urFeaturedGuaranteed) {
         return {
-          riderId: pickFromArray(featuredIds, rng),
+          rewardId: pickFromArray(featuredIds, rng),
           isFeatured: true,
           usedFeaturedGuarantee: true,
         };
       }
       if (nonFeaturedIds.length === 0 || clampRng(rng) < banner.featuredUrShare) {
         return {
-          riderId: pickFromArray(featuredIds, rng),
+          rewardId: pickFromArray(featuredIds, rng),
           isFeatured: true,
           usedFeaturedGuarantee: false,
         };
       }
       return {
-        riderId: pickFromArray(nonFeaturedIds, rng),
+        rewardId: pickFromArray(nonFeaturedIds, rng),
         isFeatured: false,
         usedFeaturedGuarantee: false,
       };
@@ -215,25 +238,29 @@ function pickRiderForRarity(
   }
 
   if (rarity === 'SSR') {
-    const featuredIds = banner.featuredSsrRiderIds.filter((id) => pool.includes(id));
+    const featuredSource =
+      banner.rewardKind === 'SIGNATURE_CARD'
+        ? banner.featuredSsrCardIds
+        : banner.featuredSsrRiderIds;
+    const featuredIds = featuredSource.filter((id) => pool.includes(id));
     const nonFeaturedIds = pool.filter((id) => !featuredIds.includes(id));
     if (featuredIds.length > 0 && nonFeaturedIds.length > 0 && banner.featuredSsrShare > 0) {
       if (clampRng(rng) < banner.featuredSsrShare) {
         return {
-          riderId: pickFromArray(featuredIds, rng),
+          rewardId: pickFromArray(featuredIds, rng),
           isFeatured: true,
           usedFeaturedGuarantee: false,
         };
       }
       return {
-        riderId: pickFromArray(nonFeaturedIds, rng),
+        rewardId: pickFromArray(nonFeaturedIds, rng),
         isFeatured: false,
         usedFeaturedGuarantee: false,
       };
     }
     if (featuredIds.length > 0 && nonFeaturedIds.length === 0) {
       return {
-        riderId: pickFromArray(featuredIds, rng),
+        rewardId: pickFromArray(featuredIds, rng),
         isFeatured: true,
         usedFeaturedGuarantee: false,
       };
@@ -241,7 +268,7 @@ function pickRiderForRarity(
   }
 
   return {
-    riderId: pickFromArray(pool, rng),
+    rewardId: pickFromArray(pool, rng),
     isFeatured: false,
     usedFeaturedGuarantee: false,
   };
@@ -324,7 +351,7 @@ export function executeSummonTransaction(
     return {
       ok: false,
       code: 'INVALID_POOL',
-      message: `Banner "${banner.bannerId}" has no eligible combat-ready Riders.`,
+      message: `Banner "${banner.bannerId}" has no eligible rewards.`,
       nextRoster: roster,
       nextInventory: inventory,
     };
@@ -344,64 +371,124 @@ export function executeSummonTransaction(
 
   const rng = input.rng ?? defaultProductionRng;
   const committedAt = typeof input.now === 'number' ? input.now : Date.now();
-  const pityBefore = getBannerPityState(inventory, banner.bannerId);
+  const pityBefore: BannerPityState = {
+    ...(currentSummonState.pityByFamily[banner.family] ?? createEmptyBannerPityState()),
+  };
   let pity: BannerPityState = { ...pityBefore };
 
   // Deduct tickets first on working inventory copy
   let workingRoster = roster;
+  const workingCards: Record<string, SignatureCardInstance> = {
+    ...(inventory.signatureCardInstances ?? {}),
+  };
   let workingInventory: PlayerInventoryState = {
     ...inventory,
     items: {
       ...inventory.items,
       [banner.ticketItemId]: ownedTickets - cost,
     },
+    signatureCardInstances: workingCards,
   };
+
+  // Track owned card IDs BEFORE this pull sequence to label NEW vs DUP accurately
+  const seenCardIds = new Set(Object.values(workingCards).map((c) => c.cardId));
 
   const results: SummonPullItemResult[] = [];
   const newHistoryEntries: SummonHistoryEntry[] = [];
 
   for (let i = 0; i < input.quantity; i += 1) {
     const rolled = rollSingleRarity(banner, pools, pity, rng);
-    const chosen = pickRiderForRarity(banner, pools, rolled.rarity, pity, rng);
+    const chosen = pickRewardIdForRarity(banner, pools, rolled.rarity, pity, rng);
 
-    // Check pre-acquisition star level to apply safe 5★ Max-Star overflow policy
-    const prevRec = workingRoster.ownedRiders[chosen.riderId];
-    const wasOwned = prevRec?.ownershipStatus === 'OWNED';
-    const wasMaxStar = wasOwned && (prevRec?.starLevel ?? 0) >= MAX_STAR_LEVEL;
+    let itemResult: SummonPullItemResult;
 
-    const acq = acquireRider(workingRoster, workingInventory, chosen.riderId);
-    if (!acq.ok) {
-      return {
-        ok: false,
-        code: 'ACQUISITION_FAILED',
-        message: acq.error ?? `Failed to acquire Rider "${chosen.riderId}".`,
-        nextRoster: roster,
-        nextInventory: inventory,
+    if (banner.rewardKind === 'SIGNATURE_CARD') {
+      // Create a unique persistent Signature Card instance — NEVER auto-merge/destroy duplicates
+      const isNew = !seenCardIds.has(chosen.rewardId);
+      seenCardIds.add(chosen.rewardId);
+      const instance = createSignatureCardInstance(chosen.rewardId, {
+        instanceId: `sc_${txId}_${i}`,
+        acquiredAt: committedAt,
+        acquisitionSource: banner.bannerId,
+        seqHint: i,
+      });
+      workingCards[instance.instanceId] = instance;
+
+      const pityTriggered =
+        rolled.rarity === 'UR' && chosen.usedFeaturedGuarantee
+          ? 'FEATURED_UR_GUARANTEE'
+          : rolled.pityTriggered;
+
+      itemResult = {
+        drawIndex: i,
+        rewardKind: 'SIGNATURE_CARD',
+        riderId: '',
+        cardId: chosen.rewardId,
+        cardInstanceId: instance.instanceId,
+        rarity: rolled.rarity,
+        isFeatured: chosen.isFeatured,
+        isNew,
+        pityTriggered,
+        duplicateCardItemId: null,
+        duplicateCardQuantity: 0,
+        overflowUniversalCardQuantity: 0,
       };
-    }
-    workingRoster = acq.nextRoster;
-    workingInventory = acq.nextInventory;
+    } else {
+      // Rider banner — strictly delegates to existing acquireRider(...)
+      const prevRec = workingRoster.ownedRiders[chosen.rewardId];
+      const wasOwned = prevRec?.ownershipStatus === 'OWNED';
+      const wasMaxStar = wasOwned && (prevRec?.starLevel ?? 0) >= MAX_STAR_LEVEL;
 
-    // Max-Star duplicate overflow bonus: +1 Universal Rider Card
-    let overflowUniversalQty = 0;
-    if (acq.outcome.kind === 'DUPLICATE_CONVERSION' && wasMaxStar) {
-      overflowUniversalQty = 1;
-      const curUniv = getInventoryItemCount(workingInventory, UNIVERSAL_RIDER_CARD_ID);
-      workingInventory = {
-        ...workingInventory,
-        items: {
-          ...workingInventory.items,
-          [UNIVERSAL_RIDER_CARD_ID]: curUniv + overflowUniversalQty,
-        },
-      };
-    }
-
-    // Update pity counters sequentially
-    let pityTriggered = rolled.pityTriggered;
-    if (rolled.rarity === 'UR') {
-      if (chosen.usedFeaturedGuarantee) {
-        pityTriggered = 'FEATURED_UR_GUARANTEE';
+      const acq = acquireRider(workingRoster, workingInventory, chosen.rewardId);
+      if (!acq.ok) {
+        return {
+          ok: false,
+          code: 'ACQUISITION_FAILED',
+          message: acq.error ?? `Failed to acquire Rider "${chosen.rewardId}".`,
+          nextRoster: roster,
+          nextInventory: inventory,
+        };
       }
+      workingRoster = acq.nextRoster;
+      workingInventory = {
+        ...acq.nextInventory,
+        signatureCardInstances: workingCards,
+      };
+
+      let overflowUniversalQty = 0;
+      if (acq.outcome.kind === 'DUPLICATE_CONVERSION' && wasMaxStar) {
+        overflowUniversalQty = 1;
+        const curUniv = getInventoryItemCount(workingInventory, UNIVERSAL_RIDER_CARD_ID);
+        workingInventory = {
+          ...workingInventory,
+          items: {
+            ...workingInventory.items,
+            [UNIVERSAL_RIDER_CARD_ID]: curUniv + overflowUniversalQty,
+          },
+        };
+      }
+
+      const pityTriggered =
+        rolled.rarity === 'UR' && chosen.usedFeaturedGuarantee
+          ? 'FEATURED_UR_GUARANTEE'
+          : rolled.pityTriggered;
+
+      itemResult = {
+        drawIndex: i,
+        rewardKind: 'RIDER',
+        riderId: chosen.rewardId,
+        rarity: rolled.rarity,
+        isFeatured: chosen.isFeatured,
+        isNew: acq.outcome.kind === 'FIRST_ACQUISITION',
+        pityTriggered,
+        duplicateCardItemId: acq.outcome.grantedCardItemId,
+        duplicateCardQuantity: acq.outcome.grantedCardQuantity,
+        overflowUniversalCardQuantity: overflowUniversalQty,
+      };
+    }
+
+    // Update independent family pity counters sequentially (UR resets BOTH UR and SSR+)
+    if (rolled.rarity === 'UR') {
       pity = {
         pullsSinceSsr: 0,
         pullsSinceUr: 0,
@@ -426,24 +513,17 @@ export function executeSummonTransaction(
       };
     }
 
-    const itemResult: SummonPullItemResult = {
-      drawIndex: i,
-      riderId: chosen.riderId,
-      rarity: rolled.rarity,
-      isFeatured: chosen.isFeatured,
-      isNew: acq.outcome.kind === 'FIRST_ACQUISITION',
-      pityTriggered,
-      duplicateCardItemId: acq.outcome.grantedCardItemId,
-      duplicateCardQuantity: acq.outcome.grantedCardQuantity,
-      overflowUniversalCardQuantity: overflowUniversalQty,
-    };
     results.push(itemResult);
     newHistoryEntries.push({
       entryId: `${txId}_${i}`,
       transactionId: txId,
       bannerId: banner.bannerId,
+      bannerFamily: banner.family,
+      rewardKind: itemResult.rewardKind,
       drawIndex: i,
       riderId: itemResult.riderId,
+      ...(itemResult.cardId ? { cardId: itemResult.cardId } : {}),
+      ...(itemResult.cardInstanceId ? { cardInstanceId: itemResult.cardInstanceId } : {}),
       rarity: itemResult.rarity,
       isFeatured: itemResult.isFeatured,
       isNew: itemResult.isNew,
@@ -458,6 +538,8 @@ export function executeSummonTransaction(
   const receipt: SummonReceipt = {
     transactionId: txId,
     bannerId: banner.bannerId,
+    bannerFamily: banner.family,
+    rewardKind: banner.rewardKind,
     ticketItemId: banner.ticketItemId,
     quantity: input.quantity,
     costPaid: cost,
@@ -467,7 +549,7 @@ export function executeSummonTransaction(
     committedAt,
   };
 
-  // Persist bounded history + committed receipt map
+  // Persist bounded history + committed receipt map + independent family pity
   const nextHistory = [...currentSummonState.history, ...newHistoryEntries].slice(
     -MAX_SUMMON_HISTORY_ENTRIES
   );
@@ -478,9 +560,12 @@ export function executeSummonTransaction(
 
   const nextSummonState = {
     ...createEmptySummonState(),
+    pityByFamily: {
+      ...currentSummonState.pityByFamily,
+      [banner.family]: pity,
+    },
     pityByBanner: {
       ...currentSummonState.pityByBanner,
-      [banner.bannerId]: pity,
     },
     history: nextHistory,
     committedTransactions: Object.fromEntries(nextCommittedEntries),
@@ -488,6 +573,7 @@ export function executeSummonTransaction(
 
   workingInventory = {
     ...workingInventory,
+    signatureCardInstances: workingCards,
     summonState: nextSummonState,
   };
 

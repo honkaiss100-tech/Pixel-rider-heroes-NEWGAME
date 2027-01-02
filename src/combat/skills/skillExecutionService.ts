@@ -108,6 +108,7 @@ import {
   evaluateHpThresholdPassivesForUnit,
   syncTeamAurasAndContinuousPassives,
 } from './passiveEngine';
+import { restoreSacredProtectionAtTurnStart } from '../../cards/cardCombatPassives';
 
 // =============================================================================
 // CONSTANTS & TYPES
@@ -3343,6 +3344,8 @@ export function requestAndValidateSkillExecution(
     emitted
   );
 
+  next = restoreSacredProtectionAtTurnStart(next, caster.battleUnitId, emitted);
+
   next = appendExecutionEvent(
     next,
     'ACTION_STARTED',
@@ -3539,7 +3542,15 @@ export function resolveNextScheduledSkillHit(
     }
 
     let next = session;
+    const stepDivineGraceCandidates: {
+      readonly battleUnitId: string;
+      readonly preHealHpRatio: number;
+    }[] = [];
     for (const stepTarget of stepTargets) {
+      const liveBefore = getCombatUnitById(next, stepTarget.battleUnitId) ?? stepTarget;
+      const preHealHp = liveBefore.currentHp;
+      const preHealMaxHp = liveBefore.maxHp;
+      const preHealHpRatio = preHealMaxHp > 0 ? preHealHp / preHealMaxHp : 1;
       const prevEvtLen = next.events.length;
       const sourceEffectKey = `${executionId}:e${nextStep.effectIndex}:${stepEffectType}:${stepTarget.battleUnitId}`;
       const handlerRes = handler.execute({
@@ -3577,6 +3588,21 @@ export function resolveNextScheduledSkillHit(
         }
       }
       if (stepEffectType === 'HEAL') {
+        const liveAfter = getCombatUnitById(next, stepTarget.battleUnitId);
+        if (
+          !isEnemyStep &&
+          liveAfter &&
+          liveAfter.side === caster.side &&
+          liveAfter.battleUnitId !== caster.battleUnitId &&
+          liveAfter.lifeState !== 'defeated' &&
+          liveAfter.currentHp > preHealHp &&
+          preHealHpRatio < 0.5
+        ) {
+          stepDivineGraceCandidates.push({
+            battleUnitId: liveAfter.battleUnitId,
+            preHealHpRatio,
+          });
+        }
         next = evaluateHpThresholdPassivesForUnit(
           next,
           stepTarget.battleUnitId,
@@ -3587,6 +3613,25 @@ export function resolveNextScheduledSkillHit(
       }
     }
     const resolvedAllies = stepTargets;
+    const prevSupportedIds = action.supportedAllyUnitIds ?? [];
+    const nextSupportedSet = new Set<string>(prevSupportedIds);
+    if (!isEnemyStep) {
+      for (const ally of resolvedAllies) {
+        if (
+          ally.side === caster.side &&
+          ally.battleUnitId !== caster.battleUnitId &&
+          ally.lifeState !== 'defeated' &&
+          ally.currentHp > 0
+        ) {
+          nextSupportedSet.add(ally.battleUnitId);
+        }
+      }
+    }
+    const nextSupportedAllyIds = Array.from(nextSupportedSet);
+    const nextDivineGraceCandidates =
+      stepDivineGraceCandidates.length > 0
+        ? [...(action.divineGraceCandidates ?? []), ...stepDivineGraceCandidates]
+        : action.divineGraceCandidates;
 
     appliedKeys.add(nextStep.hitKey);
     const updatedKeys = Array.from(appliedKeys);
@@ -3599,6 +3644,8 @@ export function resolveNextScheduledSkillHit(
       phase: 'hit',
       damageApplied: allDone,
       executionState: allDone ? 'RESOLVED' : 'EXECUTING',
+      supportedAllyUnitIds: nextSupportedAllyIds.length > 0 ? nextSupportedAllyIds : action.supportedAllyUnitIds,
+      divineGraceCandidates: nextDivineGraceCandidates,
     };
 
     next = {

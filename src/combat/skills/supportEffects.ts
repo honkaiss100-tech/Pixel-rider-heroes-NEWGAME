@@ -40,6 +40,7 @@ import {
   setUnitCurrentHp,
   setUnitCurrentShield,
 } from '../../combatState';
+import { getCardOutgoingHealBonusPercent } from '../../cards/cardCombatPassives';
 import type {
   CombatDeathPreventionCharge,
   CombatEventRecord,
@@ -324,9 +325,12 @@ export function calculateHealing(input: HealingCalculationInput): HealingResult 
     healingReceivedDelta += mag * Math.max(1, st.stacks || 1);
   }
   const healingReceivedMultiplier = Math.max(0, 1 + healingReceivedDelta / 100);
+  const cardLowHpHealBonus =
+    input.applyHealingBonus !== false ? getCardOutgoingHealBonusPercent(caster, target) : 0;
+  const totalHealingBonus = rawHealingBonus + cardLowHpHealBonus;
   const calculatedHeal = Math.max(
     0,
-    Math.round(combinedBase * (1 + rawHealingBonus / 100) * healingReceivedMultiplier)
+    Math.round(combinedBase * (1 + totalHealingBonus / 100) * healingReceivedMultiplier)
   );
   const hpAfter = clampHp(hpBefore + calculatedHeal, maxHp);
   const actualHpRestored = Math.max(0, hpAfter - hpBefore);
@@ -340,7 +344,7 @@ export function calculateHealing(input: HealingCalculationInput): HealingResult 
     scalingFormula,
     baseHeal: Math.round(baseHeal * 100) / 100,
     conditionalBonusHeal: Math.round(conditionalBonusHeal * 100) / 100,
-    healingBonusPercent: rawHealingBonus,
+    healingBonusPercent: totalHealingBonus,
     calculatedHeal,
     actualHpRestored,
     overhealing,

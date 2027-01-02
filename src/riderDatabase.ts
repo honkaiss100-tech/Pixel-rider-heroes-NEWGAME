@@ -329,6 +329,8 @@ export interface PlayerRiderRecord {
   starLevel?: number;
   skillLevels?: Partial<Record<keyof RiderSkillReferences, number>>;
   equipmentReferences?: Readonly<Record<string, string | null>>;
+  /** Recoverable record of any legacy retired Exclusive Equipment slot references. */
+  retiredExclusiveEquipmentRefs?: string[];
   crestReferences?: Readonly<Record<string, string | null>>;
   potentialProgress?: Readonly<Record<string, number>>;
   unlockedForms?: string[];
@@ -503,29 +505,51 @@ export function getRaritySortPriority(rarity: RarityId | null | undefined): numb
   return RARITIES[rarity].sortPriority;
 }
 
+export const MINIMUM_ACTIVE_RIDER_RARITY: RarityId = 'SR';
+export const ACTIVE_RIDER_RARITIES: readonly RarityId[] = Object.freeze(['SR', 'SSR', 'UR']);
+
+/**
+ * Batch 04-R1 Rider rarity rebalance helper:
+ * Upgrades any legacy R (or lower) Rider rarity to at least SR.
+ * Preserves SR, SSR, UR, and existing SECRET verbatim.
+ * Never affects Equipment rarity hierarchy.
+ */
+export function upgradeLegacyRiderRarity(rarity: RarityId | null | undefined): RarityId | null {
+  if (!rarity || !isValidRarity(rarity)) {
+    return null;
+  }
+  if (rarity === 'R') {
+    return MINIMUM_ACTIVE_RIDER_RARITY;
+  }
+  return rarity;
+}
+
 /**
  * Normalizes a candidate Current Rarity against an immutable Original Rarity.
  *  - Original SECRET stays SECRET (cannot be upgraded/downgraded via normal path).
- *  - Normal Rarities (R/SR/SSR/UR) never downgrade below Original Rarity and never become SECRET.
- *  - Unassigned/invalid values safely fall back to Original Rarity.
+ *  - Active Rider Rarities are enforced at minimum SR (legacy R migrates to SR).
+ *  - Normal Rarities (SR/SSR/UR) never downgrade below effective Original Rarity and never become SECRET.
+ *  - Unassigned/invalid values safely fall back to effective Original Rarity.
  */
 export function normalizeCurrentRarity(
   originalRarity: RarityId | null | undefined,
   candidateRarity: unknown
 ): RarityId | null {
-  if (!originalRarity || !isValidRarity(originalRarity)) {
+  const effectiveOriginal = upgradeLegacyRiderRarity(originalRarity);
+  if (!effectiveOriginal) {
     return null;
   }
-  if (originalRarity === 'SECRET') {
+  if (effectiveOriginal === 'SECRET') {
     return 'SECRET';
   }
   if (!isValidRarity(candidateRarity) || candidateRarity === 'SECRET') {
-    return originalRarity;
+    return effectiveOriginal;
   }
-  if (RARITIES[candidateRarity].sortPriority < RARITIES[originalRarity].sortPriority) {
-    return originalRarity;
+  const effectiveCandidate = upgradeLegacyRiderRarity(candidateRarity) ?? effectiveOriginal;
+  if (RARITIES[effectiveCandidate].sortPriority < RARITIES[effectiveOriginal].sortPriority) {
+    return effectiveOriginal;
   }
-  return candidateRarity;
+  return effectiveCandidate;
 }
 
 /**
@@ -2184,10 +2208,26 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         boots: null,
         exclusive: null,
       };
+      const retiredExclusiveRefs = new Set<string>();
+      if (Array.isArray(record?.retiredExclusiveEquipmentRefs)) {
+        for (const refId of record.retiredExclusiveEquipmentRefs) {
+          if (typeof refId === 'string' && refId.length > 0) {
+            retiredExclusiveRefs.add(refId);
+          }
+        }
+      }
       if (rawEquipmentRefs && typeof rawEquipmentRefs === 'object' && !Array.isArray(rawEquipmentRefs)) {
         for (const [slotKey, refVal] of Object.entries(rawEquipmentRefs)) {
-          migratedEquipmentReferences[slotKey] =
-            typeof refVal === 'string' && refVal.length > 0 ? refVal : null;
+          const cleanRef = typeof refVal === 'string' && refVal.length > 0 ? refVal : null;
+          if (slotKey === 'exclusive') {
+            // Batch 04-R1: Archive retired exclusive slot assignment cleanly without corrupting standard slots.
+            if (cleanRef) {
+              retiredExclusiveRefs.add(cleanRef);
+            }
+            migratedEquipmentReferences.exclusive = null;
+          } else {
+            migratedEquipmentReferences[slotKey] = cleanRef;
+          }
         }
       }
 
@@ -2202,6 +2242,9 @@ export function migratePlayerRosterSave(raw: unknown): PlayerRosterSaveData {
         starLevel: safeStarLevel,
         skillLevels: migratedSkillLevels,
         equipmentReferences: migratedEquipmentReferences,
+        ...(retiredExclusiveRefs.size > 0
+          ? { retiredExclusiveEquipmentRefs: Array.from(retiredExclusiveRefs) }
+          : {}),
         crestReferences: record?.crestReferences,
         potentialProgress: record?.potentialProgress,
         unlockedForms: Array.isArray(record?.unlockedForms) ? record.unlockedForms : undefined,

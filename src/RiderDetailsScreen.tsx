@@ -80,6 +80,7 @@ import {
   getLocalizedSetDesc,
   getLocalizedSetName,
 } from './equipment/equipmentI18n';
+import { RiderCardManagementView } from './cards/RiderCardManagementView';
 import {
   ATTRIBUTE_LABELS_TH,
   CLASS_LABELS_TH,
@@ -98,6 +99,7 @@ export type DetailsTabId =
   | 'STATUS'
   | 'SKILLS'
   | 'EQUIPMENT'
+  | 'CARD'
   | 'CREST'
   | 'POTENTIAL'
   | 'FORMS';
@@ -106,6 +108,7 @@ const MANAGEMENT_TABS: readonly { id: DetailsTabId; label: string; shortLabel: s
   { id: 'STATUS', label: 'Status', shortLabel: 'Status' },
   { id: 'SKILLS', label: 'Skills', shortLabel: 'Skills' },
   { id: 'EQUIPMENT', label: 'Equipment', shortLabel: 'Equip' },
+  { id: 'CARD', label: 'Card', shortLabel: 'Card' },
   { id: 'CREST', label: 'Crest', shortLabel: 'Crest' },
   { id: 'POTENTIAL', label: 'Potential', shortLabel: 'Potent.' },
   { id: 'FORMS', label: 'Forms', shortLabel: 'Forms' },
@@ -851,6 +854,23 @@ export default function RiderDetailsScreen({
           </div>
         </nav>
 
+        {/* Dedicated Signature Card Management Menu (separate from 4-slot Equipment & Crest) */}
+        {activeTab === 'CARD' ? (
+          <div className="col-span-2 min-h-0 min-w-0 overflow-hidden bg-[#0C0E12] p-2">
+            <RiderCardManagementView
+              key={rider.id}
+              rider={rider}
+              roster={roster}
+              inventory={effectiveInventory}
+              isOwned={isOwned}
+              lang={lang}
+              onUpdateInventory={(nextInventory) => {
+                effectiveCommitInventory(nextInventory);
+              }}
+            />
+          </div>
+        ) : (
+        <>
         {/* SECTION C — Static Non-Chibi Full Art Centerpiece over Static Attribute Backdrop */}
         <div
           className="details-section-c"
@@ -2535,6 +2555,8 @@ export default function RiderDetailsScreen({
             </div>
           )}
         </aside>
+        </>
+        )}
       </div>
 
       {/* 3. ADVANCED STATS PANEL (Closable overlay, never permanently obstructs Full Art) */}

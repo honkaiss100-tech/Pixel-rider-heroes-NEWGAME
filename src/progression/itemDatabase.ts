@@ -26,6 +26,7 @@ import {
 import type { RarityId, RiderDefinition } from '../riderDatabase';
 import {
   EQUIPMENT_INVENTORY_CAPACITY_CONFIG,
+  extractRetiredExclusiveEquipmentRecords,
   normalizeEquipmentInstancesForMigration,
 } from './equipmentDatabase';
 import type {
@@ -36,7 +37,13 @@ import type {
   EquipmentFarmingPersistenceState,
   EquipmentInstance,
   ResourceDungeonId,
+  RetiredExclusiveEquipmentRecord,
 } from './equipmentDatabase';
+import {
+  CARD_EXP_MATERIAL_ORDER,
+  normalizeSignatureCardInstancesForMigration,
+} from '../cards/signatureCardRegistry';
+import type { CardExpMaterialId, SignatureCardInstance } from '../cards/signatureCardRegistry';
 
 import type {
   SummonPersistenceState,
@@ -54,6 +61,7 @@ export type ItemCategory =
   | 'EVOLUTION_MATERIAL'
   | 'SKILL_MATERIAL'
   | 'EQUIPMENT_MATERIAL'
+  | 'CARD_MATERIAL'
   | 'SUMMON_TICKET'
   | 'RIDER_CARD'
   | 'UNIVERSAL_RIDER_CARD';
@@ -96,7 +104,8 @@ export type ProgressionItemId =
   | AttributeCrystalId
   | EvolutionCoreId
   | SkillMaterialId
-  | EquipmentEnhancementMaterialId;
+  | EquipmentEnhancementMaterialId
+  | CardExpMaterialId;
 
 export interface ItemDefinition {
   readonly id: string;
@@ -379,7 +388,7 @@ export const UNIVERSAL_RIDER_CARD_ITEM: ItemDefinition = {
   shortName: 'Universal Card',
   category: 'UNIVERSAL_RIDER_CARD',
   description:
-    'Shared substitute card for Star Enhancement (5 Universal Cards = 1 Rider Card). Supports R–UR Riders.',
+    'Shared substitute card for Star Enhancement (5 Universal Cards = 1 Rider Card). Supports SR–UR Riders.',
   color: '#D4B477',
   accentColor: '#FFF0B2',
   iconAsset: UNIVERSAL_RIDER_CARD_ASSET_PATH,
@@ -711,12 +720,51 @@ export const BASE_ITEM_DATABASE: readonly ItemDefinition[] = [
     name: 'Featured Summon Ticket',
     shortName: 'Feat. Ticket',
     category: 'SUMMON_TICKET',
-    description: 'Used to recruit Riders from Featured Summon rate-up banners.',
+    description: 'Used to recruit Featured Riders and Featured Signature Cards (1 or 10 per draw).',
     color: '#C9A353',
     accentColor: '#FFF0B2',
     iconAsset: '',
     iconKey: 'summon_ticket_featured',
     sortOrder: 71,
+  },
+  {
+    id: 'card_data_basic',
+    name: 'Basic Card Data',
+    shortName: 'Basic Data',
+    category: 'CARD_MATERIAL',
+    description: 'Grants 150 EXP to an owned Signature Card.',
+    color: '#7EA2C7',
+    accentColor: '#D6E6F5',
+    iconAsset: '',
+    expValue: 150,
+    iconKey: 'memory_basic',
+    sortOrder: 80,
+  },
+  {
+    id: 'card_data_advanced',
+    name: 'Advanced Card Data',
+    shortName: 'Adv. Data',
+    category: 'CARD_MATERIAL',
+    description: 'Grants 600 EXP to an owned Signature Card.',
+    color: '#3B82F6',
+    accentColor: '#BFDBFE',
+    iconAsset: '',
+    expValue: 600,
+    iconKey: 'memory_advanced',
+    sortOrder: 81,
+  },
+  {
+    id: 'card_data_premium',
+    name: 'Premium Card Data',
+    shortName: 'Prem. Data',
+    category: 'CARD_MATERIAL',
+    description: 'Grants 2,400 EXP to an owned Signature Card.',
+    color: '#C9A353',
+    accentColor: '#FFF0B2',
+    iconAsset: '',
+    expValue: 2400,
+    iconKey: 'memory_premium',
+    sortOrder: 82,
   },
 ];
 
@@ -736,6 +784,7 @@ export const ALL_PROGRESSION_ITEM_IDS: readonly ProgressionItemId[] = [
   ...EVOLUTION_CORE_ORDER,
   ...SKILL_MATERIAL_ORDER,
   ...EQUIPMENT_ENHANCEMENT_MATERIAL_ORDER,
+  ...CARD_EXP_MATERIAL_ORDER,
 ];
 
 export const ALL_CARD_ITEM_IDS: readonly string[] = [
@@ -873,8 +922,12 @@ export interface PlayerInventoryState {
   battleRewardReceipts?: Record<string, BattleRewardReceipt>;
   /** Recoverable failed/interrupted Adventure settlement marker (Phase 04.8-E). */
   pendingBattleSettlement?: PendingBattleRewardSettlement | null;
-  /** Persistent Summon pity counters, bounded history, and committed tx receipts (Batch 04). */
+  /** Persistent Summon pity counters, bounded history, and committed tx receipts (Batch 04-R1). */
   summonState?: SummonPersistenceState;
+  /** Unique non-stackable owned Signature Card instances indexed by instanceId (Batch 04-R1). */
+  signatureCardInstances?: Record<string, SignatureCardInstance>;
+  /** Recoverable historical archive of retired Exclusive Equipment items (Batch 04-R1). */
+  retiredExclusiveEquipmentArchive?: RetiredExclusiveEquipmentRecord[];
 }
 
 export interface InventorySaveResult {
@@ -926,6 +979,9 @@ export function createEmptyInventory(): PlayerInventoryState {
     enhancement_stone_advanced: 0,
     enhancement_stone_master: 0,
     equipment_exp_credit: 0,
+    card_data_basic: 0,
+    card_data_advanced: 0,
+    card_data_premium: 0,
     summon_ticket_standard: 0,
     summon_ticket_featured: 0,
     [UNIVERSAL_RIDER_CARD_ID]: 0,
@@ -934,7 +990,7 @@ export function createEmptyInventory(): PlayerInventoryState {
     items[cardId] = 0;
   }
   return {
-    version: 3,
+    version: 4,
     gold: 0,
     expCredit: 0,
     items,
@@ -954,6 +1010,8 @@ export function createEmptyInventory(): PlayerInventoryState {
     battleRewardReceipts: {},
     pendingBattleSettlement: null,
     summonState: createEmptySummonState(),
+    signatureCardInstances: {},
+    retiredExclusiveEquipmentArchive: [],
   };
 }
 
@@ -1155,8 +1213,15 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
         }
       : null;
 
+  const retiredExclusiveEquipmentArchive = extractRetiredExclusiveEquipmentRecords(
+    src.equipmentInstances,
+    {
+      existingArchive: src.retiredExclusiveEquipmentArchive,
+    }
+  );
+
   return {
-    version: 3,
+    version: 4,
     gold: toSafeNonNegativeInt(src.gold),
     expCredit: toSafeNonNegativeInt(src.expCredit),
     items,
@@ -1170,6 +1235,8 @@ export function migratePlayerInventory(raw: unknown): PlayerInventoryState {
     battleRewardReceipts,
     pendingBattleSettlement,
     summonState: normalizeSummonPersistenceState(src.summonState),
+    signatureCardInstances: normalizeSignatureCardInstancesForMigration(src.signatureCardInstances),
+    retiredExclusiveEquipmentArchive,
   };
 }
 

@@ -37,6 +37,11 @@ import type {
   MultiHitDamageRequest,
   MultiHitDamageResult,
 } from './damageTypes';
+import {
+  applyCardEnduranceAfterDamage,
+  bindSacredProtectionForActionHit,
+  buildCardDamageModifiers,
+} from '../../cards/cardCombatPassives';
 
 /** Tracks calculationIds already committed so identical results cannot be applied twice. */
 const appliedCalculationRegistry = new Set<string>();
@@ -137,7 +142,22 @@ export function calculateDamageInSession(
   }
 
   const targetSnap = createDamageUnitSnapshot(check.data.target);
-  return calculateDamage(attackerSnap, targetSnap, request, options);
+
+  // Batch 04-R2 / 04-R2-B: Inject deduplicated Card passive combat modifiers from immutable snapshots.
+  const existingMods = request.modifiers ?? [];
+  const nextModifiers = buildCardDamageModifiers(
+    check.data.attacker,
+    check.data.target,
+    request,
+    existingMods
+  );
+
+  const effectiveRequest =
+    nextModifiers.length !== existingMods.length
+      ? { ...request, modifiers: nextModifiers }
+      : request;
+
+  return calculateDamage(attackerSnap, targetSnap, effectiveRequest, options);
 }
 
 export interface AppliedDamageCommit {
@@ -201,6 +221,12 @@ export function applyDamageResultToSession(
     result.targetBattleUnitId,
     result.hpAfter
   );
+
+  // Phase 04-R2-B (SR-DEF-002 Guardian's Resolve): apply post-damage Endurance DEF+10% buff if surviving actual HP loss.
+  nextSession = applyCardEnduranceAfterDamage(nextSession, result);
+
+  // Phase 04-R2-C (SSR-DEF-001 Eternal Aegis): bind Sacred Protection to this direct attack action so all hits of the same action qualify.
+  nextSession = bindSacredProtectionForActionHit(nextSession, result);
 
   return {
     ok: true,

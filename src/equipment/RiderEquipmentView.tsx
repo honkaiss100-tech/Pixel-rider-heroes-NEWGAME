@@ -175,15 +175,7 @@ export const EquipmentStageSlotsOverlay = memo(function EquipmentStageSlotsOverl
           inventory={inventory}
           lang={lang}
           onClick={() => onOpenSlot('boots')}
-          positionClass="bottom-20 right-3 sm:bottom-24 sm:right-4"
-        />
-        <SlotButton
-          slot="exclusive"
-          loadout={loadout}
-          inventory={inventory}
-          lang={lang}
-          positionClass="bottom-3 left-1/2 -translate-x-1/2"
-          inactivePlaceholder
+          positionClass="bottom-16 right-3 sm:bottom-20 sm:right-4"
         />
       </div>
     </div>

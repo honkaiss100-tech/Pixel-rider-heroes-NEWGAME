@@ -554,6 +554,27 @@ export interface CombatUnit {
     readonly defIgnore: number;
     readonly lifesteal: number;
   }>;
+  /** Batch 04-R1/R2/R2-B/R2-C: Immutable battle-entry Card snapshot (read-only inside combat). */
+  readonly signatureCardSnapshot?: Readonly<{
+    readonly instanceId: string;
+    readonly cardId: string;
+    readonly level: number;
+    readonly rank: number;
+    readonly isSignatureActive: boolean;
+    readonly basicAttackDmgPercent?: number;
+    readonly lowHpDmgReductionPercent?: number;
+    readonly highHpTargetDmgPercent?: number;
+    readonly risingForceActiveDmgPercent?: number;
+    readonly highHpDmgReductionPercent?: number;
+    readonly onDamagedDefUpPercent?: number;
+    readonly lowHpOutgoingHealPercent?: number;
+    readonly tacticalLinkAllyDefUpPercent?: number;
+    readonly lowHpTargetDmgPercent?: number;
+    readonly firstAttackDmgReductionPercent?: number;
+    readonly activeSkillSelfDefUpPercent?: number;
+    readonly lowHpHealAllyDefUpPercent?: number;
+    readonly battleSymphonyAllyAtkUpPercent?: number;
+  }> | null;
   /** Phase 04.4-F: battle-entry pre-resolved Awakened + Skill-Level-Scaled skills (zero per-attack recompute). */
   readonly resolvedSkillData?: Readonly<Partial<Record<SkillSlotKey, ResolvedSkillData>>>;
   /** Official Phase 03.4.2-C Attribute snapshot (null for neutral placeholder enemies). */
@@ -712,6 +733,13 @@ export interface ActiveCombatAction {
   readonly cancellationReason?: string;
   /** Locked target resolution snapshot from Phase 04.3.3-A Target Resolver. */
   readonly lockedTargets?: LockedActionTargets;
+  /** Phase 04-R2-B (SR-SUP-002 Tactical Link): living allies supported by this action (excl. caster). */
+  readonly supportedAllyUnitIds?: readonly string[];
+  /** Phase 04-R2-C (SSR-SUP-001 Radiant Covenant): qualifying allies healed from <50% pre-heal HP with actualHpRestored > 0. */
+  readonly divineGraceCandidates?: readonly {
+    readonly battleUnitId: string;
+    readonly preHealHpRatio: number;
+  }[];
 }
 
 export interface CombatActionControllerState {
@@ -2776,6 +2804,80 @@ export function initializeCombatSessionFromSnapshot(
         }) ?? undefined,
     });
 
+    const resolvedCardSnapshot =
+      member.signatureCardSnapshot !== undefined
+        ? member.signatureCardSnapshot
+        : statCalcResult?.layers.signatureCardEffect
+          ? Object.freeze({
+              instanceId: statCalcResult.layers.signatureCardEffect.instanceId,
+              cardId: statCalcResult.layers.signatureCardEffect.cardId,
+              level: statCalcResult.layers.signatureCardEffect.level,
+              rank: statCalcResult.layers.signatureCardEffect.rank,
+              isSignatureActive: statCalcResult.layers.signatureCardEffect.isSignatureActive,
+              basicAttackDmgPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.basicAttackDmgPercent ?? 0,
+              lowHpDmgReductionPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.lowHpDmgReductionPercent ?? 0,
+              highHpTargetDmgPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.highHpTargetDmgPercent ?? 0,
+              risingForceActiveDmgPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.risingForceActiveDmgPercent ?? 0,
+              highHpDmgReductionPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.highHpDmgReductionPercent ?? 0,
+              onDamagedDefUpPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.onDamagedDefUpPercent ?? 0,
+              lowHpOutgoingHealPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.lowHpOutgoingHealPercent ?? 0,
+              tacticalLinkAllyDefUpPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.tacticalLinkAllyDefUpPercent ?? 0,
+              lowHpTargetDmgPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.lowHpTargetDmgPercent ?? 0,
+              firstAttackDmgReductionPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.firstAttackDmgReductionPercent ?? 0,
+              activeSkillSelfDefUpPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.activeSkillSelfDefUpPercent ?? 0,
+              lowHpHealAllyDefUpPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.lowHpHealAllyDefUpPercent ?? 0,
+              battleSymphonyAllyAtkUpPercent:
+                statCalcResult.layers.signatureCardEffect.totalModifiers.battleSymphonyAllyAtkUpPercent ?? 0,
+            })
+          : null;
+    const sacredProtectionPct = resolvedCardSnapshot?.firstAttackDmgReductionPercent ?? 0;
+    const initialStatuses: CombatStatusEffect[] =
+      sacredProtectionPct > 0
+        ? [
+            {
+              instanceId: `card_sp_${battleUnitId}`,
+              statusId: 'CARD_SACRED_PROTECTION',
+              sourceBattleUnitId: battleUnitId,
+              targetBattleUnitId: battleUnitId,
+              sourceEffectKey: `card_sacred_protection:init:${battleUnitId}`,
+              displayName: 'Sacred Protection',
+              description: `Reduces incoming damage from the first enemy attack by ${sacredProtectionPct}%.`,
+              category: 'BUFF',
+              effectKind: 'STAT_MODIFIER',
+              modifierStat: null,
+              modifierUnit: 'PERCENT_POINTS',
+              magnitude: sacredProtectionPct,
+              durationMode: 'BATTLE_LONG',
+              remainingDurationSeconds: null,
+              durationMs: null,
+              remainingActions: null,
+              stacks: 1,
+              maxStacks: 1,
+              stackingRule: 'UNIQUE',
+              refreshRule: 'REFRESH_DURATION',
+              removable: false,
+              appliedAtMs: 0,
+              metadata: {
+                sourceCardId: resolvedCardSnapshot?.cardId ?? 'card_ssr_gen_def_001',
+                available: true,
+                activeActionId: '',
+              },
+            },
+          ]
+        : [];
+
     playerUnits.push({
       battleUnitId,
       riderId: rider.id,
@@ -2795,6 +2897,7 @@ export function initializeCombatSessionFromSnapshot(
       equippedItemIds,
       activeEquipmentSetIds,
       equipmentSetCombatModifiers,
+      signatureCardSnapshot: resolvedCardSnapshot,
       resolvedSkillData,
       attribute: effectiveTraits.attribute,
       element: effectiveTraits.attribute,
@@ -2808,7 +2911,7 @@ export function initializeCombatSessionFromSnapshot(
       actionTimer,
       actionTiming,
       skills,
-      statusEffects: [],
+      statusEffects: initialStatuses,
       assets: {
         battleSprite: resolvedSprite,
         portrait: resolvedPortrait ?? getRiderAssetOrFallback(null),

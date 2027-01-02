@@ -16,6 +16,12 @@ import {
 import type { PlayerInventoryState } from '../progression/itemDatabase';
 import { LanguageToggle, useLanguage } from '../i18n';
 import {
+  CARD_CLASS_DISPLAY_LABELS,
+  getSignatureCardById,
+} from '../cards/signatureCardRegistry';
+import { formatCardModifiersSummary } from '../cards/signatureCardEngine';
+import { SignatureCardArt } from '../cards/SignatureCardArt';
+import {
   calculateBannerDropRates,
   getActiveSummonBanners,
 } from './summonRegistry';
@@ -71,6 +77,8 @@ export default function SummonScreen({
     [banners, selectedBannerId]
   );
 
+  const isCardBanner = activeBanner?.rewardKind === 'SIGNATURE_CARD';
+
   const pity = useMemo(
     () => (activeBanner ? getBannerPityState(inventory, activeBanner.bannerId) : null),
     [inventory, activeBanner]
@@ -90,10 +98,19 @@ export default function SummonScreen({
     return [...raw].reverse();
   }, [inventory.summonState?.history]);
 
-  const showcaseRiderId =
-    activeBanner?.showcaseRiderIds[showcaseIndex % (activeBanner.showcaseRiderIds.length || 1)] ??
-    activeBanner?.eligibleRiderIds[0];
-  const showcaseRider = showcaseRiderId ? RIDER_BY_ID[showcaseRiderId] : null;
+  const showcaseRider = useMemo(() => {
+    if (!activeBanner || isCardBanner) return null;
+    const ids = activeBanner.showcaseRiderIds;
+    const id = ids[showcaseIndex % (ids.length || 1)] ?? activeBanner.eligibleRiderIds[0];
+    return id ? RIDER_BY_ID[id] ?? null : null;
+  }, [activeBanner, isCardBanner, showcaseIndex]);
+
+  const showcaseCard = useMemo(() => {
+    if (!activeBanner || !isCardBanner) return null;
+    const ids = activeBanner.showcaseCardIds;
+    const id = ids[showcaseIndex % (ids.length || 1)] ?? activeBanner.eligibleCardIds[0];
+    return id ? getSignatureCardById(id) : null;
+  }, [activeBanner, isCardBanner, showcaseIndex]);
 
   const handleSummon = (quantity: 1 | 10) => {
     if (!activeBanner || txLockRef.current || cinematicReceipt) return;
@@ -128,7 +145,6 @@ export default function SummonScreen({
         return;
       }
 
-      // Present committed result via cinematic reveal (animation never affects outcome)
       setCinematicReceipt(tx.receipt);
     } finally {
       txLockRef.current = false;
@@ -160,6 +176,7 @@ export default function SummonScreen({
     100,
     Math.round((pity.pullsSinceUr / activeBanner.guarantee.urHardPityThreshold) * 100)
   );
+  const featuredPct = Math.round(activeBanner.featuredUrShare * 100);
 
   return (
     <section
@@ -170,7 +187,7 @@ export default function SummonScreen({
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)',
       }}
-      aria-label={lang === 'th' ? 'ระบบอัญเชิญไรเดอร์' : 'Summon Recruitment'}
+      aria-label={lang === 'th' ? 'ระบบอัญเชิญ' : 'Summon Recruitment'}
       data-testid="summon-screen"
     >
       {/* Top Bar */}
@@ -185,7 +202,7 @@ export default function SummonScreen({
           </button>
           <div className="min-w-0">
             <h1 className="font-pixel truncate text-[11px] tracking-[0.06em] text-[#C9A353] sm:text-xs">
-              {lang === 'th' ? 'อัญเชิญไรเดอร์' : 'SUMMON RECRUITMENT'}
+              {lang === 'th' ? 'อัญเชิญไรเดอร์ & การ์ด' : 'SUMMON RECRUITMENT'}
             </h1>
           </div>
         </div>
@@ -230,13 +247,15 @@ export default function SummonScreen({
         </div>
       </header>
 
-      {/* Main Landscape Body: Left Banner Selector | Center Showcase */}
+      {/* Main Landscape Body: Left 4-Banner Rail | Center Showcase */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT: Banner Rail */}
-        <aside className="flex w-[148px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-[#303641] bg-[#141820] p-2 sm:w-[196px]">
+        {/* LEFT: Exactly 4 Launch Banners */}
+        <aside className="flex w-[156px] shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-[#303641] bg-[#141820] p-2 sm:w-[214px]">
           {banners.map((banner) => {
             const active = banner.bannerId === activeBanner.bannerId;
-            const thumbRider = RIDER_BY_ID[banner.showcaseRiderIds[0] ?? ''];
+            const isCard = banner.rewardKind === 'SIGNATURE_CARD';
+            const thumbRider = !isCard ? RIDER_BY_ID[banner.showcaseRiderIds[0] ?? ''] : null;
+            const thumbCardId = isCard ? banner.showcaseCardIds[0] : null;
             const qty = getInventoryItemCount(inventory, banner.ticketItemId);
             return (
               <button
@@ -260,28 +279,39 @@ export default function SummonScreen({
                     style={{ backgroundColor: banner.accentColor }}
                   />
                 )}
-                <div className="h-11 w-11 shrink-0 overflow-hidden border border-[#303641] bg-[#0C0E12]">
-                  {thumbRider?.assets.fullArt && (
+                <div className="flex h-12 w-10 shrink-0 items-center justify-center overflow-hidden border border-[#303641] bg-[#0C0E12]">
+                  {thumbCardId ? (
+                    <SignatureCardArt cardId={thumbCardId} size="xs" lang={lang} />
+                  ) : thumbRider?.assets.fullArt ? (
                     <img
                       src={thumbRider.assets.fullArt}
                       alt={thumbRider.name}
                       draggable={false}
                       className="pixel-art h-full w-full object-cover object-top"
                     />
-                  )}
+                  ) : null}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[10px] font-bold text-[#F3E6C9]">
                     {banner.localizedName[lang]}
                   </div>
-                  <div className="mt-0.5 truncate text-[9px] text-[#9299A6]">
-                    {banner.type === 'FEATURED'
-                      ? lang === 'th'
-                        ? 'เรตอัปพิเศษ'
-                        : 'FEATURED'
-                      : lang === 'th'
-                        ? 'ถาวร'
-                        : 'PERMANENT'}
+                  <div className="mt-0.5 flex items-center gap-1 text-[8px] font-semibold">
+                    <span
+                      className="uppercase"
+                      style={{ color: banner.type === 'FEATURED' ? '#FFE4A1' : '#9299A6' }}
+                    >
+                      {banner.type === 'FEATURED'
+                        ? lang === 'th'
+                          ? 'พิเศษ'
+                          : 'FEATURED'
+                        : lang === 'th'
+                          ? 'ถาวร'
+                          : 'STANDARD'}
+                    </span>
+                    <span className="text-[#525C6E]">·</span>
+                    <span className="text-[#C2C8D4]">
+                      {isCard ? (lang === 'th' ? 'การ์ด' : 'CARD') : lang === 'th' ? 'ไรเดอร์' : 'RIDER'}
+                    </span>
                   </div>
                   <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-[#C9A353] tabular-nums">
                     <ProgressionItemIcon itemId={banner.ticketItemId} className="h-3 w-3" />
@@ -293,26 +323,36 @@ export default function SummonScreen({
           })}
         </aside>
 
-        {/* CENTER: Showcase Artwork + Featured Strip + Pity Bars */}
+        {/* CENTER: Showcase Artwork + Independent Family Pity Telemetry */}
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#12151B]">
-          {/* Subtle Controlled Ambient Glow */}
           <div
             className="pointer-events-none absolute inset-0"
             style={{
-              background: `radial-gradient(circle at 66% 46%, ${activeBanner.accentColor}26, transparent 58%)`,
+              background: `radial-gradient(circle at 68% 46%, ${activeBanner.accentColor}26, transparent 58%)`,
             }}
             aria-hidden="true"
           />
 
           <div className="relative z-10 flex min-h-0 flex-1 items-center justify-between gap-4 overflow-hidden px-4 py-2 sm:px-6">
-            {/* Banner Text & Pity Telemetry */}
-            <div className="flex min-w-0 flex-1 flex-col justify-center gap-3 overflow-y-auto pr-2">
+            {/* Banner Info & Pity */}
+            <div className="flex min-w-0 flex-1 flex-col justify-center gap-2.5 overflow-y-auto pr-2">
               <div>
-                <div
-                  className="text-[10px] font-semibold uppercase tracking-[0.14em]"
-                  style={{ color: activeBanner.accentColor }}
-                >
-                  {activeBanner.localizedSubtitle[lang]}
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-[0.14em]"
+                    style={{ color: activeBanner.accentColor }}
+                  >
+                    {activeBanner.localizedSubtitle[lang]}
+                  </span>
+                  <span className="border border-[#303641] bg-[#0C0E12] px-1.5 py-0.5 text-[8px] font-bold text-[#C2C8D4]">
+                    {isCardBanner
+                      ? lang === 'th'
+                        ? 'เฉพาะการ์ดเท่านั้น'
+                        : 'CARDS ONLY'
+                      : lang === 'th'
+                        ? 'เฉพาะไรเดอร์เท่านั้น'
+                        : 'RIDERS ONLY'}
+                  </span>
                 </div>
                 <h2 className="font-pixel mt-1 text-sm leading-snug text-[#F3E6C9] sm:text-lg">
                   {activeBanner.localizedName[lang]}
@@ -323,7 +363,7 @@ export default function SummonScreen({
               </div>
 
               {/* Showcase Switcher Chips */}
-              {activeBanner.showcaseRiderIds.length > 0 && (
+              {!isCardBanner && activeBanner.showcaseRiderIds.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeBanner.showcaseRiderIds.map((rid, idx) => {
                     const r = RIDER_BY_ID[rid];
@@ -349,47 +389,73 @@ export default function SummonScreen({
                 </div>
               )}
 
-              {/* Transparent Guarantee / Pity Counters */}
+              {isCardBanner && activeBanner.showcaseCardIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeBanner.showcaseCardIds.map((cid, idx) => {
+                    const c = getSignatureCardById(cid);
+                    if (!c) return null;
+                    const active = idx === showcaseIndex % activeBanner.showcaseCardIds.length;
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => setShowcaseIndex(idx)}
+                        className={`flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-[10px] font-semibold ${
+                          active
+                            ? 'border-[#C9A353] bg-[#C9A353]/20 text-[#F3E6C9]'
+                            : 'border-[#303641] bg-[#181C24]/80 text-[#9299A6] hover:text-[#F3E6C9]'
+                        }`}
+                      >
+                        <span className="text-[9px] font-bold text-[#C9A353]">{c.rarity}</span>
+                        <span>{c.localizedName[lang]}</span>
+                        <span className="text-[8px] text-[#9299A6]">
+                          {CARD_CLASS_DISPLAY_LABELS[c.requiredClass].shortEn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Independent Family Guarantee / Pity Counters */}
               <div className="max-w-sm space-y-2 border border-[#303641] bg-[#0C0E12]/75 p-2.5">
                 <div className="flex items-center justify-between text-[10px] tabular-nums">
                   <span className="text-[#9299A6]">
-                    {lang === 'th' ? 'การันตี SSR+ (ทุก 10 ครั้ง)' : 'SSR+ Guarantee (10)'}
+                    {lang === 'th'
+                      ? `การันตี SSR+ (${activeBanner.guarantee.ssrGuaranteeThreshold})`
+                      : `SSR+ Guarantee (${activeBanner.guarantee.ssrGuaranteeThreshold})`}
                   </span>
                   <span className="font-bold text-[#F3E6C9]">
                     {pity.pullsSinceSsr} / {activeBanner.guarantee.ssrGuaranteeThreshold}
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-[#181C24]">
-                  <div
-                    className="h-full bg-[#D4A43F]"
-                    style={{ width: `${ssrProgressPct}%` }}
-                  />
+                  <div className="h-full bg-[#D4A43F]" style={{ width: `${ssrProgressPct}%` }} />
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] tabular-nums">
                   <span className="text-[#9299A6]">
-                    {lang === 'th' ? 'การันตี UR สูงสุด (50 ครั้ง)' : 'UR Guarantee (50)'}
+                    {lang === 'th'
+                      ? `การันตี UR (${activeBanner.guarantee.urHardPityThreshold})`
+                      : `UR Guarantee (${activeBanner.guarantee.urHardPityThreshold})`}
                   </span>
                   <span className="font-bold text-[#C9A353]">
                     {pity.pullsSinceUr} / {activeBanner.guarantee.urHardPityThreshold}
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-[#181C24]">
-                  <div
-                    className="h-full bg-[#B91C32]"
-                    style={{ width: `${urProgressPct}%` }}
-                  />
+                  <div className="h-full bg-[#B91C32]" style={{ width: `${urProgressPct}%` }} />
                 </div>
 
                 {activeBanner.guarantee.enableFeaturedUrGuarantee && (
                   <div className="pt-0.5 text-[9px] font-semibold text-[#C9A353]">
                     {pity.urFeaturedGuaranteed
                       ? lang === 'th'
-                        ? 'UR ครั้งถัดไป: การันตีตัวหน้าตู้ 100%'
-                        : 'Next UR: GUARANTEED Featured Rider'
+                        ? 'UR ครั้งถัดไป: การันตีหน้าตู้ 100%'
+                        : 'Next UR: GUARANTEED Featured'
                       : lang === 'th'
-                        ? 'UR หน้าตู้: โอกาส 70% (ถ้าหลุดเรต ครั้งต่อไปการันตี)'
-                        : 'Featured UR: 70% chance (off-banner guarantees next UR)'}
+                        ? `UR หน้าตู้: ${featuredPct}% (ถ้าหลุดเรต ครั้งต่อไปการันตี)`
+                        : `Featured UR: ${featuredPct}% (off-banner guarantees next UR)`}
                   </div>
                 )}
               </div>
@@ -404,15 +470,49 @@ export default function SummonScreen({
               )}
             </div>
 
-            {/* Large Frameless Rider Artwork */}
-            {showcaseRider?.assets.fullArt && (
-              <div className="hidden h-full max-h-[68vh] w-[42%] max-w-[340px] shrink-0 items-end justify-center sm:flex">
+            {/* Right Showcase Visual (Frameless Rider OR 2:3 Minimal Pixel Signature Card) */}
+            {!isCardBanner && showcaseRider?.assets.fullArt && (
+              <div className="hidden h-full max-h-[68vh] w-[40%] max-w-[320px] shrink-0 items-end justify-center sm:flex">
                 <img
                   src={showcaseRider.assets.fullArt}
                   alt={showcaseRider.fullName}
                   draggable={false}
-                  className="pixel-art h-full w-full object-contain object-bottom drop-shadow-[0_12px_28px_rgba(0,0,0,0.75)] select-none"
+                  className="pixel-art h-full w-full select-none object-contain object-bottom drop-shadow-[0_12px_28px_rgba(0,0,0,0.75)]"
                 />
+              </div>
+            )}
+
+            {isCardBanner && showcaseCard && (
+              <div className="hidden shrink-0 flex-col items-center justify-center gap-2 pr-4 sm:flex">
+                <SignatureCardArt
+                  cardId={showcaseCard.cardId}
+                  size="xl"
+                  mode="detail"
+                  lang={lang}
+                />
+                <div className="max-w-[200px] text-center text-[10px] text-[#C2C8D4]">
+                  <span className="font-bold text-[#FFE4A1]">
+                    {CARD_CLASS_DISPLAY_LABELS[showcaseCard.requiredClass][lang]}
+                  </span>
+                  {showcaseCard.signatureRiderId && RIDER_BY_ID[showcaseCard.signatureRiderId] && (
+                    <div className="mt-0.5 text-[9px] text-[#C9A353]">
+                      {lang === 'th' ? 'ประจำตัว:' : 'Signature:'}{' '}
+                      {RIDER_BY_ID[showcaseCard.signatureRiderId].name}
+                    </div>
+                  )}
+                  <div className="mt-1 flex flex-wrap justify-center gap-1 text-[9px]">
+                    {formatCardModifiersSummary(showcaseCard.passiveEffect.valuesByRank[0], lang).map((m) => (
+                      <span key={m} className="border border-[#303641] bg-[#0C0E12]/80 px-1.5 py-0.5 text-[#F3E6C9]">
+                        {m}
+                      </span>
+                    ))}
+                  </div>
+                  {showcaseCard.passiveEffect.localizedDescription && (
+                    <div className="mt-1 text-[9px] leading-tight text-[#C2C8D4]/90">
+                      {showcaseCard.passiveEffect.localizedDescription[lang]}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -421,17 +521,15 @@ export default function SummonScreen({
           <footer className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-t border-[#303641] bg-[#181C24] px-4 py-2.5">
             <div className="hidden items-center gap-2 text-[10px] text-[#9299A6] sm:flex tabular-nums">
               <span>
-                {lang === 'th' ? 'สุ่มสะสมทั้งหมด:' : 'Total pulls:'}{' '}
+                {lang === 'th' ? 'สุ่มสะสมตระกูลนี้:' : 'Family pulls:'}{' '}
                 <strong className="text-[#F3E6C9]">{pity.totalPulls}</strong>
               </span>
               <span aria-hidden="true">·</span>
-              <span>
-                {lang === 'th' ? 'UR:' : 'UR:'} {dropRates.rarityPercents.UR ?? 0}%
-              </span>
+              <span>UR: {dropRates.rarityPercents.UR ?? 0}%</span>
               <span aria-hidden="true">·</span>
-              <span>
-                {lang === 'th' ? 'SSR:' : 'SSR:'} {dropRates.rarityPercents.SSR ?? 0}%
-              </span>
+              <span>SSR: {dropRates.rarityPercents.SSR ?? 0}%</span>
+              <span aria-hidden="true">·</span>
+              <span>SR: {dropRates.rarityPercents.SR ?? 0}%</span>
             </div>
 
             <div className="ml-auto flex items-center gap-2.5">
@@ -499,14 +597,14 @@ export default function SummonScreen({
                     : 'DROP RATES'
                   : activeModal.kind === 'guarantee'
                     ? lang === 'th'
-                      ? 'ระบบการันตี (GUARANTEE)'
+                      ? 'ระบบการันตี & PITY'
                       : 'GUARANTEE & PITY RULES'
                     : activeModal.kind === 'history'
                       ? lang === 'th'
                         ? 'ประวัติการอัญเชิญ'
                         : 'SUMMON HISTORY'
                       : lang === 'th'
-                        ? `สรุปผลการอัญเชิญ (${activeModal.receipt.quantity} ครั้ง)`
+                        ? `สรุปผลการอัญเชิญ (×${activeModal.receipt.quantity})`
                         : `SUMMON RESULTS (×${activeModal.receipt.quantity})`}
               </h3>
               <button
@@ -521,16 +619,17 @@ export default function SummonScreen({
             <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
               {activeModal.kind === 'rates' && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-2 tabular-nums">
-                    {(['UR', 'SSR', 'SR'] as const).map((tier) => (
-                      <div
-                        key={tier}
-                        className="border border-[#303641] bg-[#0C0E12] p-2.5 text-center"
-                      >
-                        <div
-                          className="font-pixel text-xs"
-                          style={{ color: RARITIES[tier].primaryColor }}
-                        >
+                  <div
+                    className={`grid gap-2 tabular-nums ${
+                      isCardBanner ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    {(isCardBanner
+                      ? (['UR', 'SSR', 'SR', 'R'] as const)
+                      : (['UR', 'SSR', 'SR'] as const)
+                    ).map((tier) => (
+                      <div key={tier} className="border border-[#303641] bg-[#0C0E12] p-2.5 text-center">
+                        <div className="font-pixel text-xs" style={{ color: RARITIES[tier].primaryColor }}>
                           {tier}
                         </div>
                         <div className="mt-1 text-sm font-bold text-[#F3E6C9]">
@@ -546,30 +645,55 @@ export default function SummonScreen({
                     </strong>
                   </div>
                   <div className="divide-y divide-[#303641]/60 border border-[#303641] bg-[#0C0E12]/60">
-                    {dropRates.riderRates.map((rr) => (
-                      <div
-                        key={rr.riderId}
-                        className="flex items-center justify-between px-3 py-1.5 text-[11px]"
-                      >
-                        <span className="flex items-center gap-2">
-                          <span
-                            className="w-8 font-bold"
-                            style={{ color: RARITIES[rr.rarity].primaryColor }}
-                          >
-                            {rr.rarity}
-                          </span>
-                          <span className="text-[#F3E6C9]">{rr.fullName}</span>
-                          {rr.isFeatured && (
-                            <span className="border border-[#C9A353] px-1 text-[8px] font-bold text-[#C9A353]">
-                              UP
+                    {dropRates.riderRates.map((rr) => {
+                      const cardInfo = isCardBanner ? getSignatureCardById(rr.riderId) : null;
+                      return (
+                        <div
+                          key={rr.riderId}
+                          className="flex flex-col gap-0.5 px-3 py-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-2">
+                              <span
+                                className="w-8 font-bold"
+                                style={{ color: RARITIES[rr.rarity].primaryColor }}
+                              >
+                                {rr.rarity}
+                              </span>
+                              <span className="text-[#F3E6C9]">
+                                {cardInfo ? cardInfo.localizedName[lang] : rr.fullName}
+                              </span>
+                              {rr.requiredClass && (
+                                <span className="text-[9px] text-[#9299A6]">
+                                  {CARD_CLASS_DISPLAY_LABELS[rr.requiredClass].shortEn}
+                                </span>
+                              )}
+                              {rr.isFeatured && (
+                                <span className="border border-[#C9A353] px-1 text-[8px] font-bold text-[#C9A353]">
+                                  UP
+                                </span>
+                              )}
                             </span>
+                            <span className="font-semibold text-[#F3E6C9] tabular-nums">
+                              {rr.ratePercent.toFixed(3)}%
+                            </span>
+                          </div>
+                          {cardInfo && (
+                            <div className="pl-10 text-[9px] text-[#9299A6]">
+                              <span className="text-[#C9A353]">
+                                {cardInfo.passiveEffect.localizedName[lang]}:
+                              </span>{' '}
+                              {cardInfo.passiveEffect.localizedDescription
+                                ? cardInfo.passiveEffect.localizedDescription[lang]
+                                : formatCardModifiersSummary(
+                                    cardInfo.passiveEffect.valuesByRank[0],
+                                    lang
+                                  ).join(' · ')}
+                            </div>
                           )}
-                        </span>
-                        <span className="font-semibold text-[#F3E6C9] tabular-nums">
-                          {rr.ratePercent.toFixed(3)}%
-                        </span>
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -578,32 +702,50 @@ export default function SummonScreen({
                 <div className="space-y-3 text-[11px] leading-relaxed text-[#C2C8D4]">
                   <div className="border border-[#303641] bg-[#0C0E12] p-3">
                     <div className="font-semibold text-[#C9A353]">
-                      {lang === 'th' ? 'การันตี SSR+ ทุก 10 ครั้ง' : 'SSR+ Guarantee (Every 10 Pulls)'}
+                      {lang === 'th' ? 'ตัวนับ Pity แยกอิสระ 4 ตระกูล' : '4 Independent Pity Families'}
                     </div>
                     <p className="mt-1">
                       {lang === 'th'
-                        ? 'หากสุ่มติดต่อกัน 9 ครั้งไม่ได้รับ SSR หรือ UR ครั้งที่ 10 จะได้รับการันตีระดับ SSR ขึ้นไปทันที'
-                        : 'If 9 consecutive pulls do not yield SSR or UR, the 10th pull guarantees at least SSR (UR chance remains active).'}
+                        ? 'ตู้อัญเชิญไรเดอร์พิเศษ, การ์ดพิเศษ, ไรเดอร์มาตรฐาน และการ์ดมาตรฐาน แยกตัวนับการันตีออกจากกันโดยสมบูรณ์ การันตีจะสืบทอดเฉพาะภายในตระกูลตู้เดียวกันเท่านั้น'
+                        : 'Featured Rider, Featured Card, Standard Rider, and Standard Card maintain strictly independent pity counters. Pity carries over only between successive banners in the same family.'}
                     </p>
                   </div>
                   <div className="border border-[#303641] bg-[#0C0E12] p-3">
                     <div className="font-semibold text-[#C9A353]">
-                      {lang === 'th' ? 'การันตี UR ทุก 50 ครั้ง' : 'UR Hard Pity (50 Pulls)'}
+                      {lang === 'th' ? 'เกณฑ์การันตีตู้ปัจจุบัน' : 'Active Banner Guarantee Thresholds'}
                     </div>
-                    <p className="mt-1">
-                      {lang === 'th'
-                        ? 'หากสุ่มติดต่อกัน 49 ครั้งไม่ได้รับ UR ครั้งที่ 50 จะการันตี UR ทันที และรีเซ็ตตัวนับเป็น 0'
-                        : 'Every 50th consecutive pull without a UR guarantees a UR Rider and resets the counter to 0.'}
-                    </p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4">
+                      <li>
+                        {lang === 'th'
+                          ? `การันตี SSR+ ภายใน ${activeBanner.guarantee.ssrGuaranteeThreshold} ครั้งติดต่อกัน`
+                          : `Guaranteed SSR or higher within ${activeBanner.guarantee.ssrGuaranteeThreshold} consecutive pulls.`}
+                      </li>
+                      <li>
+                        {lang === 'th'
+                          ? `การันตี UR ภายใน ${activeBanner.guarantee.urHardPityThreshold} ครั้งติดต่อกัน (รีเซ็ตทั้ง UR และ SSR+)`
+                          : `Guaranteed UR within ${activeBanner.guarantee.urHardPityThreshold} consecutive pulls (resets both UR and SSR+ counters).`}
+                      </li>
+                      {activeBanner.guarantee.enableFeaturedUrGuarantee && (
+                        <li>
+                          {lang === 'th'
+                            ? `เมื่อออก UR มีโอกาส ${featuredPct}% ที่จะได้รับหน้าตู้ หากหลุดเรต UR ครั้งถัดไปจะการันตีหน้าตู้ 100%`
+                            : `When rolling UR, ${featuredPct}% chance for the Featured reward. If an off-banner UR is obtained, the next UR in this family is guaranteed Featured.`}
+                        </li>
+                      )}
+                    </ul>
                   </div>
                   <div className="border border-[#303641] bg-[#0C0E12] p-3">
                     <div className="font-semibold text-[#C9A353]">
-                      {lang === 'th' ? 'นโยบายไรเดอร์ซ้ำ (Duplicate Policy)' : 'Duplicate Conversion Policy'}
+                      {lang === 'th' ? 'นโยบายรางวัลซ้ำ' : 'Duplicate Handling Policy'}
                     </div>
                     <p className="mt-1">
-                      {lang === 'th'
-                        ? 'ไรเดอร์ที่ครอบครองอยู่แล้วจะไม่ถูกรีเซ็ตเลเวลหรืออุปกรณ์ และจะแปลงเป็น "การ์ดไรเดอร์ 1 ใบ" ในกระเป๋ารวม หากไรเดอร์ตัวนั้นมี 5★ สูงสุดแล้ว จะได้รับโบนัส "การ์ดอเนกประสงค์ 1 ใบ" เพิ่มเติม'
-                        : 'Owned Riders never lose level, EXP, stars, skills, or gear. Duplicates grant +1 Rider Card in Universal Inventory. Duplicates of 5★ Max-Star Riders also grant +1 bonus Universal Rider Card.'}
+                      {isCardBanner
+                        ? lang === 'th'
+                          ? 'การ์ดประจำตัวที่ซ้ำจะถูกเก็บเป็นใบใหม่แยกกันทุกใบ สามารถนำไปสวมใส่ให้ไรเดอร์สายเดียวกันตัวอื่น หรือใช้เลื่อนขั้น (Rank Up) ได้โดยไม่รวมอัตโนมัติ'
+                          : 'Every pulled Signature Card creates a separate persistent instance. Duplicate cards are never auto-merged or destroyed and can be equipped or consumed for Rank Up.'
+                        : lang === 'th'
+                          ? 'ไรเดอร์ที่ซ้ำจะแปลงเป็น "การ์ดไรเดอร์ 1 ใบ" ในกระเป๋ารวมโดยไม่รีเซ็ตเลเวลหรืออุปกรณ์ (หากครบ 5★ จะได้การ์ดอเนกประสงค์เพิ่ม +1)'
+                          : 'Duplicate Riders convert to +1 Rider Card in Universal Inventory without resetting progression (+1 bonus Universal Card at 5★).'}
                     </p>
                   </div>
                 </div>
@@ -617,7 +759,9 @@ export default function SummonScreen({
                     </div>
                   ) : (
                     historyList.map((entry) => {
-                      const r = RIDER_BY_ID[entry.riderId];
+                      const isCard = entry.rewardKind === 'SIGNATURE_CARD' || Boolean(entry.cardId);
+                      const r = !isCard ? RIDER_BY_ID[entry.riderId] : null;
+                      const c = isCard && entry.cardId ? getSignatureCardById(entry.cardId) : null;
                       return (
                         <div
                           key={entry.entryId}
@@ -630,17 +774,17 @@ export default function SummonScreen({
                             >
                               {entry.rarity}
                             </span>
+                            <span className="shrink-0 border border-[#303641] px-1 text-[8px] text-[#9299A6]">
+                              {isCard ? 'CARD' : 'RIDER'}
+                            </span>
                             <span className="truncate font-semibold text-[#F3E6C9]">
-                              {r?.fullName ?? entry.riderId}
+                              {isCard ? c?.localizedName[lang] ?? entry.cardId : r?.fullName ?? entry.riderId}
                             </span>
                             {entry.isNew ? (
                               <span className="text-[9px] font-bold text-emerald-400">NEW</span>
                             ) : (
                               <span className="text-[9px] text-[#C9A353]">
-                                +1 Card
-                                {entry.overflowUniversalCardQuantity > 0
-                                  ? ` +${entry.overflowUniversalCardQuantity} Univ`
-                                  : ''}
+                                {isCard ? 'DUP COPY' : '+1 Card'}
                               </span>
                             )}
                           </div>
@@ -655,79 +799,104 @@ export default function SummonScreen({
               )}
 
               {activeModal.kind === 'result' && (
-                <div className="space-y-4">
-                  <div
-                    className={`grid gap-2 ${
-                      activeModal.receipt.quantity === 1
-                        ? 'mx-auto max-w-[160px] grid-cols-1'
-                        : 'grid-cols-2 sm:grid-cols-5'
-                    }`}
-                    data-testid="summon-result-grid"
-                  >
-                    {activeModal.receipt.results.map((res) => {
-                      const r = RIDER_BY_ID[res.riderId];
-                      if (!r) return null;
+                <div
+                  className={`grid gap-2 ${
+                    activeModal.receipt.quantity === 1
+                      ? 'mx-auto max-w-[180px] grid-cols-1'
+                      : 'grid-cols-2 sm:grid-cols-5'
+                  }`}
+                  data-testid="summon-result-grid"
+                >
+                  {activeModal.receipt.results.map((res) => {
+                    if (res.rewardKind === 'SIGNATURE_CARD' && res.cardId) {
+                      const c = getSignatureCardById(res.cardId);
+                      if (!c) return null;
                       return (
-                        <button
+                        <div
                           key={`${activeModal.receipt.transactionId}_${res.drawIndex}`}
-                          type="button"
-                          onClick={() => {
-                            if (onInspectRider) {
-                              setActiveModal(null);
-                              onInspectRider(res.riderId);
-                            }
-                          }}
-                          className="cursor-pointer text-left transition-transform hover:scale-[1.02]"
+                          className="flex flex-col items-center gap-1 border border-[#303641] bg-[#12151B] p-1.5"
                         >
-                          <RarityFrame rarity={res.rarity} size="static" animated={false}>
-                            <div className="flex flex-col items-center gap-1 bg-[#12151B] p-1.5 pb-4">
-                              <div className="flex w-full items-center justify-between text-[8px] font-bold">
-                                <span style={{ color: RARITIES[res.rarity].primaryColor }}>
-                                  {res.rarity}
-                                </span>
-                                {res.isNew ? (
-                                  <span className="text-emerald-400">NEW</span>
-                                ) : (
-                                  <span className="text-[#C9A353]">DUP</span>
-                                )}
-                              </div>
-                              <div className="h-16 w-full overflow-hidden">
-                                {r.assets.fullArt && (
-                                  <img
-                                    src={r.assets.fullArt}
-                                    alt={r.name}
-                                    draggable={false}
-                                    className="pixel-art h-full w-full object-contain object-center"
-                                  />
-                                )}
-                              </div>
-                              <div className="w-full truncate text-center text-[10px] font-semibold text-[#F3E6C9]">
-                                {r.name}
-                              </div>
-                              {!res.isNew && res.duplicateCardItemId && (
-                                <div className="flex items-center gap-1 text-[8px] text-[#C9A353]">
-                                  <ProgressionItemIcon
-                                    itemId={res.duplicateCardItemId}
-                                    className="h-3.5 w-3.5"
-                                  />
-                                  <span>+{res.duplicateCardQuantity}</span>
-                                  {res.overflowUniversalCardQuantity > 0 && (
-                                    <>
-                                      <ProgressionItemIcon
-                                        itemId={UNIVERSAL_RIDER_CARD_ID}
-                                        className="h-3.5 w-3.5"
-                                      />
-                                      <span>+{res.overflowUniversalCardQuantity}</span>
-                                    </>
-                                  )}
-                                </div>
+                          <div className="flex w-full items-center justify-between text-[8px] font-bold">
+                            <span style={{ color: RARITIES[res.rarity].primaryColor }}>{res.rarity}</span>
+                            {res.isNew ? (
+                              <span className="text-emerald-400">NEW</span>
+                            ) : (
+                              <span className="text-[#C9A353]">DUP</span>
+                            )}
+                          </div>
+                          <SignatureCardArt cardId={res.cardId} size="sm" lang={lang} />
+                          <div className="w-full truncate text-center text-[9px] font-semibold text-[#F3E6C9]">
+                            {c.localizedName[lang]}
+                          </div>
+                          <div className="line-clamp-2 w-full text-center text-[8px] leading-tight text-[#C9A353]">
+                            {formatCardModifiersSummary(c.passiveEffect.valuesByRank[0], lang).join(' · ')}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const r = RIDER_BY_ID[res.riderId];
+                    if (!r) return null;
+                    return (
+                      <button
+                        key={`${activeModal.receipt.transactionId}_${res.drawIndex}`}
+                        type="button"
+                        onClick={() => {
+                          if (onInspectRider) {
+                            setActiveModal(null);
+                            onInspectRider(res.riderId);
+                          }
+                        }}
+                        className="cursor-pointer text-left transition-transform hover:scale-[1.02]"
+                      >
+                        <RarityFrame rarity={res.rarity} size="static" animated={false}>
+                          <div className="flex flex-col items-center gap-1 bg-[#12151B] p-1.5 pb-4">
+                            <div className="flex w-full items-center justify-between text-[8px] font-bold">
+                              <span style={{ color: RARITIES[res.rarity].primaryColor }}>
+                                {res.rarity}
+                              </span>
+                              {res.isNew ? (
+                                <span className="text-emerald-400">NEW</span>
+                              ) : (
+                                <span className="text-[#C9A353]">DUP</span>
                               )}
                             </div>
-                          </RarityFrame>
-                        </button>
-                      );
-                    })}
-                  </div>
+                            <div className="h-16 w-full overflow-hidden">
+                              {r.assets.fullArt && (
+                                <img
+                                  src={r.assets.fullArt}
+                                  alt={r.name}
+                                  draggable={false}
+                                  className="pixel-art h-full w-full object-contain object-center"
+                                />
+                              )}
+                            </div>
+                            <div className="w-full truncate text-center text-[10px] font-semibold text-[#F3E6C9]">
+                              {r.name}
+                            </div>
+                            {!res.isNew && res.duplicateCardItemId && (
+                              <div className="flex items-center gap-1 text-[8px] text-[#C9A353]">
+                                <ProgressionItemIcon
+                                  itemId={res.duplicateCardItemId}
+                                  className="h-3.5 w-3.5"
+                                />
+                                <span>+{res.duplicateCardQuantity}</span>
+                                {res.overflowUniversalCardQuantity > 0 && (
+                                  <>
+                                    <ProgressionItemIcon
+                                      itemId={UNIVERSAL_RIDER_CARD_ID}
+                                      className="h-3.5 w-3.5"
+                                    />
+                                    <span>+{res.overflowUniversalCardQuantity}</span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </RarityFrame>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

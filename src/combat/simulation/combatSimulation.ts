@@ -87,7 +87,17 @@ import {
   getNextStatusEventMs,
   isUnitIncapacitatedByCC,
   processStatusEventsAt,
+  recalculateUnitStatsAndTiming,
 } from '../skills/statusEffects';
+import {
+  applyCardCommanderAfterActiveSupport,
+  applyCardDivineGraceAfterHeal,
+  applyCardIronDominionAfterActiveSkill,
+  applyCardRisingForceAfterBasicAction,
+  applyCardTacticalLinkAfterActiveSupport,
+  consumeSacredProtectionAfterAction,
+  restoreSacredProtectionAtTurnStart,
+} from '../../cards/cardCombatPassives';
 import {
   cleanupBattlePassives,
   collectPassiveDamageModifiers,
@@ -1438,6 +1448,57 @@ function completeActiveAction(
   // Decrement action-count-duration statuses on the acting unit
   next = decrementActionCountStatuses(next, action.actorBattleUnitId, emitted);
 
+  // Phase 04-R2-C (SSR-DEF-001 Eternal Aegis): consume Sacred Protection once after the triggering action completes.
+  next = consumeSacredProtectionAfterAction(next, [action.executionId, action.actionId], emitted);
+
+  // Phase 04-R2-B / 04-R2-C Card Post-Action Passives (after decrementActionCountStatuses so turn buffs last through next turns)
+  if (next.battleOutcome === null && next.phase === 'running' && action.actionType !== 'passive') {
+    if (action.actionType === 'basic') {
+      next = applyCardRisingForceAfterBasicAction(
+        next,
+        action.actorBattleUnitId,
+        action.actionId,
+        emitted
+      );
+    } else if (action.actionType === 'active') {
+      next = applyCardIronDominionAfterActiveSkill(
+        next,
+        action.actorBattleUnitId,
+        action.actionId,
+        recalculateUnitStatsAndTiming,
+        emitted
+      );
+      if (action.supportedAllyUnitIds && action.supportedAllyUnitIds.length > 0) {
+        next = applyCardTacticalLinkAfterActiveSupport(
+          next,
+          action.actorBattleUnitId,
+          action.supportedAllyUnitIds,
+          action.actionId,
+          recalculateUnitStatsAndTiming,
+          emitted
+        );
+        next = applyCardCommanderAfterActiveSupport(
+          next,
+          action.actorBattleUnitId,
+          action.supportedAllyUnitIds,
+          action.actionId,
+          recalculateUnitStatsAndTiming,
+          emitted
+        );
+      }
+    }
+    if (action.divineGraceCandidates && action.divineGraceCandidates.length > 0) {
+      next = applyCardDivineGraceAfterHeal(
+        next,
+        action.actorBattleUnitId,
+        action.divineGraceCandidates,
+        action.actionId,
+        recalculateUnitStatsAndTiming,
+        emitted
+      );
+    }
+  }
+
   // Phase 04.4-F safety fallback: settle any pending Lifesteal before post-action passives/end
   next = resolvePostActionEquipmentLifesteal(next, {
     executionId: action.executionId ?? action.actionId,
@@ -2156,6 +2217,8 @@ function tryScheduleNextAction(
       },
       emitted
     );
+
+    next = restoreSacredProtectionAtTurnStart(next, candidate.battleUnitId, emitted);
 
     next = appendEvent(
       next,

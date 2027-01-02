@@ -53,7 +53,8 @@ export type EquipmentImplementationStatus = 'ACTIVE' | 'RESERVED' | 'PLANNED';
 export const EQUIPMENT_RULES = Object.freeze({
   rulesVersion: EQUIPMENT_RULES_VERSION,
   standardSlotCount: 4,
-  exclusiveSlotCount: 1,
+  exclusiveSlotCount: 0,
+  exclusiveSlotRetired: true,
   maxSubStats: MAX_EQUIPMENT_SUB_STATS,
   enhancementMinLevel: EQUIPMENT_ENHANCEMENT_MIN_LEVEL,
   enhancementMaxLevel: EQUIPMENT_ENHANCEMENT_MAX_LEVEL,
@@ -181,15 +182,30 @@ export const EQUIPMENT_SLOT_REGISTRY: Readonly<Record<EquipmentSlot, EquipmentSl
       isExclusive: true,
       contributesToSets: false,
       mainStatMode: 'RESERVED',
-      localizedName: Object.freeze({ en: 'Exclusive', th: 'อุปกรณ์เฉพาะตัว' }),
+      localizedName: Object.freeze({ en: 'Exclusive (Retired)', th: 'อุปกรณ์เฉพาะตัว (ยกเลิกแล้ว)' }),
       localizedDescription: Object.freeze({
-        en: 'Reserved Rider-exclusive equipment slot (Phase 03.5.5-I). Does not count toward set bonuses.',
-        th: 'ช่องอุปกรณ์เฉพาะตัวที่สำรองไว้ (Phase 03.5.5-I) ไม่นับรวมกับเซ็ตอุปกรณ์มาตรฐาน',
+        en: 'Retired legacy slot superseded by the independent Signature Card system (Batch 04-R1). Owned legacy records are archived safely.',
+        th: 'ช่องอุปกรณ์รุ่นเดิมที่ถูกยกเลิกและแทนที่ด้วยระบบการ์ดประจำตัว (Batch 04-R1) ข้อมูลเดิมถูกเก็บถาวรอย่างปลอดภัย',
       }),
       implementationStatus: 'RESERVED',
       sortOrder: 5,
     }),
   });
+
+export const RETIRED_EXCLUSIVE_EQUIPMENT_POLICY = 'ARCHIVE_AND_UNASSIGN' as const;
+
+export interface RetiredExclusiveEquipmentRecord {
+  readonly instanceId: string;
+  readonly definitionId: string;
+  readonly setId: EquipmentSetId | string;
+  readonly rarity: EquipmentRarity;
+  readonly enhancementLevel: number;
+  readonly locked: boolean;
+  readonly acquiredAt: number;
+  readonly previousOwnerRiderId: string | null;
+  readonly retiredAt: number;
+  readonly policy: typeof RETIRED_EXCLUSIVE_EQUIPMENT_POLICY;
+}
 
 // =============================================================================
 // 3. EQUIPMENT RARITY REGISTRY (REUSES RarityId — R < SR < SSR < UR < SECRET)
@@ -1836,9 +1852,58 @@ export function auditEquipmentSaveIntegrity(
 
 /**
  * Non-destructive, idempotent Equipment Instance collection normalizer for save migration.
- * Preserves existing instances verbatim (never regenerates stats, never deletes valid items,
- * never grants starter equipment). Skips only malformed non-object entries / empty keys.
+ * Preserves existing standard instances verbatim (never regenerates stats, never deletes valid items,
+ * never grants starter equipment). Excludes retired `exclusive` slot items from active pool
+ * (use `extractRetiredExclusiveEquipmentRecords` to archive them safely without loss).
  */
+export function extractRetiredExclusiveEquipmentRecords(
+  raw: unknown,
+  options?: {
+    readonly existingArchive?: readonly RetiredExclusiveEquipmentRecord[];
+    readonly ownerByInstanceId?: Readonly<Record<string, string>>;
+    readonly now?: number;
+  }
+): RetiredExclusiveEquipmentRecord[] {
+  const byId = new Map<string, RetiredExclusiveEquipmentRecord>();
+  if (Array.isArray(options?.existingArchive)) {
+    for (const rec of options.existingArchive) {
+      if (rec && typeof rec === 'object' && typeof rec.instanceId === 'string' && rec.instanceId.length > 0) {
+        byId.set(rec.instanceId, rec);
+      }
+    }
+  }
+  const now = typeof options?.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+      if (!key || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const inst = entry as Partial<EquipmentInstance>;
+      if (inst.slot !== EXCLUSIVE_EQUIPMENT_SLOT) continue;
+      const instanceId =
+        typeof inst.instanceId === 'string' && inst.instanceId.length > 0 ? inst.instanceId : key;
+      if (byId.has(instanceId)) continue;
+      byId.set(instanceId, {
+        instanceId,
+        definitionId: typeof inst.definitionId === 'string' ? inst.definitionId : 'legacy_exclusive',
+        setId: typeof inst.setId === 'string' ? inst.setId : 'assault',
+        rarity: (inst.rarity ?? 'SR') as EquipmentRarity,
+        enhancementLevel:
+          typeof inst.enhancementLevel === 'number' && Number.isFinite(inst.enhancementLevel)
+            ? Math.max(0, Math.floor(inst.enhancementLevel))
+            : 0,
+        locked: Boolean(inst.locked),
+        acquiredAt:
+          typeof inst.acquiredAt === 'number' && Number.isFinite(inst.acquiredAt)
+            ? inst.acquiredAt
+            : 0,
+        previousOwnerRiderId: options?.ownerByInstanceId?.[instanceId] ?? null,
+        retiredAt: now,
+        policy: RETIRED_EXCLUSIVE_EQUIPMENT_POLICY,
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
 export function normalizeEquipmentInstancesForMigration(
   raw: unknown
 ): Record<string, EquipmentInstance> {
@@ -1852,6 +1917,10 @@ export function normalizeEquipmentInstancesForMigration(
     }
     const inst = entry as EquipmentInstance;
     if (typeof inst.instanceId !== 'string' || inst.instanceId.length === 0) {
+      continue;
+    }
+    // Batch 04-R1: Retired exclusive equipment never enters active equipment pool.
+    if (inst.slot === EXCLUSIVE_EQUIPMENT_SLOT) {
       continue;
     }
     result[key] = {

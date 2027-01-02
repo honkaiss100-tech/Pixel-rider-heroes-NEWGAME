@@ -207,6 +207,27 @@ export interface DeployedBattleMember {
     readonly defIgnore: number;
     readonly lifesteal: number;
   }>;
+  /** Batch 04-R1/R2/R2-B/R2-C: Immutable battle-entry Card snapshot (prevents mid-battle mutation). */
+  readonly signatureCardSnapshot?: Readonly<{
+    readonly instanceId: string;
+    readonly cardId: string;
+    readonly level: number;
+    readonly rank: number;
+    readonly isSignatureActive: boolean;
+    readonly basicAttackDmgPercent?: number;
+    readonly lowHpDmgReductionPercent?: number;
+    readonly highHpTargetDmgPercent?: number;
+    readonly risingForceActiveDmgPercent?: number;
+    readonly highHpDmgReductionPercent?: number;
+    readonly onDamagedDefUpPercent?: number;
+    readonly lowHpOutgoingHealPercent?: number;
+    readonly tacticalLinkAllyDefUpPercent?: number;
+    readonly lowHpTargetDmgPercent?: number;
+    readonly firstAttackDmgReductionPercent?: number;
+    readonly activeSkillSelfDefUpPercent?: number;
+    readonly lowHpHealAllyDefUpPercent?: number;
+    readonly battleSymphonyAllyAtkUpPercent?: number;
+  }> | null;
   readonly demoHpPercent: number;
 }
 
@@ -1209,7 +1230,7 @@ export function buildBattleEntrySnapshot(
     stageId?: string;
     forms?: readonly RiderFormDefinition[];
     identityMap?: Readonly<Record<string, string>>;
-    inventory?: Pick<PlayerInventoryState, 'equipmentInstances'> | null;
+    inventory?: Pick<PlayerInventoryState, 'equipmentInstances' | 'signatureCardInstances'> | null;
   }
 ): BuildSnapshotResult {
   const forms = options?.forms ?? RIDER_FORMS;
@@ -1362,6 +1383,28 @@ export function buildBattleEntrySnapshot(
       equippedItemIds,
       activeEquipmentSetIds,
       equipmentSetCombatModifiers,
+      signatureCardSnapshot: statCalc.layers.signatureCardEffect
+        ? Object.freeze({
+            instanceId: statCalc.layers.signatureCardEffect.instanceId,
+            cardId: statCalc.layers.signatureCardEffect.cardId,
+            level: statCalc.layers.signatureCardEffect.level,
+            rank: statCalc.layers.signatureCardEffect.rank,
+            isSignatureActive: statCalc.layers.signatureCardEffect.isSignatureActive,
+            basicAttackDmgPercent: statCalc.layers.signatureCardEffect.totalModifiers.basicAttackDmgPercent ?? 0,
+            lowHpDmgReductionPercent: statCalc.layers.signatureCardEffect.totalModifiers.lowHpDmgReductionPercent ?? 0,
+            highHpTargetDmgPercent: statCalc.layers.signatureCardEffect.totalModifiers.highHpTargetDmgPercent ?? 0,
+            risingForceActiveDmgPercent: statCalc.layers.signatureCardEffect.totalModifiers.risingForceActiveDmgPercent ?? 0,
+            highHpDmgReductionPercent: statCalc.layers.signatureCardEffect.totalModifiers.highHpDmgReductionPercent ?? 0,
+            onDamagedDefUpPercent: statCalc.layers.signatureCardEffect.totalModifiers.onDamagedDefUpPercent ?? 0,
+            lowHpOutgoingHealPercent: statCalc.layers.signatureCardEffect.totalModifiers.lowHpOutgoingHealPercent ?? 0,
+            tacticalLinkAllyDefUpPercent: statCalc.layers.signatureCardEffect.totalModifiers.tacticalLinkAllyDefUpPercent ?? 0,
+            lowHpTargetDmgPercent: statCalc.layers.signatureCardEffect.totalModifiers.lowHpTargetDmgPercent ?? 0,
+            firstAttackDmgReductionPercent: statCalc.layers.signatureCardEffect.totalModifiers.firstAttackDmgReductionPercent ?? 0,
+            activeSkillSelfDefUpPercent: statCalc.layers.signatureCardEffect.totalModifiers.activeSkillSelfDefUpPercent ?? 0,
+            lowHpHealAllyDefUpPercent: statCalc.layers.signatureCardEffect.totalModifiers.lowHpHealAllyDefUpPercent ?? 0,
+            battleSymphonyAllyAtkUpPercent: statCalc.layers.signatureCardEffect.totalModifiers.battleSymphonyAllyAtkUpPercent ?? 0,
+          })
+        : null,
       // Demonstration visual HP state only — never written back to progression
       demoHpPercent: placement.demoHpPercent,
     });
